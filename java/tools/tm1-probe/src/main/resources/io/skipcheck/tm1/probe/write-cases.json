@@ -132,6 +132,12 @@
 			},
 			"values": {
 				"ApplicationContext/Value": "{p}Titled"
+			},
+			"skipNavigations": {
+				"Attachments": {
+					"from": "12.0.0",
+					"why": "TM1 12.6.7 crashes the database replica on GET Annotations('...')/Attachments after posting a nested Attachment"
+				}
 			}
 		},
 		{
@@ -218,7 +224,12 @@
 				"CalculationThresholdForStorage": 50,
 				"ViewStorageMaxMemory": 1000,
 				"ViewStorageMinTime": 5,
-				"CellSecurityDefaultValue": "READ"
+				"CellSecurityDefaultValue": "Read"
+			},
+			"targets": {
+				"$comment": "MeasuresDimension and TimeDimension must each be one of the cube's own dimensions",
+				"MeasuresDimension": "Dimensions('{p}Measures')",
+				"TimeDimension": "Dimensions('{p}Dim')"
 			}
 		},
 		{
@@ -366,7 +377,10 @@
 			"id": "Link",
 			"type": "Link",
 			"collection": "Contents('Applications')/Contents('{p}Folder')/Contents",
-			"source": "Contents('Applications')/Contents('{p}Folder')/Contents('{p}Link.extr')",
+			"source": [
+				"Contents('Applications')/Contents('{p}Folder')/Contents('{p}Link.extr')",
+				"Contents('Applications')/Contents('{p}Folder')/Contents('{p}Link')"
+			],
 			"base": {
 				"@odata.type": "#ibm.tm1.api.v1.Link",
 				"URL": "https://example.com/probe"
@@ -427,7 +441,7 @@
 			"source": "Cubes('{p}Cube')/Views('{p}Mdx')",
 			"base": {
 				"@odata.type": "ibm.tm1.api.v1.MDXView",
-				"MDX": "SELECT {[{p}Dim].[{p}B]} ON 0 FROM [{p}Cube]"
+				"MDX": "SELECT {[{p}Dim].[{p}Dim].[{p}B]} ON 0 FROM [{p}Cube]"
 			}
 		},
 		{
@@ -484,7 +498,7 @@
 				"Columns/Subset@odata.bind": "Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Subsets('{p}Dynamic')",
 				"Columns/Subset": {
 					"Hierarchy@odata.bind": "Dimensions('{p}Dim')/Hierarchies('{p}Dim')",
-					"Expression": "{[{p}Dim].[{p}A]}"
+					"Expression": "{[{p}Dim].[{p}Dim].[{p}A]}"
 				},
 				"Rows/Subset@odata.bind": "Dimensions('{p}Measures')/Hierarchies('{p}Measures')/Subsets('{p}MeasureAll')",
 				"Rows/Subset": {

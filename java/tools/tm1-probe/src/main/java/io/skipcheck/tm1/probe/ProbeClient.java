@@ -38,22 +38,50 @@ public final class ProbeClient implements AutoCloseable {
 
 	private final String root;
 
-	private final String authorization;
+	private final String authHeader;
+
+	private final String authValue;
+
+	private final URI closeUri;
 
 	private final HttpClient http;
 
 	/**
-	 * A client for one server.
+	 * A client for one server, authenticating with an {@code Authorization} header (TM1
+	 * 11 Basic/CAM or pass-through).
 	 * @param restUrl the REST root, such as {@code http://localhost:8010/api/v1/}
 	 * @param authorization the {@code Authorization} header to log in with
 	 */
 	public ProbeClient(String restUrl, String authorization) {
+		this(restUrl, "Authorization", Objects.requireNonNull(authorization, "authorization"),
+				(restUrl.endsWith("/") ? restUrl : restUrl + "/") + "ActiveSession/tm1.Close", true);
+	}
+
+	/**
+	 * A client for one server authenticating with an existing session cookie (TM1 v12
+	 * engine database).
+	 * @param restUrl the database REST root, such as
+	 * {@code http://localhost:4444/tm1/api/v1/Databases('tm1')/}
+	 * @param cookie the {@code Cookie} header value ({@code TM1SessionId=...})
+	 * @param closeUrl the session close URL, e.g.
+	 * {@code http://localhost:4444/tm1/api/v1/ActiveSession/tm1s.Close}
+	 * @return a client sending the session cookie on every request
+	 */
+	public static ProbeClient withCookie(String restUrl, String cookie, String closeUrl) {
+		return new ProbeClient(restUrl, "Cookie", Objects.requireNonNull(cookie, "cookie"),
+				Objects.requireNonNull(closeUrl, "closeUrl"), false);
+	}
+
+	private ProbeClient(String restUrl, String authHeader, String authValue, String closeUrl, boolean manageCookies) {
 		this.root = restUrl.endsWith("/") ? restUrl : restUrl + "/";
-		this.authorization = Objects.requireNonNull(authorization, "authorization");
-		this.http = HttpClient.newBuilder()
-			.cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
-			.connectTimeout(Duration.ofSeconds(30))
-			.build();
+		this.authHeader = authHeader;
+		this.authValue = authValue;
+		this.closeUri = URI.create(Objects.requireNonNull(closeUrl, "closeUrl"));
+		HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30));
+		if (manageCookies) {
+			builder.cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL));
+		}
+		this.http = builder.build();
 	}
 
 	/**
@@ -101,7 +129,7 @@ public final class ProbeClient implements AutoCloseable {
 				: HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body), StandardCharsets.UTF_8);
 		HttpRequest request = HttpRequest.newBuilder(URI.create(root + encode(path)))
 			.method(method, publisher)
-			.header("Authorization", authorization)
+			.header(authHeader, authValue)
 			.header("Content-Type", "application/json")
 			.header("Accept", "application/json")
 			.timeout(Duration.ofMinutes(5))
@@ -137,7 +165,7 @@ public final class ProbeClient implements AutoCloseable {
 	 */
 	public String text(String path) {
 		HttpRequest request = HttpRequest.newBuilder(URI.create(root + encode(path)))
-			.header("Authorization", authorization)
+			.header(authHeader, authValue)
 			.timeout(Duration.ofMinutes(5))
 			.build();
 		try {
@@ -194,7 +222,19 @@ public final class ProbeClient implements AutoCloseable {
 	/** Ends the TM1 session. */
 	@Override
 	public void close() {
-		send("POST", "ActiveSession/tm1.Close", null);
+		HttpRequest request = HttpRequest.newBuilder(closeUri)
+			.POST(HttpRequest.BodyPublishers.noBody())
+			.header(authHeader, authValue)
+			.timeout(Duration.ofSeconds(30))
+			.build();
+		try {
+			http.send(request, HttpResponse.BodyHandlers.discarding());
+		}
+		catch (IOException | InterruptedException ignored) {
+			if (ignored instanceof InterruptedException) {
+				Thread.currentThread().interrupt();
+			}
+		}
 	}
 
 	/**

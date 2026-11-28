@@ -8,10 +8,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.NavigableSet;
 import java.util.TreeSet;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Asks TM1 which names are properties of a type, through {@code $select}.
@@ -38,17 +40,33 @@ public final class PropertyNameOracle {
 
 	private final int parallelism;
 
+	private final int batchSize;
+
 	/**
 	 * An oracle.
 	 * @param client the server's client
 	 * @param parallelism how many batches to send at once
 	 */
 	public PropertyNameOracle(ProbeClient client, int parallelism) {
+		this(client, parallelism, ProbeClient.BATCH_LIMIT);
+	}
+
+	/**
+	 * An oracle with a custom batch size.
+	 * @param client the server's client
+	 * @param parallelism how many batches to send at once
+	 * @param batchSize requests per {@code $batch} (1..{@value ProbeClient#BATCH_LIMIT})
+	 */
+	public PropertyNameOracle(ProbeClient client, int parallelism, int batchSize) {
 		if (parallelism < 1) {
 			throw new IllegalArgumentException("parallelism must be at least 1");
 		}
+		if (batchSize < 1 || batchSize > ProbeClient.BATCH_LIMIT) {
+			throw new IllegalArgumentException("batchSize must be between 1 and " + ProbeClient.BATCH_LIMIT);
+		}
 		this.client = client;
 		this.parallelism = parallelism;
+		this.batchSize = batchSize;
 	}
 
 	/**
@@ -71,17 +89,18 @@ public final class PropertyNameOracle {
 	public NavigableSet<String> accepted(String path, Collection<String> candidates) {
 		List<String> names = List.copyOf(new TreeSet<>(candidates));
 		List<List<String>> chunks = new ArrayList<>();
-		for (int i = 0; i < names.size(); i += ProbeClient.BATCH_LIMIT) {
-			chunks.add(names.subList(i, Math.min(names.size(), i + ProbeClient.BATCH_LIMIT)));
+		for (int i = 0; i < names.size(); i += batchSize) {
+			chunks.add(names.subList(i, Math.min(names.size(), i + batchSize)));
 		}
 		NavigableSet<String> accepted = new TreeSet<>();
-		try (ExecutorService pool = Executors.newFixedThreadPool(parallelism)) {
-			List<Future<List<String>>> futures = new ArrayList<>();
+		ExecutorService pool = Executors.newFixedThreadPool(parallelism);
+		try {
+			CompletionService<List<String>> completion = new ExecutorCompletionService<>(pool);
 			for (List<String> chunk : chunks) {
-				futures.add(pool.submit(() -> acceptedIn(path, chunk)));
+				completion.submit(() -> acceptedIn(path, chunk));
 			}
-			for (Future<List<String>> future : futures) {
-				accepted.addAll(future.get());
+			for (int i = 0; i < chunks.size(); i++) {
+				accepted.addAll(completion.take().get());
 			}
 		}
 		catch (InterruptedException e) {
@@ -91,6 +110,21 @@ public final class PropertyNameOracle {
 		catch (ExecutionException e) {
 			throw new IllegalStateException("Probing " + path + " failed", e.getCause());
 		}
+		finally {
+			pool.shutdownNow();
+			boolean wasInterrupted = Thread.interrupted();
+			try {
+				pool.awaitTermination(5, TimeUnit.SECONDS);
+			}
+			catch (InterruptedException e) {
+				wasInterrupted = true;
+			}
+			finally {
+				if (wasInterrupted) {
+					Thread.currentThread().interrupt();
+				}
+			}
+		}
 		return Collections.unmodifiableNavigableSet(accepted);
 	}
 
@@ -99,8 +133,13 @@ public final class PropertyNameOracle {
 		List<Integer> statuses = client.batchGetStatuses(paths);
 		List<String> accepted = new ArrayList<>();
 		for (int i = 0; i < chunk.size(); i++) {
-			if (statuses.get(i) >= 200 && statuses.get(i) < 300) {
+			int status = statuses.get(i);
+			if (status >= 200 && status < 300) {
 				accepted.add(chunk.get(i));
+			}
+			else if (status == 401 || status == 403 || status == 429 || status >= 500 || status == 0) {
+				throw new IllegalStateException(
+						"Unexpected status " + status + " probing " + path + " for " + chunk.get(i));
 			}
 		}
 		return accepted;

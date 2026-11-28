@@ -49,6 +49,9 @@ final class FakeTm1 implements AutoCloseable {
 	 */
 	static final ThreadLocal<@Nullable String> AUTHORIZATION = new ThreadLocal<>();
 
+	/** The Cookie header of the request being handled, for a handler that checks it. */
+	static final ThreadLocal<@Nullable String> COOKIE = new ThreadLocal<>();
+
 	/**
 	 * Answers any request: its method, its target (path and decoded query), and its body
 	 * or null.
@@ -72,6 +75,8 @@ final class FakeTm1 implements AutoCloseable {
 							: "?" + exchange.getRequestURI().getRawQuery()),
 					StandardCharsets.UTF_8);
 			if (exchange.getRequestMethod().equals("POST") && target.equals("$batch")) {
+				COOKIE.set(exchange.getRequestHeaders().getFirst("Cookie"));
+				AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
 				batches.incrementAndGet();
 				JsonNode body = ProbeClient.JSON.readTree(exchange.getRequestBody());
 				ObjectNode out = ProbeClient.JSON.createObjectNode();
@@ -84,6 +89,7 @@ final class FakeTm1 implements AutoCloseable {
 			}
 			else {
 				AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
+				COOKIE.set(exchange.getRequestHeaders().getFirst("Cookie"));
 				byte[] raw = exchange.getRequestBody().readAllBytes();
 				JsonNode body = raw.length == 0 ? null : ProbeClient.JSON.readTree(raw);
 				send(exchange, handler.handle(exchange.getRequestMethod(), target, body));

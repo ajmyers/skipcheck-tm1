@@ -3,6 +3,7 @@
 package io.skipcheck.tm1.probe;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +56,27 @@ class PropertyNameOracleTest {
 		try (FakeTm1 tm1 = new FakeTm1(t -> FakeTm1.Reply.refused())) {
 			PropertyNameOracle oracle = new PropertyNameOracle(new ProbeClient(tm1.url(), "Basic x"), 1);
 			assertThat(oracle.checks("GitPlans?$top=1", "ID")).isFalse();
+		}
+	}
+
+	@Test
+	void respectsCustomBatchSize() throws Exception {
+		try (FakeTm1 tm1 = new FakeTm1(PropertyNameOracleTest::process)) {
+			PropertyNameOracle oracle = new PropertyNameOracle(new ProbeClient(tm1.url(), "Basic x"), 2, 2);
+			assertThat(oracle.accepted("Processes?$top=1", List.of("UIData", "A", "B", "C", "Name")))
+				.containsExactly("Name", "UIData");
+			assertThat(tm1.batches).hasValue(3);
+		}
+	}
+
+	@Test
+	void failsFastOnTransientOrAuthSubResponseStatus() throws Exception {
+		try (FakeTm1 tm1 = new FakeTm1(t -> new FakeTm1.Reply(429, null))) {
+			PropertyNameOracle oracle = new PropertyNameOracle(new ProbeClient(tm1.url(), "Basic x"), 1);
+			assertThatThrownBy(() -> oracle.accepted("Processes?$top=1", List.of("Name")))
+				.isInstanceOf(IllegalStateException.class)
+				.hasCauseInstanceOf(IllegalStateException.class)
+				.hasRootCauseMessage("Unexpected status 429 probing Processes?$top=1 for Name");
 		}
 	}
 

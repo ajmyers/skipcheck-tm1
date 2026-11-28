@@ -18,17 +18,20 @@ PATCH**. `tm1-codegen` adds the undeclared properties to every client's model fr
 
 ```sh
 TM1_HOME_DIR=~/ibm/tm1_64 ./gradlew probeTm1
+TM1_ENGINE_BUNDLE_DIR=~/ibm/pa-3.1.13 ./gradlew probeTm1
 ```
 
-Any TM1 source the TM1 tests take works (`TM1_PRIVATE_IMAGE`, `TM1_HOME_DIR`,
-`TM1_INSTALL_VOLUME`, `TM1_BUNDLE_DIR`, `TM1_BUNDLE_URL`: see [tm1-testcontainers]), but not
-`TM1_URL`. The probe reads the server's binary out of the container it starts, so it needs a
-container.
+Any TM1 11 server source (`TM1_PRIVATE_IMAGE`, `TM1_HOME_DIR`, `TM1_INSTALL_VOLUME`,
+`TM1_BUNDLE_DIR`, `TM1_BUNDLE_URL`) or TM1 v12 engine source (`TM1_ENGINE_PRIVATE_IMAGE`,
+`TM1_ENGINE_HOME_DIR`, `TM1_ENGINE_INSTALL_VOLUME`, `TM1_ENGINE_BUNDLE_DIR`,
+`TM1_ENGINE_BUNDLE_URL`: see [tm1-testcontainers]) works, but not `TM1_URL`. The probe reads
+the server's binary out of the container it starts (`bin64/tm1s.exe` on TM1 11,
+`/opt/ibm/tm1-engine/bin/tm1/bin64/tm1s.exe` on TM1 v12), so it needs a container.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `TM1_PROBE_SERVERS` | `4` | How many identical TM1 containers share the work. One TM1 (11.8) answers about 35,000 names a second, however many requests it's sent at once, so more servers are the way to go faster. Each uses about 2.5 cores. |
-| `TM1_PROBE_ONLY` | unset | `writes` probes the writes alone, on one server, with the committed `tm1-probe-<schema>.json`'s undeclared properties, and keeps that file's other findings. For working on `write-cases.json`: the names take far longer and don't change with the cases. A new TM1 version needs a full run first. |
+| `TM1_PROBE_SERVERS` | `4` | How many identical TM1 containers share the work. One TM1 11.8 answers about 35,000 names a second, however many requests it's sent at once, so more servers are the way to go faster. Each uses about 2.5 cores. On TM1 v12, `$batch` routes through `tm1-gateway.exe` and `batch-handler.exe` (~1,500 names/sec per container under emulation), so separate containers scale across cores. |
+| `TM1_PROBE_ONLY` | unset | `writes` probes the writes alone, on one server, with the committed `tm1-probe-<schema>.json`'s undeclared properties, and keeps that file's other findings. `known` skips extracting the binary's ~1M tokens (still hashing the binary) and probes every declared name plus every earlier probe's undeclared names across all verifiable types, followed by all write and collection cases (~1–2 minutes on one server). Unset runs the full binary-token scan. |
 
 It takes about 24 minutes with one server and about a quarter of that with four, plus a minute or
 two to start the containers. Then review and commit the file it wrote.
@@ -48,11 +51,7 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
    it writes `tm1-probe-<new schema>.json`.
 2. Diff that against the last version's file: undeclared properties added or gone, write outcomes and
    collection behaviours that changed.
-3. Commit both. Today the generators read the file for the snapshot's own version only; merging the
-   versions' files into the spec, and checking a server's version at run time where behaviour
-   differs, is planned ([#318](https://github.com/ajmyers/skipcheck-tm1/issues/318), plan §9). So is
-   a live drift test that compares a server with the committed file, as `MetadataDriftTm1Test` does for
-   `$metadata`.
+3. Commit both. The generators merge all committed `$metadata` snapshots and probe files into `spec/tm1-api.json` (`Offers` and `Undeclared` union across versions; see `#318`). A live drift test comparing a server with the committed probe file, as `MetadataDriftTm1Test` does for `$metadata`, is planned.
 
 ## What it does
 
@@ -105,7 +104,7 @@ The clients' create and patch types offer only what the probe verifies, or what 
 
 ### Write cases
 
-A case in [`write-cases.json`](src/main/resources/io/skipcheck/tm1/probe/write-cases.json) names its `type`, where it's made (`collection`), a fixture to read a full set of properties from (`source`, an entity or a list whose first member is read), the least a create needs (`base`), and `values` for properties no value can be made up for. The rest is for types that aren't made and found by a name:
+A case in [`write-cases.json`](src/main/resources/io/skipcheck/tm1/probe/write-cases.json) names its `type`, where it's made (`collection`), a fixture to read a full set of properties from (`source`, an entity, a list whose first member is read, or an array of fallback paths tried in order until one answers 200), the least a create needs (`base`), and `values` for properties no value can be made up for. The rest is for types that aren't made and found by a name:
 
 | Field | For |
 |---|---|
@@ -115,7 +114,8 @@ A case in [`write-cases.json`](src/main/resources/io/skipcheck/tm1/probe/write-c
 | `assigned` | the key TM1 assigns, read from the create's answer: a task's `Step`, an annotation's or a link's `ID` (a link's is its name and `.extr`) |
 | `setup`, `teardown` | requests before each create and after each delete, with `{name}` (an edge's component element) |
 | `names` | the names to use in turn, where TM1 takes only some (locales, for translations) |
-| `targets` | the case's own binding targets, over the cases' `targets`. A target is a path, or `{"from", "key", "path"}` for a key TM1 assigns, found at run time (a session's `ID`; with no `key`, the first member's `@odata.id`, a level's) |
+| `targets` | the case's own binding targets, over the cases' `targets`, keyed by navigation name or target entity type. A target is a path, or `{"from", "key", "path"}` for a key TM1 assigns, found at run time (a session's `ID`; with no `key`, the first member's `@odata.id`, a level's) |
+| `skipNavigations` | navigations to record `untested` with a `why` from a schema version onwards (`{"Attachments": {"from": "12.0.0", "why": "..."}}`), where probing the navigation crashes TM1 |
 | `secrets` | properties TM1 never reads back, checked by signing in |
 | `singleton`, `skip` | one object, patched setting by setting (nested ones by path, `Administration/Language`), read back and set back; `skip` leaves paths alone, such as what the probe's own connection depends on |
 | (cases') `nest` | per entity type, how a nested entity of it is made: a case's id, or a body with `{name}` for a type without a case, or one not found by a name (a member, a task, an edge, a translation) |
