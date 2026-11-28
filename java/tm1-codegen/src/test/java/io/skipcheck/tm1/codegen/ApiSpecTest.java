@@ -45,7 +45,9 @@ class ApiSpecTest {
 	@Test
 	void marksThePropertiesTheProbeFoundUndeclared() throws IOException {
 		JsonNode spec = JsonMapper.builder().build().readTree(exportWithProbe());
-		assertThat(spec.path("source").path("probe").asString()).isEqualTo("tm1-probe-11.8.35.json");
+		assertThat(spec.path("source").path("probe").asString()).isEqualTo("tm1-probe-12.6.0.json");
+		assertThat(spec.path("source").path("probes").values()).extracting(JsonNode::asString)
+			.containsExactly("tm1-probe-11.8.35.json", "tm1-probe-12.6.0.json");
 		assertThat(spec.path("source").path("snapshot").asString()).isEqualTo("tm1-schema-12.6.0.xml");
 		assertThat(spec.path("source").path("schemaVersion").asString()).isEqualTo("12.6.0");
 		JsonNode uiData = property(spec, "Process", "UIData");

@@ -30,7 +30,7 @@
 			"note": "Deleting through this navigation deletes the user itself, not the membership."
 		},
 		"EntitySet Contents": {
-			"note": "TM1 (11.8): entries are keyed by `ID` (name plus a kind suffix: `.blob`, `.extr`, `.cube`), not by `Name` as `$metadata` says. Entries refuse PATCH."
+			"note": "TM1 (11.8): entries are keyed by `ID` (name plus a kind suffix: `.blob`, `.extr`, `.cube`), not by `Name` as `$metadata` says, and entries refuse PATCH. TM1 (12): entries are keyed by `Name` without a kind suffix; `Link` and `*Reference` entries apply PATCH while `Folder` still refuses it and `Document` ignores all PATCH properties."
 		},
 		"Navigation Hierarchy/Elements": {
 			"note": "TM1 (11.8): a hierarchy PATCH binding `Elements` or `Edges` replaces the collection, deleting elements not listed."
@@ -39,7 +39,7 @@
 			"note": "TM1 (11.8): a subset PATCH binding `Elements` appends."
 		},
 		"EntitySet Annotations": {
-			"note": "TM1 (11.8): `GET Annotations` lists none, though `Cubes('c')/Annotations` shows them. Missing annotations return 400, not 404."
+			"note": "TM1 (11.8): `GET Annotations` lists none, though `Cubes('c')/Annotations` shows them; missing annotations return 400, not 404. TM1 (12): `GET Annotations` lists annotations directly."
 		},
 		"EntitySet Cellsets": {
 			"note": "TM1 (11.8): `Cellsets` lists none, though each reads by ID."
@@ -83,11 +83,17 @@
 		"CellsetUpdatePatch.ReferenceCube": {
 			"withheld": "TM1 refuses a nested one (\"Could not find entity reference in payload\"): bind the cube (`bindReferenceCube`)"
 		},
+		"ChoreReferencePatch.Chore@odata.bind": {
+			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
+		},
 		"ChoreTaskParameterPatch.Name": {
 			"kept": "names the process parameter: the minimal create sends it and TM1 takes it; a name the process lacks is refused"
 		},
 		"ClientSettingsPatch.RetainNonCAMGroupMembership": {
 			"kept": "applies only with CAM security, which the probe server lacks"
+		},
+		"CubeReferencePatch.Cube@odata.bind": {
+			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
 		},
 		"CubeUpdatePatch": {
 			"kept": "an operation's parameters (tm1.Update), not an entity write: service and live tests verify what they send"
@@ -100,6 +106,9 @@
 		},
 		"CubeUpdatePatch.Tuple": {
 			"withheld": "TM1 refuses a nested one (\"Could not find entity reference in payload\"): bind the cell's elements (`bindTuple`)"
+		},
+		"DimensionReferencePatch.Dimension@odata.bind": {
+			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
 		},
 		"EncryptionAtRestProviderSettingsPatch": {
 			"unverified": "an encryption key provider: probing it needs a key store"
@@ -125,6 +134,9 @@
 		"KeyProtectSettingsPatch": {
 			"unverified": "an encryption key provider: probing it needs a key store"
 		},
+		"LinkPatch.URL": {
+			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
+		},
 		"LocalKeyFileProviderSettingsPatch": {
 			"unverified": "an encryption key provider: probing it needs a key store"
 		},
@@ -133,6 +145,9 @@
 		},
 		"ProcessPatch.Code": {
 			"kept": "TM1 normalises line endings to CRLF; the code is otherwise as sent"
+		},
+		"ProcessReferencePatch.Process@odata.bind": {
+			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
 		},
 		"ServerSettingsPatch.EncryptionAtRest": {
 			"unverified": "encryption at rest: probing it needs a key store"
@@ -152,6 +167,9 @@
 		"SubsetCreate.Hierarchy@odata.bind": {
 			"kept": "an ad-hoc subset in a view's axis or title names its hierarchy so; the probe tried it on a subset made under its hierarchy, where TM1 ignores it as implied. The live views scenario makes a native view with one"
 		},
+		"SubsetReferencePatch.Subset@odata.bind": {
+			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
+		},
 		"UserPatch.Groups": {
 			"withheld": "a user PATCH with `Groups` replaces them: `UserService.setGroups` binds them"
 		},
@@ -160,6 +178,9 @@
 		},
 		"VaultSettingsPatch": {
 			"unverified": "an encryption key provider: probing it needs a key store"
+		},
+		"ViewReferencePatch.View@odata.bind": {
+			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
 		}
 	}
 }

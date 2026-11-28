@@ -284,7 +284,7 @@ public final class WriteProbe {
 			if (assigned != null) {
 				JsonNode key = answer == null ? NODES.missingNode() : answer.path(assigned);
 				if (key.isMissingNode() || key.isNull()) {
-					return null;
+					return named ? addressed(name) : null;
 				}
 				return collection + "("
 						+ (key.isNumber() ? key.asString() : "'" + key.asString().replace("'", "''") + "'") + ")";
@@ -429,11 +429,29 @@ public final class WriteProbe {
 		// DocumentReference, which has none of a Document's own properties
 		String selectType = c.path("selectType").asString(type);
 		String select = select(selectType);
-		String from = text(c.path("source").asString(), "");
-		// A source can be a query (a folder's contents, by name): the select goes with it
-		ProbeClient.Answer source = client.get(from + (from.contains("?") ? "&" : "?") + select);
-		if (!source.ok() || source.body() == null) {
-			result.set("source", outcome(source));
+		String from = "";
+		ProbeClient.Answer source = null;
+		JsonNode sourceSpec = c.path("source");
+		if (sourceSpec.isArray()) {
+			if (sourceSpec.isEmpty()) {
+				throw new IllegalArgumentException("Case " + c.path("id").asString() + " has an empty source array");
+			}
+			for (JsonNode candidate : sourceSpec) {
+				from = text(candidate.asString(), "");
+				source = checkReachable(client.get(from + (from.contains("?") ? "&" : "?") + select));
+				if (source.ok() && source.body() != null) {
+					break;
+				}
+			}
+		}
+		else {
+			from = text(sourceSpec.asString(), "");
+			// A source can be a query (a folder's contents, by name): the select goes
+			// with it
+			source = checkReachable(client.get(from + (from.contains("?") ? "&" : "?") + select));
+		}
+		if (source == null || !source.ok() || source.body() == null) {
+			result.set("source", source == null ? NODES.objectNode().put("outcome", "untested") : outcome(source));
 			return result;
 		}
 		// A source can be a list, such as a cube's annotations: its first
@@ -1225,6 +1243,8 @@ public final class WriteProbe {
 		}
 		navigations.sort(Comparator.comparing(CsdlNavigationProperty::name));
 		ObjectNode out = NODES.objectNode();
+		JsonNode skipNavs = c.path("skipNavigations");
+		String schemaVersion = metadata.schemaVersion().orElse("");
 		for (CsdlNavigationProperty navigation : navigations) {
 			String nav = navigation.name();
 			String target = simple(navigation.type().name());
@@ -1232,9 +1252,21 @@ public final class WriteProbe {
 			ObjectNode n = out.putObject(nav);
 			ObjectNode post = n.putObject("post");
 			ObjectNode patch = n.putObject("patch");
-			// The case's own target for a type, else the cases'
-			JsonNode targets = c.path("targets").has(target) ? c.path("targets") : cases.path("targets");
-			String bound = target(targets.path(target));
+			JsonNode skipped = skipNavs.path(nav);
+			if (skipped.isObject() && versionAtLeast(schemaVersion, skipped.path("from").asString(""))) {
+				String why = skipped.path("why").asString("skipped");
+				post.putObject("bind").put("outcome", "untested").put("why", why);
+				post.putObject("nested").put("outcome", "untested").put("why", why);
+				patch.putObject("bind").put("outcome", "untested").put("why", why);
+				patch.putObject("nested").put("outcome", "untested").put("why", why);
+				continue;
+			}
+			// The case's own target for this navigation, else for its target type, else
+			// the cases'
+			JsonNode targetSpec = c.path("targets").has(nav) ? c.path("targets").path(nav)
+					: c.path("targets").has(target) ? c.path("targets").path(target)
+							: cases.path("targets").path(target);
+			String bound = target(targetSpec);
 			if (bound == null) {
 				post.putObject("bind").put("outcome", "untested");
 				patch.putObject("bind").put("outcome", "untested");
@@ -1301,7 +1333,7 @@ public final class WriteProbe {
 		if (!spec.isObject()) {
 			return null;
 		}
-		ProbeClient.Answer found = client.get(text(spec.path("from").asString(), ""));
+		ProbeClient.Answer found = checkReachable(client.get(text(spec.path("from").asString(), "")));
 		if (!found.ok() || found.body() == null) {
 			return null;
 		}
@@ -1409,7 +1441,7 @@ public final class WriteProbe {
 	 * order; none when a single-valued one is unset; null when TM1 won't list it.
 	 */
 	private @Nullable List<String> navKeys(String at, String nav) {
-		ProbeClient.Answer answer = client.get(at + "/" + nav);
+		ProbeClient.Answer answer = checkReachable(client.get(at + "/" + nav));
 		if (answer.status() == 204 || answer.status() == 404) {
 			return List.of();
 		}
@@ -1489,6 +1521,27 @@ public final class WriteProbe {
 
 	private static String simple(String qualifiedName) {
 		return qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1);
+	}
+
+	/** Numeric dot-separated version check; empty {@code from} always matches. */
+	static boolean versionAtLeast(String actual, String from) {
+		if (from.isEmpty()) {
+			return true;
+		}
+		if (actual.isEmpty()) {
+			return false;
+		}
+		String[] a = actual.split("\\.", -1);
+		String[] b = from.split("\\.", -1);
+		int max = Math.max(a.length, b.length);
+		for (int i = 0; i < max; i++) {
+			int av = i < a.length ? Integer.parseInt(a[i]) : 0;
+			int bv = i < b.length ? Integer.parseInt(b[i]) : 0;
+			if (av != bv) {
+				return av > bv;
+			}
+		}
+		return true;
 	}
 
 	private JsonNode signedIn(String name, String set, String other) {
@@ -1723,8 +1776,15 @@ public final class WriteProbe {
 		return result;
 	}
 
+	private ProbeClient.Answer checkReachable(ProbeClient.Answer answer) {
+		if (answer.status() == 503) {
+			throw new IllegalStateException("TM1 answered 503 (server unavailable): " + answer.body());
+		}
+		return answer;
+	}
+
 	private ObjectNode outcome(ProbeClient.Answer answer) {
-		return outcomeOf(answer, prefix);
+		return outcomeOf(checkReachable(answer), prefix);
 	}
 
 	/**
@@ -1799,7 +1859,7 @@ public final class WriteProbe {
 	}
 
 	private ObjectNode readBack(String at, String select) {
-		ProbeClient.Answer answer = client.get(at + "?" + select);
+		ProbeClient.Answer answer = checkReachable(client.get(at + "?" + select));
 		return answer.ok() && answer.body() != null ? clean(answer.body()) : NODES.objectNode();
 	}
 

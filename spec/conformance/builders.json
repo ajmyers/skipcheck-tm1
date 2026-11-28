@@ -20,7 +20,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "AdminHost", "AllowReadOnlyChoreReschedule", "AuditLog", "Clients", "DebugLog", "DisableSandboxing", "DownTime", "EnableSandboxDimension", "EventLog", "ExternalDatabase", "FileRetry", "Java", "Language", "MaskUserNameInServerTools", "PerfMonActive", "PerformanceMonitorOn", "RunningInBackground", "ServerLog", "ServerName", "StartupChores", "TM1Web", "TopLog", "UnicodeUpperLowerCase" ],
+      "setters" : [ "AdminHost", "AllowReadOnlyChoreReschedule", "AuditLog", "Clients", "DebugLog", "DefaultNumberFormat", "DisableSandboxing", "DownTime", "EnableSandboxDimension", "EventLog", "ExternalDatabase", "FileRetry", "Java", "Language", "LegacyTransactionLog", "MaskUserNameInServerTools", "PerfMonActive", "PerformanceMonitorOn", "RunningInBackground", "ServerLog", "ServerName", "StartupChores", "TM1Web", "TopLog", "UnicodeUpperLowerCase" ],
       "values" : {
         "AuditLog" : "AuditLogSettingsPatch",
         "Clients" : "ClientSettingsPatch",
@@ -167,7 +167,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ "Dimensions" ],
-      "setters" : [ "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityMostRestrictive", "Dimensions@odata.bind", "DrillthroughRules", "Name", "PrivateViews", "Rules", "ViewStorageMaxMemory", "Views" ],
+      "setters" : [ "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityDefaultValue", "CellSecurityMostRestrictive", "Dimensions@odata.bind", "DrillthroughRules", "Name", "PrivateViews", "Rules", "ViewStorageMaxMemory", "ViewStorageMinTime", "Views" ],
       "values" : {
         "PrivateViews" : "ViewCreate[]",
         "Views" : "ViewCreate[]"
@@ -177,7 +177,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityMostRestrictive", "DrillthroughRules", "Rules", "ViewStorageMaxMemory" ],
+      "setters" : [ "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityDefaultValue", "CellSecurityMostRestrictive", "DrillthroughRules", "MeasuresDimension@odata.bind", "Rules", "TimeDimension@odata.bind", "ViewStorageMaxMemory", "ViewStorageMinTime" ],
       "values" : { }
     },
     "CubeReferenceCreate" : {
@@ -205,7 +205,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "DefaultHierarchy", "Hierarchies", "Name" ],
+      "setters" : [ "AllLeavesHierarchyName", "DefaultHierarchy", "Hierarchies", "Name" ],
       "values" : {
         "DefaultHierarchy" : "HierarchyCreate",
         "Hierarchies" : "HierarchyCreate[]"
@@ -215,7 +215,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "DefaultHierarchy" ],
+      "setters" : [ "AllLeavesHierarchyName", "DefaultHierarchy" ],
       "values" : {
         "DefaultHierarchy" : "HierarchyCreate"
       }
@@ -292,7 +292,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "ODBCLibraryPath", "ODBCTimeoutInSeconds", "SQLFetchType", "SQLRowsetSize", "TM1ConnectorforSAP", "UseNewConnectorforSAP" ],
+      "setters" : [ "FlightServiceLocation", "ODBCLibraryPath", "ODBCServiceRoot", "ODBCTimeoutInSeconds", "SQLFetchType", "SQLRowsetSize", "TM1ConnectorforSAP", "UseNewConnectorforSAP" ],
       "values" : { }
     },
     "FileRetrySettingsPatch" : {
@@ -339,7 +339,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "ComponentsSortSense", "ComponentsSortType", "Edges", "Elements", "ElementsSortSense", "ElementsSortType", "Name", "PrivateSubsets", "Subsets" ],
+      "setters" : [ "ComponentsSortSense", "ComponentsSortType", "DefaultMemberName", "Edges", "Elements", "ElementsSortSense", "ElementsSortType", "Name", "PrivateSubsets", "Subsets" ],
       "values" : {
         "Edges" : "EdgeCreate[]",
         "Elements" : "ElementCreate[]",
@@ -351,7 +351,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "ComponentsSortSense", "ComponentsSortType", "ElementsSortSense", "ElementsSortType" ],
+      "setters" : [ "ComponentsSortSense", "ComponentsSortType", "DefaultMemberName", "ElementsSortSense", "ElementsSortType" ],
       "values" : { }
     },
     "JavaSettingsPatch" : {
@@ -458,7 +458,7 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "ApplyMaximumViewSizeToEntireTransaction", "CacheFriendlyMalloc", "DisableMemoryCache", "LockPagesInMemory", "MaximumMemoryForSubsetUndoKB", "MaximumUserSandboxSizeMB", "MaximumViewSizeMB" ],
+      "setters" : [ "ApplyMaximumViewSizeToEntireTransaction", "CacheFriendlyMalloc", "DisableMemoryCache", "LockPagesInMemory", "MaximumGlobalQueryMemorySizeMB", "MaximumMemoryForSubsetUndoKB", "MaximumSingleQueryMemorySizeMB", "MaximumUserSandboxSizeMB", "MaximumViewSizeMB" ],
       "values" : { }
     },
     "ModellingSettingsPatch" : {

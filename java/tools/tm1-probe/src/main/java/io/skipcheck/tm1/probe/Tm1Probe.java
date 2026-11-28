@@ -11,15 +11,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NavigableSet;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -55,6 +58,8 @@ public final class Tm1Probe {
 
 	private final int parallelism;
 
+	private final int batchSize;
+
 	private final Consumer<String> log;
 
 	/**
@@ -68,13 +73,46 @@ public final class Tm1Probe {
 	 * @param log where progress goes
 	 */
 	public Tm1Probe(List<ProbeClient> servers, CsdlDocument metadata, int parallelism, Consumer<String> log) {
+		this(servers, metadata, parallelism, ProbeClient.BATCH_LIMIT, log);
+	}
+
+	/**
+	 * A probe with a custom {@code $batch} size.
+	 * @param servers a client for each server: the same TM1 version, from the same source
+	 * @param metadata the servers' {@code $metadata}
+	 * @param parallelism how many batches to send each server at once
+	 * @param batchSize requests per {@code $batch}
+	 * @param log where progress goes
+	 */
+	public Tm1Probe(List<ProbeClient> servers, CsdlDocument metadata, int parallelism, int batchSize,
+			Consumer<String> log) {
 		if (servers.isEmpty()) {
 			throw new IllegalArgumentException("No server to probe");
 		}
 		this.servers = List.copyOf(servers);
 		this.metadata = metadata;
 		this.parallelism = parallelism;
+		this.batchSize = batchSize;
 		this.log = log;
+	}
+
+	/**
+	 * Reads the server's {@code ProductVersion}.
+	 * @return the product version, or empty if unavailable
+	 */
+	public String productVersion() {
+		String productVersion = "";
+		JsonNode product = servers.get(0).get("Configuration/ProductVersion").body();
+		if (product != null) {
+			productVersion = product.path("value").asString("");
+		}
+		if (productVersion.isEmpty()) {
+			JsonNode server = servers.get(0).get("Server?$select=ProductVersion").body();
+			if (server != null) {
+				productVersion = server.path("ProductVersion").asString("");
+			}
+		}
+		return productVersion;
 	}
 
 	/**
@@ -84,11 +122,22 @@ public final class Tm1Probe {
 	 * @return what it found
 	 */
 	public ProbeReport run(byte[] binary, Collection<String> earlier) {
-		JsonNode product = servers.get(0).get("Configuration/ProductVersion").body();
-		String productVersion = product == null ? "" : product.path("value").asString("");
+		return run(binary, earlier, true);
+	}
+
+	/**
+	 * Runs the probe, optionally skipping extraction from {@code binary} (probing only
+	 * {@code earlier} and declared names, plus all write and collection cases).
+	 * @param binary the servers' {@code bin64/tm1s.exe} (still hashed for the report)
+	 * @param earlier names earlier probes found
+	 * @param extractBinary whether to extract all candidate names from {@code binary}
+	 * @return what it found
+	 */
+	public ProbeReport run(byte[] binary, Collection<String> earlier, boolean extractBinary) {
+		String productVersion = productVersion();
 		String schemaVersion = metadata.schemaVersion().orElse("");
 
-		NavigableSet<String> candidates = new TreeSet<>(BinaryNames.extract(binary));
+		NavigableSet<String> candidates = new TreeSet<>(extractBinary ? BinaryNames.extract(binary) : Set.of());
 		candidates.addAll(earlier);
 		metadata.structuredTypes().forEach(t -> declared(t).forEach(candidates::add));
 		log.accept(candidates.size() + " candidate names, " + servers.size() + " server(s)");
@@ -99,6 +148,7 @@ public final class Tm1Probe {
 		NavigableSet<String> unreached = new ConcurrentSkipListSet<>();
 		WriteProbe.Result writes;
 		List<Map<String, String>> seeds = onEachServer(ProbeFixtures::create);
+		Throwable failure = null;
 		try {
 			onEachServer(client -> {
 				int share = servers.indexOf(client);
@@ -110,11 +160,32 @@ public final class Tm1Probe {
 					ProbeFixtures.PREFIX, log)
 				.run();
 		}
+		catch (Throwable t) {
+			failure = t;
+			throw t;
+		}
 		finally {
-			onEachServer(client -> {
-				ProbeFixtures.delete(client);
-				return Boolean.TRUE;
-			});
+			boolean interrupted = Thread.interrupted();
+			try {
+				for (ProbeClient client : servers) {
+					try {
+						ProbeFixtures.delete(client);
+					}
+					catch (Throwable cleanupError) {
+						if (failure != null) {
+							failure.addSuppressed(cleanupError);
+						}
+						else {
+							log.accept("Fixture cleanup failed: " + cleanupError.getMessage());
+						}
+					}
+				}
+			}
+			finally {
+				if (interrupted) {
+					Thread.currentThread().interrupt();
+				}
+			}
 		}
 		return new ProbeReport(productVersion, schemaVersion, sha256(binary), candidates.size(), undeclared, refused,
 				unverifiable, unreached, writes.writes(), writes.collections());
@@ -143,17 +214,28 @@ public final class Tm1Probe {
 
 	/**
 	 * Runs something on every server at once; each one's result, in the servers' order.
+	 * Cancels all remaining servers immediately if any fails.
 	 */
 	private <T> List<T> onEachServer(Function<ProbeClient, T> task) {
-		List<T> results = new ArrayList<>();
-		try (ExecutorService pool = Executors.newFixedThreadPool(servers.size())) {
-			List<Future<T>> futures = new ArrayList<>();
-			for (ProbeClient server : servers) {
-				futures.add(pool.submit(() -> task.apply(server)));
+		record Indexed<T>(int index, T value) {
+		}
+		List<@Nullable T> results = new ArrayList<>(servers.size());
+		for (int i = 0; i < servers.size(); i++) {
+			results.add(null);
+		}
+		ExecutorService pool = Executors.newFixedThreadPool(servers.size());
+		try {
+			CompletionService<Indexed<T>> completion = new ExecutorCompletionService<>(pool);
+			for (int i = 0; i < servers.size(); i++) {
+				int idx = i;
+				ProbeClient server = servers.get(i);
+				completion.submit(() -> new Indexed<>(idx, task.apply(server)));
 			}
-			for (Future<T> future : futures) {
-				results.add(future.get());
+			for (int i = 0; i < servers.size(); i++) {
+				Indexed<T> done = completion.take().get();
+				results.set(done.index(), done.value());
 			}
+			return results.stream().map(Objects::requireNonNull).toList();
 		}
 		catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -162,7 +244,21 @@ public final class Tm1Probe {
 		catch (ExecutionException e) {
 			throw new IllegalStateException("The probe failed", e.getCause());
 		}
-		return results;
+		finally {
+			pool.shutdownNow();
+			boolean wasInterrupted = Thread.interrupted();
+			try {
+				pool.awaitTermination(5, TimeUnit.SECONDS);
+			}
+			catch (InterruptedException e) {
+				wasInterrupted = true;
+			}
+			finally {
+				if (wasInterrupted) {
+					Thread.currentThread().interrupt();
+				}
+			}
+		}
 	}
 
 	/**
@@ -173,10 +269,14 @@ public final class Tm1Probe {
 			Map<String, NavigableMap<String, String>> undeclared, Map<String, NavigableSet<String>> refused,
 			Set<String> unverifiable, Set<String> unreached) {
 		ProbeClient client = servers.get(share);
-		PropertyNameOracle oracle = new PropertyNameOracle(client, parallelism);
+		PropertyNameOracle oracle = new PropertyNameOracle(client, parallelism, batchSize);
 		NavigableMap<String, ProbePaths.Reach> reach = new ProbePaths(metadata, client, oracle, ProbeFixtures.PREFIX)
 			.find(seeds);
 		List<Map.Entry<String, ProbePaths.Reach>> types = List.copyOf(reach.entrySet());
+		long verifiable = types.stream().filter(e -> e.getValue().path() != null).count();
+		if (share == 0) {
+			log.accept(verifiable + " verifiable entity type(s) out of " + types.size());
+		}
 		for (int t = share; t < types.size(); t += servers.size()) {
 			String type = types.get(t).getKey();
 			ProbePaths.Reach where = types.get(t).getValue();
@@ -186,6 +286,7 @@ public final class Tm1Probe {
 				log.accept(type + ": " + (where.entity() == null ? "no path found" : "TM1 doesn't check names"));
 				continue;
 			}
+			long started = System.nanoTime();
 			Set<String> declared = declared(type);
 			NavigableSet<String> accepted = oracle.accepted(path, candidates);
 			NavigableSet<String> extra = new TreeSet<>(accepted);
@@ -198,7 +299,8 @@ public final class Tm1Probe {
 			if (!missing.isEmpty()) {
 				refused.put(type, missing);
 			}
-			log.accept(type + " at " + path + ": undeclared " + extra
+			long seconds = (System.nanoTime() - started) / 1_000_000_000L;
+			log.accept(type + " at " + path + " (" + seconds + "s): undeclared " + extra
 					+ (missing.isEmpty() ? "" : ", declared but refused " + missing));
 		}
 	}

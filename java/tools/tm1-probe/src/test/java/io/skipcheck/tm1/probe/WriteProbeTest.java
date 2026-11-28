@@ -726,4 +726,176 @@ class WriteProbeTest {
 			.isFalse();
 	}
 
+	@Test
+	void fallsBackToNameWhenAssignedKeyIsAbsentAndSupportsSourceArrayFallback() throws Exception {
+		String metadata = """
+				<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0">
+				 <edmx:DataServices>
+				  <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="ibm.tm1.api.v1" Alias="tm1">
+				   <EntityType Name="Link"><Key><PropertyRef Name="ID"/></Key>
+				    <Property Name="ID" Type="Edm.String"/>
+				    <Property Name="Name" Type="Edm.String" Nullable="false"/>
+				    <Property Name="URL" Type="Edm.String"/>
+				   </EntityType>
+				   <EntityContainer Name="API"><EntitySet Name="Links" EntityType="tm1.Link"/></EntityContainer>
+				  </Schema>
+				 </edmx:DataServices>
+				</edmx:Edmx>""";
+		String cases = """
+				{"cases": [{"id": "Link", "type": "Link", "collection": "Links",
+				  "source": ["Links('{p}Link.extr')", "Links('{p}Link')"],
+				  "assigned": "ID", "base": {"URL": "https://a.example"}}]}""";
+		Map<String, ObjectNode> links = new LinkedHashMap<>();
+		links.put("PLink",
+				(ObjectNode) ProbeClient.JSON.readTree("{\"Name\": \"PLink\", \"URL\": \"https://s.example\"}"));
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			String path = target.replaceAll("\\?.*", "");
+			if (method.equals("POST") && path.equals("Links") && body != null) {
+				String name = body.path("Name").asString();
+				ObjectNode created = ProbeClient.JSON.createObjectNode();
+				created.put("Name", name);
+				created.put("URL", body.path("URL").asString(""));
+				links.put(name, created);
+				return new FakeTm1.Reply(201, created);
+			}
+			Matcher m = Pattern.compile("Links\\('([^']*)'\\)").matcher(path);
+			if (!m.matches() || !links.containsKey(m.group(1))) {
+				return new FakeTm1.Reply(404, null);
+			}
+			ObjectNode link = links.get(m.group(1));
+			return switch (method) {
+				case "GET" -> new FakeTm1.Reply(200, link);
+				case "PATCH" -> {
+					if (body != null && body.has("URL")) {
+						link.put("URL", body.path("URL").asString());
+					}
+					yield new FakeTm1.Reply(204, null);
+				}
+				case "DELETE" -> {
+					links.remove(m.group(1));
+					yield new FakeTm1.Reply(204, null);
+				}
+				default -> new FakeTm1.Reply(405, null);
+			};
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			JsonNode out = new WriteProbe(client, CsdlParser.parse(metadata), Map.of(),
+					ProbeClient.JSON.readTree(cases), "P", l -> {
+					})
+				.run()
+				.writes()
+				.get("Link");
+			assertThat(out.has("source")).isFalse();
+			assertThat(outcome(out.path("minimal"))).isEqualTo("accepted");
+			assertThat(outcome(out.path("patch").path("URL"))).isEqualTo("applied");
+			assertThat(links).containsOnlyKeys("PLink");
+		}
+	}
+
+	@Test
+	void skipsNavigationsFromSchemaVersionAndUsesPerNavigationTargets() throws Exception {
+		String metadataV12 = """
+				<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0">
+				 <edmx:DataServices>
+				  <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="ibm.tm1.api.v1" Alias="tm1">
+				   <Annotation Term="Core.SchemaVersion" String="12.6.0"/>
+				   <EntityType Name="Dim"><Key><PropertyRef Name="Name"/></Key>
+				    <Property Name="Name" Type="Edm.String" Nullable="false"/>
+				   </EntityType>
+				   <EntityType Name="Box"><Key><PropertyRef Name="Name"/></Key>
+				    <Property Name="Name" Type="Edm.String" Nullable="false"/>
+				    <NavigationProperty Name="First" Type="tm1.Dim"/>
+				    <NavigationProperty Name="Second" Type="tm1.Dim"/>
+				    <NavigationProperty Name="Crashy" Type="tm1.Dim"/>
+				   </EntityType>
+				   <EntityContainer Name="API">
+				    <EntitySet Name="Dims" EntityType="tm1.Dim"/>
+				    <EntitySet Name="Boxes" EntityType="tm1.Box"/>
+				   </EntityContainer>
+				  </Schema>
+				 </edmx:DataServices>
+				</edmx:Edmx>""";
+		String cases = """
+				{"targets": {"Dim": "Dims('Default')"},
+				 "cases": [{"id": "Box", "type": "Box", "collection": "Boxes", "source": "Boxes('{p}Box')", "base": {},
+				  "targets": {"First": "Dims('One')", "Second": "Dims('Two')"},
+				  "skipNavigations": {"Crashy": {"from": "12.0.0", "why": "crashes v12"}}}]}""";
+		List<String> boundFirst = new ArrayList<>();
+		List<String> boundSecond = new ArrayList<>();
+		List<String> requested = new ArrayList<>();
+		Map<String, ObjectNode> boxes = new LinkedHashMap<>();
+		boxes.put("PBox", (ObjectNode) ProbeClient.JSON.readTree("{\"Name\": \"PBox\"}"));
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			requested.add(method + " " + target);
+			String path = target.replaceAll("\\?.*", "");
+			if (method.equals("POST") && path.equals("Boxes") && body != null) {
+				if (body.has("First@odata.bind")) {
+					boundFirst.add(body.path("First@odata.bind").asString());
+				}
+				if (body.has("Second@odata.bind")) {
+					boundSecond.add(body.path("Second@odata.bind").asString());
+				}
+				ObjectNode b = ProbeClient.JSON.createObjectNode().put("Name", body.path("Name").asString());
+				boxes.put(body.path("Name").asString(), b);
+				return new FakeTm1.Reply(201, b);
+			}
+			Matcher m = Pattern.compile("Boxes\\('([^']*)'\\)(.*)").matcher(path);
+			if (!m.matches() || !boxes.containsKey(m.group(1))) {
+				return new FakeTm1.Reply(404, null);
+			}
+			return switch (method) {
+				case "GET" ->
+					m.group(2).isEmpty() ? new FakeTm1.Reply(200, boxes.get(m.group(1))) : new FakeTm1.Reply(404, null);
+				case "PATCH" -> new FakeTm1.Reply(204, null);
+				case "DELETE" -> {
+					boxes.remove(m.group(1));
+					yield new FakeTm1.Reply(204, null);
+				}
+				default -> new FakeTm1.Reply(405, null);
+			};
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			JsonNode navs = new WriteProbe(client, CsdlParser.parse(metadataV12), Map.of(),
+					ProbeClient.JSON.readTree(cases), "P", l -> {
+					})
+				.run()
+				.writes()
+				.get("Box")
+				.path("navigations");
+			assertThat(boundFirst).contains("Dims('One')");
+			assertThat(boundSecond).contains("Dims('Two')");
+			assertThat(navs.path("Crashy").path("post").path("bind").path("outcome").asString()).isEqualTo("untested");
+			assertThat(navs.path("Crashy").path("post").path("bind").path("why").asString()).isEqualTo("crashes v12");
+			assertThat(requested).noneMatch(r -> r.contains("Crashy"));
+			// Below the skip threshold (11.8.35 < 12.0.0), Crashy is still probed
+			requested.clear();
+			JsonNode v11Navs = new WriteProbe(client, CsdlParser.parse(metadataV12.replace("12.6.0", "11.8.35")),
+					Map.of(), ProbeClient.JSON.readTree(cases), "P", l -> {
+					})
+				.run()
+				.writes()
+				.get("Box")
+				.path("navigations");
+			assertThat(v11Navs.path("Crashy").path("post").path("bind").has("why")).isFalse();
+			assertThat(requested).anyMatch(r -> r.contains("Crashy"));
+		}
+		assertThat(WriteProbe.versionAtLeast("12.6.0", "12.0.0")).isTrue();
+		assertThat(WriteProbe.versionAtLeast("11.8.35", "12.0.0")).isFalse();
+		assertThat(WriteProbe.versionAtLeast("12.0", "12.0.0")).isTrue();
+		assertThat(WriteProbe.versionAtLeast("", "12.0.0")).isFalse();
+		assertThat(WriteProbe.versionAtLeast("", "")).isTrue();
+	}
+
+	@Test
+	void failsFastWhenServerAnswers503() throws Exception {
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> new FakeTm1.Reply(503,
+				ProbeClient.JSON.readTree("{\"error\": {\"message\": \"replica down\"}}")))) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			assertThatThrownBy(() -> new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(),
+					ProbeClient.JSON.readTree(CASES), "P", l -> {
+					})
+				.run()).isInstanceOf(IllegalStateException.class).hasMessageContaining("503");
+		}
+	}
+
 }

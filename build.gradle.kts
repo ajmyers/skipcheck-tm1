@@ -301,7 +301,7 @@ tasks.register("containerConformance") {
 // The probe: what a TM1 version does that its $metadata doesn't say (java/tools/tm1-probe/README.md).
 // It reads the server's binary out of the container it starts, so it needs a TM1 source the
 // container mounts: TM1_URL, a server already running, won't do.
-val probeSources = serverSources
+val probeSources = serverSources + engineSources
 val probeTm1Prepare = tasks.register("probeTm1Prepare") {
 	description = "Checks a TM1 source is configured for the probe."
 	val configured = probeSources.map { providers.environmentVariable(it) }

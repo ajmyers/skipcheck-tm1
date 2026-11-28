@@ -76,7 +76,7 @@ public final class ProbeFixtures {
 							 "Titles": []}"""),
 			step("POST", "Cubes('%1$sCube')/Views", """
 					{"@odata.type": "ibm.tm1.api.v1.MDXView", "Name": "%1$sMdx",
-					 "MDX": "SELECT {[%1$sDim].[%1$sA]} ON 0 FROM [%1$sCube]"}"""),
+					 "MDX": "SELECT {[%1$sDim].[%1$sDim].[%1$sA]} ON 0 FROM [%1$sCube]"}"""),
 			step("POST", "Cubes('%1$sCube')/tm1.Update", """
 					{"Cells": [{"Tuple@odata.bind": [
 					 "Dimensions('%1$sDim')/Hierarchies('%1$sDim')/Elements('%1$sB')",
@@ -178,6 +178,7 @@ public final class ProbeFixtures {
 										// and
 										// .extr
 			"Contents('Applications')/Contents('%1$sFolder')/Contents('%1$sLink.extr')",
+			"Contents('Applications')/Contents('%1$sFolder')/Contents('%1$sLink')",
 			"Contents('Applications')/Contents('%1$sFolder')");
 
 	private ProbeFixtures() {
@@ -208,7 +209,7 @@ public final class ProbeFixtures {
 		ProbeClient.Answer cellset = client.send("POST", "ExecuteMDX",
 				ProbeClient.JSON.readTree(
 						"""
-								{"MDX": "SELECT {[%1$sDim].[%1$sA], [%1$sDim].[%1$sB]} ON 0, {[%1$sMeasures].[%1$sValue]} ON 1 FROM [%1$sCube]"}"""
+								{"MDX": "SELECT {[%1$sDim].[%1$sDim].[%1$sA], [%1$sDim].[%1$sDim].[%1$sB]} ON 0, {[%1$sMeasures].[%1$sValue]} ON 1 FROM [%1$sCube]"}"""
 							.formatted(PREFIX)));
 		JsonNode id = cellset.body() == null ? null : cellset.body().get("ID");
 		if (!cellset.ok() || id == null) {

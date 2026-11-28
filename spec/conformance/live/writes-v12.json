@@ -1,0 +1,147 @@
+{
+	"specVersion" : 1,
+	"name" : "writes-v12",
+	"tm1From" : "12.0",
+	"description" : "Newly verified writes added with the TM1 12.6.0 probe (including Cube.CellSecurityDefaultValue, also verified on 11.8.35): Dimension.AllLeavesHierarchyName, Hierarchy.DefaultMemberName, Cube.CellSecurityDefaultValue, Cube.ViewStorageMinTime, Cube.MeasuresDimension/TimeDimension PATCH bindings, and the new TM1 v12 static configuration settings. ProbedWritesCoverageTest and LiveBuildersCoverageTest hold these setters to this scenario.",
+	"names" : [ "dim", "measures", "cube" ],
+	"steps" : [
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${dim}", "AllLeavesHierarchyName" : "AllLeaf", "Hierarchies" : [ { "Name" : "${dim}", "Elements" : [ { "Name" : "A", "Type" : "Numeric" }, { "Name" : "B", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${dim}" } }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${dim}", { "$query" : { "select" : [ "AllLeavesHierarchyName" ] } } ],
+			"expect" : { "fields" : { "AllLeavesHierarchyName" : "AllLeaf" } }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "update",
+			"params" : [ "name", "patch" ],
+			"args" : [ "${dim}", { "$patch" : "DimensionPatch", "json" : { "AllLeavesHierarchyName" : "CustomLeaves" } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${dim}", { "$query" : { "select" : [ "AllLeavesHierarchyName" ] } } ],
+			"expect" : { "fields" : { "AllLeavesHierarchyName" : "CustomLeaves" } }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${measures}", "Hierarchies" : [ { "Name" : "${measures}", "Elements" : [ { "Name" : "Value", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${measures}" } }
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "create",
+			"params" : [ "dimension", "hierarchy" ],
+			"args" : [ "${dim}", { "$patch" : "HierarchyCreate", "json" : { "Name" : "Alt", "DefaultMemberName" : "A", "Elements" : [ { "Name" : "A", "Type" : "Numeric" }, { "Name" : "B", "Type" : "Numeric" } ] } } ],
+			"expect" : { "fields" : { "Name" : "Alt" } }
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "get",
+			"params" : [ "dimension", "hierarchy", "query" ],
+			"args" : [ "${dim}", "Alt", { "$query" : { "select" : [ "DefaultMemberName" ] } } ],
+			"expect" : { "fields" : { "DefaultMemberName" : "A" } }
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "update",
+			"params" : [ "dimension", "hierarchy", "patch" ],
+			"args" : [ "${dim}", "Alt", { "$patch" : "HierarchyPatch", "json" : { "DefaultMemberName" : "B" } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "get",
+			"params" : [ "dimension", "hierarchy", "query" ],
+			"args" : [ "${dim}", "Alt", { "$query" : { "select" : [ "DefaultMemberName" ] } } ],
+			"expect" : { "fields" : { "DefaultMemberName" : "B" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "create",
+			"params" : [ "cube" ],
+			"args" : [ { "$patch" : "CubeCreate", "json" : { "Name" : "${cube}", "Dimensions@odata.bind" : [ "Dimensions('${dim}')", "Dimensions('${measures}')" ], "CellSecurityDefaultValue" : "Read", "ViewStorageMinTime" : 10 } } ],
+			"expect" : { "fields" : { "Name" : "${cube}" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "CellSecurityDefaultValue", "ViewStorageMinTime" ] } } ],
+			"expect" : { "fields" : { "CellSecurityDefaultValue" : "Read", "ViewStorageMinTime" : 10 } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "update",
+			"params" : [ "name", "patch" ],
+			"args" : [ "${cube}", { "$patch" : "CubePatch", "json" : { "CellSecurityDefaultValue" : "Write", "ViewStorageMinTime" : 20, "MeasuresDimension@odata.bind" : "Dimensions('${measures}')", "TimeDimension@odata.bind" : "Dimensions('${dim}')" } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "CellSecurityDefaultValue", "ViewStorageMinTime" ] } } ],
+			"expect" : { "fields" : { "CellSecurityDefaultValue" : "Write", "ViewStorageMinTime" : 20 } }
+		},
+		{
+			"service" : "server",
+			"method" : "updateStaticConfiguration",
+			"params" : [ "patch" ],
+			"args" : [ { "$patch" : "ServerSettingsPatch", "json" : { "Administration" : { "DefaultNumberFormat" : "#,##0.00", "LegacyTransactionLog" : "PT48H", "ExternalDatabase" : { "FlightServiceLocation" : "https://probe.example:8815", "ODBCServiceRoot" : "https://probe.example:8816" } }, "Performance" : { "Memory" : { "MaximumGlobalQueryMemorySizeMB" : 1024, "MaximumSingleQueryMemorySizeMB" : 512 } } } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "server",
+			"method" : "staticConfiguration",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : {  } } ],
+			"expect" : { "fields" : { "Administration" : { "Language" : "eng", "DefaultNumberFormat" : "#,##0.00", "DataBaseDirectory" : ".", "TopLog" : {  }, "ExternalDatabase" : { "FlightServiceLocation" : "https://probe.example:8815", "ODBCServiceRoot" : "https://probe.example:8816" }, "FileRetry" : {  }, "LegacyTransactionLog" : "PT48H" }, "Performance" : { "Memory" : { "MaximumGlobalQueryMemorySizeMB" : 1024, "MaximumSingleQueryMemorySizeMB" : 512 }, "MTCubeLoad" : { "Enabled" : false }, "MTFeeders" : { "Enabled" : false }, "MTQ" : {  }, "ViewCalculation" : {  }, "Stargate" : {  } } } }
+		},
+		{
+			"service" : "server",
+			"method" : "updateStaticConfiguration",
+			"params" : [ "patch" ],
+			"args" : [ { "$patch" : "ServerSettingsPatch", "json" : { "Administration" : { "DefaultNumberFormat" : null, "LegacyTransactionLog" : null, "ExternalDatabase" : { "FlightServiceLocation" : null, "ODBCServiceRoot" : null } }, "Performance" : { "Memory" : { "MaximumGlobalQueryMemorySizeMB" : null, "MaximumSingleQueryMemorySizeMB" : null } } } } ],
+			"expect" : { "none" : true }
+		}
+	],
+	"finally" : [
+		{
+			"service" : "server",
+			"method" : "updateStaticConfiguration",
+			"params" : [ "patch" ],
+			"args" : [ { "$patch" : "ServerSettingsPatch", "json" : { "Administration" : { "DefaultNumberFormat" : null, "LegacyTransactionLog" : null, "ExternalDatabase" : { "FlightServiceLocation" : null, "ODBCServiceRoot" : null } }, "Performance" : { "Memory" : { "MaximumGlobalQueryMemorySizeMB" : null, "MaximumSingleQueryMemorySizeMB" : null } } } } ]
+		},
+		{
+			"service" : "cubes",
+			"method" : "delete",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ]
+		},
+		{
+			"service" : "dimensions",
+			"method" : "delete",
+			"params" : [ "name" ],
+			"args" : [ "${dim}" ]
+		},
+		{
+			"service" : "dimensions",
+			"method" : "delete",
+			"params" : [ "name" ],
+			"args" : [ "${measures}" ]
+		}
+	]
+}
