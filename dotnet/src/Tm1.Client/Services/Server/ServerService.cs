@@ -90,4 +90,17 @@ public sealed class ServerService : Tm1Service
     [Tm1Endpoint("EntitySet Loggers")]
     public Task UpdateLoggerAsync(string name, LoggerPatch patch, CancellationToken cancellationToken = default) =>
         Session.ExecuteAsync(Tm1Request.Patch(Loggers.Key(Require(name, nameof(name))), Require(patch, nameof(patch))), cancellationToken);
+
+    /// <summary><c>Metrics()</c>, streamed: telemetry metrics collected from the database replicas.
+    /// Needs schema 12.5.0; on TM1 11, fails with <c>Tm1UnsupportedOperationException</c> before
+    /// sending a request.</summary>
+    [Tm1Endpoint("FunctionImport Metrics")]
+    public IAsyncEnumerable<Metric> MetricsAsync(ODataQuery? query = null, CancellationToken cancellationToken = default)
+    {
+        var operation = Tm1Operations.Metrics;
+        return Session.StreamAsync(
+            Tm1Request.List<Metric>(ODataPath.FunctionImport(operation.Import), query).Requires(operation.Capability()),
+            cancellationToken
+        );
+    }
 }

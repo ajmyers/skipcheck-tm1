@@ -53,6 +53,7 @@ public sealed class Tm1Client : IAsyncDisposable
         Groups = new GroupService(session);
         Sessions = new SessionService(session);
         Threads = new ThreadService(session);
+        Jobs = new JobService(session);
         Server = new ServerService(session);
         Logs = new LogService(session);
         Contents = new ContentService(session);
@@ -143,6 +144,9 @@ public sealed class Tm1Client : IAsyncDisposable
 
     /// <summary>Server threads, on this client's session.</summary>
     public ThreadService Threads { get; }
+
+    /// <summary>Active jobs on TM1 12, on this client's session.</summary>
+    public JobService Jobs { get; }
 
     /// <summary>The server, on this client's session.</summary>
     public ServerService Server { get; }
