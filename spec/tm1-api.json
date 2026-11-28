@@ -7,7 +7,11 @@
 			"tm1-schema-11.8.35.xml",
 			"tm1-schema-12.6.0.xml"
 		],
-		"probe" : "tm1-probe-11.8.35.json",
+		"probe" : "tm1-probe-12.6.0.json",
+		"probes" : [
+			"tm1-probe-11.8.35.json",
+			"tm1-probe-12.6.0.json"
+		],
 		"schemaVersion" : "12.6.0",
 		"odataVersion" : "4.0"
 	},
@@ -1184,7 +1188,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -1389,7 +1394,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -1882,11 +1888,12 @@
 					"type" : "Edm.String",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					},
 					"departure" : {
@@ -2127,11 +2134,12 @@
 					"type" : "Edm.String",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					}
 				}
@@ -2281,7 +2289,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -2385,7 +2394,8 @@
 			"properties" : [ ],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -2397,8 +2407,8 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
-						"ID" : "rejected",
+						"Attributes" : "ignored",
+						"ID" : "ignored",
 						"Name" : "rejected"
 					},
 					"nullRefused" : [
@@ -2451,7 +2461,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -2867,7 +2878,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -2877,14 +2889,15 @@
 						"AllowPersistentHolds" : "applied",
 						"Attributes" : "ignored",
 						"CalculationThresholdForStorage" : "applied",
-						"CellSecurityDefaultValue" : "rejected",
+						"CellSecurityDefaultValue" : "applied",
 						"CellSecurityMostRestrictive" : "applied",
 						"DrillthroughRules" : "applied",
 						"LastDataUpdate" : "transformed",
 						"LastSchemaUpdate" : "transformed",
+						"Locked" : "ignored",
 						"Rules" : "applied",
 						"ViewStorageMaxMemory" : "applied",
-						"ViewStorageMinTime" : "ignored"
+						"ViewStorageMinTime" : "applied"
 					}
 				},
 				"patch" : {
@@ -2892,14 +2905,15 @@
 						"AllowPersistentHolds" : "applied",
 						"Attributes" : "rejected",
 						"CalculationThresholdForStorage" : "applied",
-						"CellSecurityDefaultValue" : "rejected",
+						"CellSecurityDefaultValue" : "applied",
 						"CellSecurityMostRestrictive" : "applied",
 						"DrillthroughRules" : "applied",
 						"LastDataUpdate" : "ignored",
 						"LastSchemaUpdate" : "ignored",
+						"Locked" : "ignored",
 						"Rules" : "applied",
 						"ViewStorageMaxMemory" : "applied",
-						"ViewStorageMinTime" : "ignored"
+						"ViewStorageMinTime" : "applied"
 					},
 					"nullRefused" : [
 						"AllowPersistentHolds",
@@ -3025,7 +3039,8 @@
 			"properties" : [ ],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -3037,8 +3052,8 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
-						"ID" : "rejected",
+						"Attributes" : "ignored",
+						"ID" : "ignored",
 						"Name" : "rejected"
 					},
 					"nullRefused" : [
@@ -3250,20 +3265,23 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
 					"properties" : {
-						"AllLeavesHierarchyName" : "ignored",
+						"AllLeavesHierarchyName" : "applied",
 						"Attributes" : "ignored",
+						"Locked" : "ignored",
 						"UniqueName" : "ignored"
 					}
 				},
 				"patch" : {
 					"properties" : {
-						"AllLeavesHierarchyName" : "ignored",
+						"AllLeavesHierarchyName" : "applied",
 						"Attributes" : "rejected",
+						"Locked" : "ignored",
 						"UniqueName" : "ignored"
 					},
 					"nullRefused" : [
@@ -3333,7 +3351,8 @@
 			"properties" : [ ],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -3345,8 +3364,8 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
-						"ID" : "rejected",
+						"Attributes" : "ignored",
+						"ID" : "ignored",
 						"Name" : "rejected"
 					},
 					"nullRefused" : [
@@ -3407,7 +3426,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -3420,9 +3440,9 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
+						"Attributes" : "ignored",
 						"Content" : "untested",
-						"ID" : "rejected",
+						"ID" : "ignored",
 						"LastUpdated" : "unread",
 						"Name" : "rejected",
 						"Size" : "unread"
@@ -3544,7 +3564,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -3666,11 +3687,12 @@
 					"type" : "Edm.String",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					},
 					"departure" : {
@@ -3681,7 +3703,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -3690,6 +3713,7 @@
 						"DisplayString" : "ignored",
 						"Index" : "ignored",
 						"Level" : "ignored",
+						"Locked" : "ignored",
 						"Type" : "applied",
 						"UniqueName" : "ignored"
 					}
@@ -3700,6 +3724,7 @@
 						"DisplayString" : "ignored",
 						"Index" : "ignored",
 						"Level" : "ignored",
+						"Locked" : "ignored",
 						"Type" : "applied",
 						"UniqueName" : "ignored"
 					},
@@ -4190,7 +4215,8 @@
 			"properties" : [ ],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -4513,7 +4539,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -4704,11 +4731,12 @@
 					"type" : "Edm.String",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					},
 					"departure" : {
@@ -4719,7 +4747,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -4728,8 +4757,10 @@
 						"Cardinality" : "ignored",
 						"ComponentsSortSense" : "applied",
 						"ComponentsSortType" : "applied",
+						"DefaultMemberName" : "applied",
 						"ElementsSortSense" : "applied",
 						"ElementsSortType" : "applied",
+						"LevelNames" : "untested",
 						"Structure" : "ignored",
 						"UniqueName" : "ignored",
 						"ViewPrivateSubsets" : "ignored",
@@ -4742,8 +4773,10 @@
 						"Cardinality" : "ignored",
 						"ComponentsSortSense" : "applied",
 						"ComponentsSortType" : "applied",
+						"DefaultMemberName" : "applied",
 						"ElementsSortSense" : "applied",
 						"ElementsSortType" : "applied",
+						"LevelNames" : "untested",
 						"Structure" : "ignored",
 						"UniqueName" : "ignored",
 						"ViewPrivateSubsets" : "ignored",
@@ -4754,7 +4787,8 @@
 						"ComponentsSortSense",
 						"ComponentsSortType",
 						"ElementsSortSense",
-						"ElementsSortType"
+						"ElementsSortType",
+						"LevelNames"
 					],
 					"rename" : "ignored"
 				},
@@ -5273,7 +5307,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -5286,10 +5321,10 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
-						"ID" : "rejected",
+						"Attributes" : "ignored",
+						"ID" : "ignored",
 						"Name" : "rejected",
-						"URL" : "rejected"
+						"URL" : "applied"
 					},
 					"nullRefused" : [
 						"Attributes",
@@ -5345,7 +5380,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -5435,7 +5471,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -5475,7 +5512,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -6200,7 +6238,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -6488,7 +6527,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -6760,7 +6800,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -6829,7 +6870,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -6904,7 +6946,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -7187,7 +7230,8 @@
 			"properties" : [ ],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -7199,8 +7243,8 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
-						"ID" : "rejected",
+						"Attributes" : "ignored",
+						"ID" : "ignored",
 						"Name" : "rejected"
 					},
 					"nullRefused" : [
@@ -7662,7 +7706,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -7789,11 +7834,12 @@
 					"type" : "Edm.Boolean",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					}
 				}
@@ -7892,7 +7938,8 @@
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -7900,6 +7947,7 @@
 				},
 				"patch" : {
 					"properties" : {
+						"Access" : "untested",
 						"EncryptionAtRest" : "untested",
 						"ServerName" : "ignored"
 					},
@@ -8114,11 +8162,12 @@
 					"type" : "Edm.String",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					}
 				},
@@ -8127,18 +8176,20 @@
 					"type" : "Edm.Boolean",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					}
 				}
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -8216,7 +8267,8 @@
 			"properties" : [ ],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -8228,8 +8280,8 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
-						"ID" : "rejected",
+						"Attributes" : "ignored",
+						"ID" : "ignored",
 						"Name" : "rejected"
 					},
 					"nullRefused" : [
@@ -8456,11 +8508,12 @@
 					"type" : "Edm.Int64",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					}
 				},
@@ -8469,11 +8522,12 @@
 					"type" : "Edm.Int64",
 					"collection" : false,
 					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35.",
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
 					"undeclared" : {
 						"source" : "probe",
 						"observedIn" : [
-							"11.8.35"
+							"11.8.35",
+							"12.6.0"
 						]
 					}
 				}
@@ -8715,11 +8769,46 @@
 					"deprecated" : {
 						"version" : "12.0.0"
 					}
+				},
+				{
+					"name" : "PrivateSubsets",
+					"type" : "Edm.String",
+					"collection" : false,
+					"nullable" : true,
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 12.6.0.",
+					"undeclared" : {
+						"source" : "probe",
+						"observedIn" : [
+							"12.6.0"
+						]
+					},
+					"departure" : {
+						"read" : "json",
+						"note" : "Its type isn't known, so it's read as JSON."
+					}
+				},
+				{
+					"name" : "PrivateViews",
+					"type" : "Edm.String",
+					"collection" : false,
+					"nullable" : true,
+					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 12.6.0.",
+					"undeclared" : {
+						"source" : "probe",
+						"observedIn" : [
+							"12.6.0"
+						]
+					},
+					"departure" : {
+						"read" : "json",
+						"note" : "Its type isn't known, so it's read as JSON."
+					}
 				}
 			],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [ ],
@@ -8728,6 +8817,8 @@
 						"FriendlyName" : "applied",
 						"IsActive" : "ignored",
 						"Password" : "applied",
+						"PrivateSubsets" : "ignored",
+						"PrivateViews" : "ignored",
 						"Type" : "ignored"
 					}
 				},
@@ -8737,6 +8828,8 @@
 						"FriendlyName" : "applied",
 						"IsActive" : "ignored",
 						"Password" : "applied",
+						"PrivateSubsets" : "ignored",
+						"PrivateViews" : "ignored",
 						"Type" : "ignored"
 					},
 					"nullRefused" : [
@@ -8933,7 +9026,8 @@
 			"properties" : [ ],
 			"write" : {
 				"observedIn" : [
-					"11.8.35"
+					"11.8.35",
+					"12.6.0"
 				],
 				"create" : {
 					"required" : [
@@ -8945,8 +9039,8 @@
 				},
 				"patch" : {
 					"properties" : {
-						"Attributes" : "rejected",
-						"ID" : "rejected",
+						"Attributes" : "ignored",
+						"ID" : "ignored",
 						"Name" : "rejected"
 					},
 					"nullRefused" : [
@@ -13349,7 +13443,7 @@
 			"kind" : "EntitySet",
 			"name" : "Annotations",
 			"type" : "ibm.tm1.api.v1.Annotation",
-			"note" : "TM1 (11.8): `GET Annotations` lists none, though `Cubes('c')/Annotations` shows them. Missing annotations return 400, not 404."
+			"note" : "TM1 (11.8): `GET Annotations` lists none, though `Cubes('c')/Annotations` shows them; missing annotations return 400, not 404. TM1 (12): `GET Annotations` lists annotations directly."
 		},
 		{
 			"id" : "EntitySet ApplicationContextFacets",
@@ -13387,7 +13481,7 @@
 			"kind" : "EntitySet",
 			"name" : "Contents",
 			"type" : "ibm.tm1.api.v1.Folder",
-			"note" : "TM1 (11.8): entries are keyed by `ID` (name plus a kind suffix: `.blob`, `.extr`, `.cube`), not by `Name` as `$metadata` says. Entries refuse PATCH."
+			"note" : "TM1 (11.8): entries are keyed by `ID` (name plus a kind suffix: `.blob`, `.extr`, `.cube`), not by `Name` as `$metadata` says, and entries refuse PATCH. TM1 (12): entries are keyed by `Name` without a kind suffix; `Link` and `*Reference` entries apply PATCH while `Folder` still refuses it and `Document` ignores all PATCH properties."
 		},
 		{
 			"id" : "EntitySet CubeAttributes",
@@ -14474,6 +14568,9 @@
 			"DebugLog" : {
 				"verified" : "applied"
 			},
+			"DefaultNumberFormat" : {
+				"verified" : "applied"
+			},
 			"DisableSandboxing" : {
 				"verified" : "applied"
 			},
@@ -14496,6 +14593,9 @@
 				"verified" : "applied"
 			},
 			"Language" : {
+				"verified" : "applied"
+			},
+			"LegacyTransactionLog" : {
 				"verified" : "applied"
 			},
 			"MaskUserNameInServerTools" : {
@@ -14747,6 +14847,9 @@
 			"CalculationThresholdForStorage" : {
 				"verified" : "applied"
 			},
+			"CellSecurityDefaultValue" : {
+				"verified" : "applied"
+			},
 			"CellSecurityMostRestrictive" : {
 				"verified" : "applied"
 			},
@@ -14768,6 +14871,9 @@
 			"ViewStorageMaxMemory" : {
 				"verified" : "applied"
 			},
+			"ViewStorageMinTime" : {
+				"verified" : "applied"
+			},
 			"Views" : {
 				"verified" : "applied"
 			}
@@ -14779,16 +14885,28 @@
 			"CalculationThresholdForStorage" : {
 				"verified" : "applied"
 			},
+			"CellSecurityDefaultValue" : {
+				"verified" : "applied"
+			},
 			"CellSecurityMostRestrictive" : {
 				"verified" : "applied"
 			},
 			"DrillthroughRules" : {
 				"verified" : "applied"
 			},
+			"MeasuresDimension@odata.bind" : {
+				"verified" : "applied"
+			},
 			"Rules" : {
 				"verified" : "applied"
 			},
+			"TimeDimension@odata.bind" : {
+				"verified" : "applied"
+			},
 			"ViewStorageMaxMemory" : {
+				"verified" : "applied"
+			},
+			"ViewStorageMinTime" : {
 				"verified" : "applied"
 			}
 		},
@@ -14820,6 +14938,9 @@
 			}
 		},
 		"DimensionCreate" : {
+			"AllLeavesHierarchyName" : {
+				"verified" : "applied"
+			},
 			"DefaultHierarchy" : {
 				"verified" : "applied"
 			},
@@ -14831,6 +14952,9 @@
 			}
 		},
 		"DimensionPatch" : {
+			"AllLeavesHierarchyName" : {
+				"verified" : "applied"
+			},
 			"DefaultHierarchy" : {
 				"verified" : "applied"
 			}
@@ -14926,7 +15050,13 @@
 			}
 		},
 		"ExternalDatabaseSettingsPatch" : {
+			"FlightServiceLocation" : {
+				"verified" : "applied"
+			},
 			"ODBCLibraryPath" : {
+				"verified" : "applied"
+			},
+			"ODBCServiceRoot" : {
 				"verified" : "applied"
 			},
 			"ODBCTimeoutInSeconds" : {
@@ -15003,6 +15133,9 @@
 			"ComponentsSortType" : {
 				"verified" : "applied"
 			},
+			"DefaultMemberName" : {
+				"verified" : "applied"
+			},
 			"Edges" : {
 				"kept" : "a create's edges join elements in the same body, which the probe's nested edge has none of, so TM1 refuses it there; the live tests (edges, elements, hierarchies, levels, members) create hierarchies with their edges and read them back"
 			},
@@ -15030,6 +15163,9 @@
 				"verified" : "applied"
 			},
 			"ComponentsSortType" : {
+				"verified" : "applied"
+			},
+			"DefaultMemberName" : {
 				"verified" : "applied"
 			},
 			"ElementsSortSense" : {
@@ -15230,7 +15366,13 @@
 			"LockPagesInMemory" : {
 				"verified" : "applied"
 			},
+			"MaximumGlobalQueryMemorySizeMB" : {
+				"verified" : "applied"
+			},
 			"MaximumMemoryForSubsetUndoKB" : {
+				"verified" : "applied"
+			},
+			"MaximumSingleQueryMemorySizeMB" : {
 				"verified" : "applied"
 			},
 			"MaximumUserSandboxSizeMB" : {
@@ -16086,6 +16228,15 @@
 					"value" : null
 				},
 				{
+					"json" : "DefaultNumberFormat",
+					"declaredOn" : "ibm.tm1.api.v1.AdministrationSettings",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
 					"json" : "UnicodeUpperLowerCase",
 					"declaredOn" : "ibm.tm1.api.v1.AdministrationSettings",
 					"navigation" : false,
@@ -16264,6 +16415,15 @@
 					"set" : true,
 					"bind" : false,
 					"value" : null
+				},
+				{
+					"json" : "LegacyTransactionLog",
+					"declaredOn" : "ibm.tm1.api.v1.AdministrationSettings",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
 				}
 			],
 			"fromRead" : {
@@ -16280,6 +16440,11 @@
 					},
 					{
 						"json" : "Language",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "DefaultNumberFormat",
 						"via" : null,
 						"value" : null
 					},
@@ -16380,6 +16545,11 @@
 					},
 					{
 						"json" : "DownTime",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "LegacyTransactionLog",
 						"via" : null,
 						"value" : null
 					}
@@ -17587,7 +17757,25 @@
 					"value" : null
 				},
 				{
+					"json" : "ViewStorageMinTime",
+					"declaredOn" : "ibm.tm1.api.v1.Cube",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
 					"json" : "CalculationThresholdForStorage",
+					"declaredOn" : "ibm.tm1.api.v1.Cube",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
+					"json" : "CellSecurityDefaultValue",
 					"declaredOn" : "ibm.tm1.api.v1.Cube",
 					"navigation" : false,
 					"collection" : false,
@@ -17664,7 +17852,17 @@
 						"value" : null
 					},
 					{
+						"json" : "ViewStorageMinTime",
+						"via" : null,
+						"value" : null
+					},
+					{
 						"json" : "CalculationThresholdForStorage",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "CellSecurityDefaultValue",
 						"via" : null,
 						"value" : null
 					},
@@ -17728,7 +17926,25 @@
 					"value" : null
 				},
 				{
+					"json" : "ViewStorageMinTime",
+					"declaredOn" : "ibm.tm1.api.v1.Cube",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
 					"json" : "CalculationThresholdForStorage",
+					"declaredOn" : "ibm.tm1.api.v1.Cube",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
+					"json" : "CellSecurityDefaultValue",
 					"declaredOn" : "ibm.tm1.api.v1.Cube",
 					"navigation" : false,
 					"collection" : false,
@@ -17753,6 +17969,24 @@
 					"set" : true,
 					"bind" : false,
 					"value" : null
+				},
+				{
+					"json" : "MeasuresDimension",
+					"declaredOn" : "ibm.tm1.api.v1.Cube",
+					"navigation" : true,
+					"collection" : false,
+					"set" : false,
+					"bind" : true,
+					"value" : null
+				},
+				{
+					"json" : "TimeDimension",
+					"declaredOn" : "ibm.tm1.api.v1.Cube",
+					"navigation" : true,
+					"collection" : false,
+					"set" : false,
+					"bind" : true,
+					"value" : null
 				}
 			],
 			"fromRead" : {
@@ -17773,7 +18007,17 @@
 						"value" : null
 					},
 					{
+						"json" : "ViewStorageMinTime",
+						"via" : null,
+						"value" : null
+					},
+					{
 						"json" : "CalculationThresholdForStorage",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "CellSecurityDefaultValue",
 						"via" : null,
 						"value" : null
 					},
@@ -17788,7 +18032,22 @@
 						"value" : null
 					}
 				],
-				"bindings" : [ ],
+				"bindings" : [
+					{
+						"json" : "MeasuresDimension",
+						"collection" : false,
+						"by" : "key",
+						"set" : "Dimensions",
+						"key" : "Name"
+					},
+					{
+						"json" : "TimeDimension",
+						"collection" : false,
+						"by" : "key",
+						"set" : "Dimensions",
+						"key" : "Name"
+					}
+				],
 				"undeclared" : null
 			},
 			"dispatch" : null
@@ -17965,6 +18224,15 @@
 					"value" : null
 				},
 				{
+					"json" : "AllLeavesHierarchyName",
+					"declaredOn" : "ibm.tm1.api.v1.Dimension",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
 					"json" : "Hierarchies",
 					"declaredOn" : "ibm.tm1.api.v1.Dimension",
 					"navigation" : true,
@@ -17989,6 +18257,11 @@
 						"json" : "Name",
 						"via" : null,
 						"value" : null
+					},
+					{
+						"json" : "AllLeavesHierarchyName",
+						"via" : null,
+						"value" : null
 					}
 				],
 				"bindings" : [ ],
@@ -18005,6 +18278,15 @@
 			"required" : [ ],
 			"setters" : [
 				{
+					"json" : "AllLeavesHierarchyName",
+					"declaredOn" : "ibm.tm1.api.v1.Dimension",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
 					"json" : "DefaultHierarchy",
 					"declaredOn" : "ibm.tm1.api.v1.Dimension",
 					"navigation" : true,
@@ -18015,7 +18297,13 @@
 				}
 			],
 			"fromRead" : {
-				"copy" : [ ],
+				"copy" : [
+					{
+						"json" : "AllLeavesHierarchyName",
+						"via" : null,
+						"value" : null
+					}
+				],
 				"bindings" : [ ],
 				"undeclared" : null
 			},
@@ -18586,6 +18874,24 @@
 					"set" : true,
 					"bind" : false,
 					"value" : null
+				},
+				{
+					"json" : "ODBCServiceRoot",
+					"declaredOn" : "ibm.tm1.api.v1.ExternalDatabaseSettings",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
+					"json" : "FlightServiceLocation",
+					"declaredOn" : "ibm.tm1.api.v1.ExternalDatabaseSettings",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
 				}
 			],
 			"fromRead" : {
@@ -18617,6 +18923,16 @@
 					},
 					{
 						"json" : "ODBCTimeoutInSeconds",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "ODBCServiceRoot",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "FlightServiceLocation",
 						"via" : null,
 						"value" : null
 					}
@@ -18938,6 +19254,15 @@
 					"value" : null
 				},
 				{
+					"json" : "DefaultMemberName",
+					"declaredOn" : "ibm.tm1.api.v1.Hierarchy",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
 					"json" : "Elements",
 					"declaredOn" : "ibm.tm1.api.v1.Hierarchy",
 					"navigation" : true,
@@ -19000,6 +19325,11 @@
 						"json" : "ComponentsSortSense",
 						"via" : null,
 						"value" : null
+					},
+					{
+						"json" : "DefaultMemberName",
+						"via" : null,
+						"value" : null
 					}
 				],
 				"bindings" : [ ],
@@ -19050,6 +19380,15 @@
 					"set" : true,
 					"bind" : false,
 					"value" : null
+				},
+				{
+					"json" : "DefaultMemberName",
+					"declaredOn" : "ibm.tm1.api.v1.Hierarchy",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
 				}
 			],
 			"fromRead" : {
@@ -19071,6 +19410,11 @@
 					},
 					{
 						"json" : "ComponentsSortSense",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "DefaultMemberName",
 						"via" : null,
 						"value" : null
 					}
@@ -20106,6 +20450,24 @@
 					"value" : null
 				},
 				{
+					"json" : "MaximumGlobalQueryMemorySizeMB",
+					"declaredOn" : "ibm.tm1.api.v1.MemorySettings",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
+					"json" : "MaximumSingleQueryMemorySizeMB",
+					"declaredOn" : "ibm.tm1.api.v1.MemorySettings",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
 					"json" : "MaximumMemoryForSubsetUndoKB",
 					"declaredOn" : "ibm.tm1.api.v1.MemorySettings",
 					"navigation" : false,
@@ -20148,6 +20510,16 @@
 					},
 					{
 						"json" : "MaximumUserSandboxSizeMB",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "MaximumGlobalQueryMemorySizeMB",
+						"via" : null,
+						"value" : null
+					},
+					{
+						"json" : "MaximumSingleQueryMemorySizeMB",
 						"via" : null,
 						"value" : null
 					},

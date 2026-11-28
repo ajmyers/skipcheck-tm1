@@ -4,10 +4,17 @@
 # listed.
 
 AnnotationCreate Attachments: no write type for an attachment: the probe has no write case for one, so nothing verifies what a nested attachment applies, and the create offers no setter for it
+ChoreReferencePatch Chore@odata.bind: ContentService has no entry PATCH; TM1 11 refuses PATCH on every Entry and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document, so the overlay withholds it
+CubeReferencePatch Cube@odata.bind: as ChoreReferencePatch Chore@odata.bind
+DimensionReferencePatch Dimension@odata.bind: as ChoreReferencePatch Chore@odata.bind
 GroupPatch Users: a group PATCH with Users replaces them, removing the users it doesn't list; the overlay withholds it, and a user's groups are set from the user's side (UserService.setGroups)
 GroupPatch Users@odata.bind: as GroupPatch Users, bound
 HierarchyPatch Edges: a hierarchy PATCH with Edges replaces them; the overlay withholds it, and HierarchyService.replaceStructure sends them with the elements
 HierarchyPatch Elements: a hierarchy PATCH with Elements replaces them; the overlay withholds it, and HierarchyService.replaceStructure sends them with the edges
+LinkPatch URL: as ChoreReferencePatch Chore@odata.bind
+ProcessReferencePatch Process@odata.bind: as ChoreReferencePatch Chore@odata.bind
 SubsetPatch Elements@odata.bind: a subset PATCH binding Elements appends to them, and binding reads as "set to", so the patch doesn't offer it (Offers); SubsetService.addElements sends it
+SubsetReferencePatch Subset@odata.bind: as ChoreReferencePatch Chore@odata.bind
 UserPatch Groups: a user PATCH with Groups replaces them; the overlay withholds it, and UserService.setGroups binds them
 UserPatch Groups@odata.bind: as UserPatch Groups, bound
+ViewReferencePatch View@odata.bind: as ChoreReferencePatch Chore@odata.bind

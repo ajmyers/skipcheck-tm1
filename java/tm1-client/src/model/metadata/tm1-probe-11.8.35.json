@@ -704,10 +704,7 @@
           "outcome" : "applied"
         },
         "CellSecurityDefaultValue" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "Invalid enum value encountered in payload."
+          "outcome" : "applied"
         },
         "CellSecurityMostRestrictive" : {
           "outcome" : "applied"
@@ -748,10 +745,7 @@
           "outcome" : "applied"
         },
         "CellSecurityDefaultValue" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "Invalid enum value encountered in payload."
+          "outcome" : "applied"
         },
         "CellSecurityMostRestrictive" : {
           "outcome" : "applied"
