@@ -13,11 +13,11 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from skipcheck_tm1 import ODataQuery, Tm1ApiError, Tm1Client, Tm1ProtocolError, odata
+from skipcheck_tm1 import ODataQuery, Tm1ApiError, Tm1Capabilities, Tm1Client, Tm1ProtocolError, odata
 from skipcheck_tm1._generated import index
 from skipcheck_tm1.model import Cube, CubeUpdate, Dimension, Edge, Element, ElementType, Hierarchy
 
-from ..conftest import SPEC
+from ..conftest import SNAPSHOT_DIR, SPEC
 from .conftest import CONFIGURED, REASON
 from .conftest import async_client as _async_client
 
@@ -28,11 +28,17 @@ DOC = json.loads(SPEC.read_text(encoding="utf-8"))
 
 def test_the_server_has_what_the_spec_says(tm1: Tm1Client) -> None:
     """Drift between the server's $metadata and the spec, as the Java MetadataDriftTm1Test: equal
-    on the snapshot's version, reported otherwise."""
+    to its committed snapshot (and a subset of the merged spec) on a captured schema version,
+    reported otherwise."""
     caps = tm1.session.capabilities()
     spec = {e["id"] for e in DOC["endpoints"]}
-    if caps.schema_version == DOC["source"]["schemaVersion"]:
-        assert caps.endpoints == spec
+    snapshots = DOC["source"].get("snapshots") or [DOC["source"]["snapshot"]]
+    by_schema = {
+        parsed.schema_version: parsed.endpoints for name in snapshots if (parsed := Tm1Capabilities.parse((SNAPSHOT_DIR / name).read_bytes())).schema_version
+    }
+    if caps.schema_version in by_schema:
+        assert caps.endpoints == by_schema[caps.schema_version]
+        assert caps.endpoints <= spec
     else:
         print(f"schema {caps.schema_version}: new {sorted(caps.endpoints - spec)}, gone {sorted(spec - caps.endpoints)}")
 
