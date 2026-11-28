@@ -477,6 +477,211 @@
 				"Name": "v",
 				"MDX": "SELECT {} ON 0 FROM [Sales]"
 			}
+		},
+		{
+			"id": "a cube's create copies its cell security default and view storage min time, and binds dimensions without measures or time",
+			"type": "Cube",
+			"write": "create",
+			"read": {
+				"Name": "Sales",
+				"Rules": "SKIPCHECK;",
+				"CellSecurityDefaultValue": "Read",
+				"ViewStorageMinTime": 10,
+				"AllowPersistentHolds": true,
+				"Dimensions": [
+					{
+						"Name": "Region"
+					},
+					{
+						"Name": "Measures"
+					}
+				],
+				"MeasuresDimension": {
+					"Name": "Measures"
+				},
+				"TimeDimension": {
+					"Name": "Region"
+				},
+				"Attributes": {
+					"Caption": "Sales"
+				}
+			},
+			"expect": {
+				"Name": "Sales",
+				"Rules": "SKIPCHECK;",
+				"CellSecurityDefaultValue": "Read",
+				"ViewStorageMinTime": 10,
+				"AllowPersistentHolds": true,
+				"Dimensions@odata.bind": [
+					"Dimensions('Region')",
+					"Dimensions('Measures')"
+				]
+			}
+		},
+		{
+			"id": "a cube's patch copies cell security default and view storage min time and binds MeasuresDimension and TimeDimension by key",
+			"type": "Cube",
+			"write": "patch",
+			"read": {
+				"Name": "Sales",
+				"CellSecurityDefaultValue": "Write",
+				"ViewStorageMinTime": 20,
+				"MeasuresDimension": {
+					"Name": "Measures"
+				},
+				"TimeDimension": {
+					"Name": "Month"
+				},
+				"Dimensions": [
+					{
+						"Name": "Month"
+					},
+					{
+						"Name": "Measures"
+					}
+				],
+				"Attributes": {
+					"Caption": "Sales"
+				}
+			},
+			"expect": {
+				"CellSecurityDefaultValue": "Write",
+				"ViewStorageMinTime": 20,
+				"MeasuresDimension@odata.bind": "Dimensions('Measures')",
+				"TimeDimension@odata.bind": "Dimensions('Month')"
+			}
+		},
+		{
+			"id": "a cube's patch skips MeasuresDimension and TimeDimension bindings when null or missing Name",
+			"type": "Cube",
+			"write": "patch",
+			"read": {
+				"Name": "Sales",
+				"ViewStorageMinTime": 5,
+				"MeasuresDimension": null,
+				"TimeDimension": {
+					"UniqueName": "[Month]"
+				}
+			},
+			"expect": {
+				"ViewStorageMinTime": 5
+			}
+		},
+		{
+			"id": "a dimension's create copies Name and AllLeavesHierarchyName",
+			"type": "Dimension",
+			"write": "create",
+			"read": {
+				"Name": "Region",
+				"UniqueName": "[Region]",
+				"AllLeavesHierarchyName": "AllLeaf",
+				"Attributes": {
+					"Caption": "Region"
+				}
+			},
+			"expect": {
+				"Name": "Region",
+				"AllLeavesHierarchyName": "AllLeaf"
+			}
+		},
+		{
+			"id": "a dimension's patch copies AllLeavesHierarchyName and leaves out Name",
+			"type": "Dimension",
+			"write": "patch",
+			"read": {
+				"Name": "Region",
+				"UniqueName": "[Region]",
+				"AllLeavesHierarchyName": "CustomLeaves",
+				"Attributes": {
+					"Caption": "Region"
+				}
+			},
+			"expect": {
+				"AllLeavesHierarchyName": "CustomLeaves"
+			}
+		},
+		{
+			"id": "a hierarchy's create copies DefaultMemberName and sort settings",
+			"type": "Hierarchy",
+			"write": "create",
+			"read": {
+				"Name": "Alt",
+				"UniqueName": "[Region].[Alt]",
+				"Cardinality": 5,
+				"DefaultMemberName": "North",
+				"ElementsSortType": "ByName",
+				"ElementsSortSense": "Descending",
+				"ComponentsSortType": "ByInput",
+				"ComponentsSortSense": "Ascending",
+				"Attributes": {
+					"Caption": "Alt"
+				}
+			},
+			"expect": {
+				"Name": "Alt",
+				"DefaultMemberName": "North",
+				"ElementsSortType": "ByName",
+				"ElementsSortSense": "Descending",
+				"ComponentsSortType": "ByInput",
+				"ComponentsSortSense": "Ascending"
+			}
+		},
+		{
+			"id": "a hierarchy's patch copies DefaultMemberName and sort settings without Name",
+			"type": "Hierarchy",
+			"write": "patch",
+			"read": {
+				"Name": "Alt",
+				"UniqueName": "[Region].[Alt]",
+				"DefaultMemberName": "South",
+				"ElementsSortType": "ByName",
+				"Attributes": {
+					"Caption": "Alt"
+				}
+			},
+			"expect": {
+				"DefaultMemberName": "South",
+				"ElementsSortType": "ByName"
+			}
+		},
+		{
+			"id": "server settings patch copies v12 administration, external database and memory settings without nulls",
+			"type": "ServerSettings",
+			"write": "patch",
+			"read": {
+				"ServerName": "tm1",
+				"Administration": {
+					"DefaultNumberFormat": "#,##0.00",
+					"DataBaseDirectory": ".",
+					"ExternalDatabase": {
+						"FlightServiceLocation": "https://flight.example:8815",
+						"ODBCServiceRoot": "https://odbc.example:8816",
+						"ODBCLibraryPath": null
+					}
+				},
+				"Performance": {
+					"Memory": {
+						"MaximumGlobalQueryMemorySizeMB": 1024,
+						"MaximumSingleQueryMemorySizeMB": 512,
+						"MaximumViewSizeMB": null
+					}
+				}
+			},
+			"expect": {
+				"Administration": {
+					"DefaultNumberFormat": "#,##0.00",
+					"ExternalDatabase": {
+						"FlightServiceLocation": "https://flight.example:8815",
+						"ODBCServiceRoot": "https://odbc.example:8816"
+					}
+				},
+				"Performance": {
+					"Memory": {
+						"MaximumGlobalQueryMemorySizeMB": 1024,
+						"MaximumSingleQueryMemorySizeMB": 512
+					}
+				}
+			}
 		}
 	]
 }

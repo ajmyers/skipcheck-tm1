@@ -1,0 +1,130 @@
+{
+	"specVersion" : 1,
+	"name" : "round-trips-v12",
+	"tm1From" : "12.0",
+	"description" : "TM1 v12 writes built from what was read ($fromRead): DimensionPatch.builder(read) preserving AllLeavesHierarchyName, HierarchyPatch.builder(read) preserving DefaultMemberName while updating a sort property, and CubePatch.builder(read) preserving CellSecurityDefaultValue, ViewStorageMinTime, and expanded MeasuresDimension/TimeDimension bindings while updating Rules.",
+	"names" : [ "dim", "measures", "cube" ],
+	"steps" : [
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${dim}", "AllLeavesHierarchyName" : "AllLeaf", "Hierarchies" : [ { "Name" : "${dim}", "Elements" : [ { "Name" : "A", "Type" : "Numeric" }, { "Name" : "B", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${dim}" } }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${dim}", { "$query" : { "select" : [ "Name", "AllLeavesHierarchyName" ] } } ],
+			"expect" : { "fields" : { "Name" : "${dim}", "AllLeavesHierarchyName" : "AllLeaf" } },
+			"keep" : "dim"
+		},
+		{
+			"service" : "dimensions",
+			"method" : "update",
+			"params" : [ "name", "patch" ],
+			"args" : [ "${dim}", { "$fromRead" : "DimensionPatch", "read" : "dim", "json" : {  } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${dim}", { "$query" : { "select" : [ "AllLeavesHierarchyName" ] } } ],
+			"expect" : { "fields" : { "AllLeavesHierarchyName" : "AllLeaf" } }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${measures}", "Hierarchies" : [ { "Name" : "${measures}", "Elements" : [ { "Name" : "Value", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${measures}" } }
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "create",
+			"params" : [ "dimension", "hierarchy" ],
+			"args" : [ "${dim}", { "$patch" : "HierarchyCreate", "json" : { "Name" : "Alt", "DefaultMemberName" : "A", "ElementsSortType" : "ByName", "Elements" : [ { "Name" : "A", "Type" : "Numeric" }, { "Name" : "B", "Type" : "Numeric" } ] } } ],
+			"expect" : { "fields" : { "Name" : "Alt" } }
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "get",
+			"params" : [ "dimension", "hierarchy", "query" ],
+			"args" : [ "${dim}", "Alt", { "$query" : { "select" : [ "Name", "DefaultMemberName", "ElementsSortType", "ElementsSortSense", "ComponentsSortType", "ComponentsSortSense" ] } } ],
+			"expect" : { "fields" : { "Name" : "Alt", "DefaultMemberName" : "A" } },
+			"keep" : "hierarchy"
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "update",
+			"params" : [ "dimension", "hierarchy", "patch" ],
+			"args" : [ "${dim}", "Alt", { "$fromRead" : "HierarchyPatch", "read" : "hierarchy", "json" : { "ComponentsSortType" : "ByName" } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "hierarchies",
+			"method" : "get",
+			"params" : [ "dimension", "hierarchy", "query" ],
+			"args" : [ "${dim}", "Alt", { "$query" : { "select" : [ "DefaultMemberName", "ElementsSortType", "ComponentsSortType" ] } } ],
+			"expect" : { "fields" : { "DefaultMemberName" : "A", "ElementsSortType" : "ByName", "ComponentsSortType" : "ByName" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "create",
+			"params" : [ "cube" ],
+			"args" : [ { "$patch" : "CubeCreate", "json" : { "Name" : "${cube}", "Dimensions@odata.bind" : [ "Dimensions('${dim}')", "Dimensions('${measures}')" ], "CellSecurityDefaultValue" : "Read", "ViewStorageMinTime" : 10 } } ],
+			"expect" : { "fields" : { "Name" : "${cube}" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "update",
+			"params" : [ "name", "patch" ],
+			"args" : [ "${cube}", { "$patch" : "CubePatch", "json" : { "MeasuresDimension@odata.bind" : "Dimensions('${measures}')", "TimeDimension@odata.bind" : "Dimensions('${dim}')" } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name", "Rules", "DrillthroughRules", "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityDefaultValue", "CellSecurityMostRestrictive", "ViewStorageMaxMemory", "ViewStorageMinTime" ], "expand" : { "MeasuresDimension" : { "select" : [ "Name" ] }, "TimeDimension" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "fields" : { "Name" : "${cube}", "CellSecurityDefaultValue" : "Read", "ViewStorageMinTime" : 10 } },
+			"keep" : "cube"
+		},
+		{
+			"service" : "cubes",
+			"method" : "update",
+			"params" : [ "name", "patch" ],
+			"args" : [ "${cube}", { "$fromRead" : "CubePatch", "read" : "cube", "json" : { "Rules" : "SKIPCHECK;" } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Rules", "CellSecurityDefaultValue", "ViewStorageMinTime" ] } } ],
+			"expect" : { "fields" : { "Rules" : "SKIPCHECK;", "CellSecurityDefaultValue" : "Read", "ViewStorageMinTime" : 10 } }
+		}
+	],
+	"finally" : [
+		{
+			"service" : "cubes",
+			"method" : "delete",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ]
+		},
+		{
+			"service" : "dimensions",
+			"method" : "delete",
+			"params" : [ "name" ],
+			"args" : [ "${dim}" ]
+		},
+		{
+			"service" : "dimensions",
+			"method" : "delete",
+			"params" : [ "name" ],
+			"args" : [ "${measures}" ]
+		}
+	]
+}
