@@ -21,10 +21,13 @@ import io.skipcheck.tm1.client.LiveTm1;
 import io.skipcheck.tm1.client.ServerAssumptions;
 import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.error.Tm1ServerException;
+import io.skipcheck.tm1.client.model.Job;
 import io.skipcheck.tm1.client.model.ProcessCreate;
 import io.skipcheck.tm1.client.model.ProcessExecuteResult;
+import io.skipcheck.tm1.client.model.ProcessExecuteStatusCode;
 import io.skipcheck.tm1.client.model.Session;
 import io.skipcheck.tm1.client.model.Thread;
+import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 
 /**
@@ -117,6 +120,57 @@ class SessionAndThreadTm1Test {
 				.as("the run's request fails, rather than reporting Aborted")
 				.hasCauseInstanceOf(Tm1ServerException.class)
 				.hasMessageContaining("Cancel");
+		}
+		finally {
+			run.handle((r, e) -> r).get(120, TimeUnit.SECONDS);
+			runner.close().onErrorComplete().block(WAIT);
+			tm1.processes().delete(process).block(WAIT);
+		}
+	}
+
+	@Test
+	void cancelsARunningProcessThroughItsJob() throws Exception {
+		ServerAssumptions.assumeSupports(tm1, Tm1Operations.JOB_CANCEL);
+		String process = "tm1-client-" + UUID.randomUUID().toString().substring(0, 8);
+		tm1.processes()
+			.create(ProcessCreate.builder()
+				.name(process)
+				.prologProcedure("i = 0;\nWhile(i < 100000000);\n  i = i + 1;\nEnd;\n")
+				.build())
+			.block(WAIT);
+		Tm1Client runner = server.clientBuilder().build();
+		CompletableFuture<ProcessExecuteResult> run = runner.processes()
+			.executeWithReturn(process, Map.of(), ODataQuery.none())
+			.toFuture();
+		try {
+			Job running = null;
+			for (int i = 0; i < 100 && running == null; i++) {
+				List<Job> jobs = tm1.jobs().list(ODataQuery.none()).collectList().block(WAIT);
+				running = jobs.stream()
+					.filter(j -> j.description() != null && j.description().contains(process))
+					.findFirst()
+					.orElse(null);
+				if (running == null) {
+					java.lang.Thread.sleep(100);
+				}
+			}
+			assertThat(running).as("the process's active job").isNotNull();
+			assertThat(tm1.jobs().get(running.id(), ODataQuery.none()).block(WAIT).id()).isEqualTo(running.id());
+			assertThat(tm1.jobs().waitingOn(running.id(), ODataQuery.none()).collectList().block(WAIT)).isNotNull();
+			assertThat(tm1.jobs().session(running.id(), ODataQuery.none()).block(WAIT).id()).isNotNull();
+			assertThat(tm1.jobs().replica(running.id(), ODataQuery.none()).block(WAIT).id()).isNotBlank();
+			tm1.jobs().cancel(running.id()).block(WAIT);
+			ProcessExecuteResult result = run.handle((r, e) -> {
+				if (e != null) {
+					Throwable cause = e.getCause() != null ? e.getCause() : e;
+					assertThat(cause).isInstanceOf(Tm1ServerException.class);
+					return null;
+				}
+				return r;
+			}).get(60, TimeUnit.SECONDS);
+			if (result != null) {
+				assertThat(result.processExecuteStatusCode()).isEqualTo(ProcessExecuteStatusCode.ABORTED);
+			}
 		}
 		finally {
 			run.handle((r, e) -> r).get(120, TimeUnit.SECONDS);

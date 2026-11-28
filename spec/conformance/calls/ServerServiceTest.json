@@ -109,6 +109,24 @@
 			}
 		},
 		{
+			"id" : "ServerServiceTest#metricsFailsFastAgainstTm1V11#1",
+			"service" : "server",
+			"method" : "metrics",
+			"params" : [
+				"query"
+			],
+			"args" : [
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
 			"id" : "ServerServiceTest#readsAndSetsLoggers#1",
 			"service" : "server",
 			"method" : "loggers",
@@ -302,6 +320,123 @@
 				}
 			],
 			"result" : null
+		},
+		{
+			"id" : "ServerServiceTest#readsMetricsOnTm1V12#1",
+			"service" : "server",
+			"method" : "metrics",
+			"params" : [
+				"query"
+			],
+			"args" : [
+				{
+					"$query" : { }
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Metrics()",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"Name" : "memory_used",
+									"Value" : 1048576,
+									"Unit" : "bytes",
+									"Timestamp" : "2026-01-01T00:00:00Z",
+									"ReplicaID" : 0,
+									"DatabaseName" : "tm1"
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "Metric",
+					"json" : {
+						"Name" : "memory_used",
+						"Value" : 1048576,
+						"Unit" : "bytes",
+						"Timestamp" : "2026-01-01T00:00:00Z",
+						"ReplicaID" : 0,
+						"DatabaseName" : "tm1"
+					}
+				}
+			]
+		},
+		{
+			"id" : "ServerServiceTest#readsMetricsOnTm1V12#2",
+			"service" : "server",
+			"method" : "metrics",
+			"params" : [
+				"query"
+			],
+			"args" : [
+				{
+					"$query" : {
+						"select" : [
+							"Name",
+							"Value"
+						],
+						"filter" : "Name eq 'memory_used'",
+						"top" : 1
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Metrics()?$select=Name,Value&$filter=Name%20eq%20'memory_used'&$top=1",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"Name" : "memory_used",
+									"Value" : 1048576
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "Metric",
+					"json" : {
+						"Name" : "memory_used",
+						"Value" : 1048576
+					}
+				}
+			]
 		},
 		{
 			"id" : "ServerServiceTest#readsTheConfigurations#1",

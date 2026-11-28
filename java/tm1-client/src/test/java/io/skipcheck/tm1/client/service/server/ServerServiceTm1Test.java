@@ -21,9 +21,11 @@ import io.skipcheck.tm1.client.error.Tm1BadRequestException;
 import io.skipcheck.tm1.client.model.AdministrationSettingsPatch;
 import io.skipcheck.tm1.client.model.LogLevel;
 import io.skipcheck.tm1.client.model.Logger;
+import io.skipcheck.tm1.client.model.Metric;
 import io.skipcheck.tm1.client.model.Server;
 import io.skipcheck.tm1.client.model.ServerSettings;
 import io.skipcheck.tm1.client.model.ServerSettingsPatch;
+import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 
@@ -110,6 +112,14 @@ class ServerServiceTm1Test {
 		finally {
 			tm1.server().setLoggerLevel(first.name(), first.level()).block(WAIT);
 		}
+	}
+
+	@Test
+	void readsMetrics() {
+		ServerAssumptions.assumeSupports(tm1, Tm1Operations.METRICS);
+		List<Metric> metrics = tm1.server().metrics(ODataQuery.none()).collectList().block(WAIT);
+		assertThat(metrics).isNotEmpty();
+		assertThat(metrics.get(0).name()).isNotBlank();
 	}
 
 }

@@ -1,0 +1,42 @@
+{
+	"specVersion" : 1,
+	"name" : "jobs",
+	"tm1From" : "12.0",
+	"description" : "TM1 v12 jobs and server metrics, read only: listing Jobs, missing job 404 on get and cancel, and reading Metrics().",
+	"names" : [ "missing" ],
+	"steps" : [
+		{
+			"requires" : [ "EntitySet Jobs" ],
+			"service" : "jobs",
+			"method" : "list",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "ID", "State" ], "filter" : "ID eq '${missing}'" } } ],
+			"expect" : { "count" : 0 }
+		},
+		{
+			"requires" : [ "EntitySet Jobs" ],
+			"service" : "jobs",
+			"method" : "get",
+			"params" : [ "id", "query" ],
+			"args" : [ "${missing}", { "$query" : { } } ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
+		},
+		{
+			"requires" : [ "Action Job/Cancel" ],
+			"service" : "jobs",
+			"method" : "cancel",
+			"params" : [ "id" ],
+			"args" : [ "${missing}" ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
+		},
+		{
+			"requires" : [ "FunctionImport Metrics" ],
+			"service" : "server",
+			"method" : "metrics",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name", "Value" ], "top" : 1 } } ],
+			"expect" : { "count" : 1 }
+		}
+	],
+	"finally" : [ ]
+}

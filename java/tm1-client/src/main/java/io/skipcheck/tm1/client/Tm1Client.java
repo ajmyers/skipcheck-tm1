@@ -37,6 +37,7 @@ import io.skipcheck.tm1.client.service.process.ProcessDebugService;
 import io.skipcheck.tm1.client.service.process.ProcessService;
 import io.skipcheck.tm1.client.service.process.SqlDataSourceService;
 import io.skipcheck.tm1.client.service.security.GroupService;
+import io.skipcheck.tm1.client.service.security.JobService;
 import io.skipcheck.tm1.client.service.security.OidcKeyService;
 import io.skipcheck.tm1.client.service.security.SessionService;
 import io.skipcheck.tm1.client.service.security.ThreadService;
@@ -112,6 +113,8 @@ public final class Tm1Client {
 
 	private final ThreadService threads;
 
+	private final JobService jobs;
+
 	private final ServerService server;
 
 	private final LogService logs;
@@ -154,6 +157,7 @@ public final class Tm1Client {
 		this.groups = new GroupService(session);
 		this.sessions = new SessionService(session);
 		this.threads = new ThreadService(session);
+		this.jobs = new JobService(session);
 		this.server = new ServerService(session);
 		this.logs = new LogService(session);
 		this.contents = new ContentService(session);
@@ -380,6 +384,14 @@ public final class Tm1Client {
 	 */
 	public ThreadService threads() {
 		return threads;
+	}
+
+	/**
+	 * Active jobs on TM1 12.
+	 * @return the job service, on this client's session
+	 */
+	public JobService jobs() {
+		return jobs;
 	}
 
 	/**

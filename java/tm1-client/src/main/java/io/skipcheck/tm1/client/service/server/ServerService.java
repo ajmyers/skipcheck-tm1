@@ -5,14 +5,17 @@ package io.skipcheck.tm1.client.service.server;
 import java.util.Map;
 import java.util.Objects;
 
+import io.skipcheck.tm1.client.Tm1Operation;
 import io.skipcheck.tm1.client.Tm1Request;
 import io.skipcheck.tm1.client.model.Configuration;
 import io.skipcheck.tm1.client.model.LogLevel;
 import io.skipcheck.tm1.client.model.Logger;
 import io.skipcheck.tm1.client.model.LoggerPatch;
+import io.skipcheck.tm1.client.model.Metric;
 import io.skipcheck.tm1.client.model.Server;
 import io.skipcheck.tm1.client.model.ServerSettings;
 import io.skipcheck.tm1.client.model.ServerSettingsPatch;
+import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.service.Tm1Endpoint;
@@ -157,6 +160,23 @@ public final class ServerService {
 	public Mono<Void> updateLogger(String name, LoggerPatch patch) {
 		return session.execute(Tm1Request.patch(LOGGERS.key(Objects.requireNonNull(name, "name")),
 				Objects.requireNonNull(patch, "patch")));
+	}
+
+	/**
+	 * {@code Metrics()}, streamed: telemetry metrics collected from the database
+	 * replicas. Needs schema 12.5.0; on TM1 11, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param query what to select, filter and order
+	 * @return the metrics
+	 */
+	@Tm1Endpoint("FunctionImport Metrics")
+	public Flux<Metric> metrics(ODataQuery query) {
+		Tm1Operation operation = Tm1Operations.METRICS;
+		return session.stream(
+				Tm1Request
+					.list(ODataPath.functionImport(Objects.requireNonNull(operation.importName(), operation.name()),
+							Map.of()), query, Metric.class)
+					.requires(operation.capability()));
 	}
 
 }
