@@ -7,10 +7,11 @@ from __future__ import annotations
 import pytest
 
 from skipcheck_tm1 import ODataPath, ODataQuery, Tm1BadRequestError, Tm1Client, Tm1Request
+from skipcheck_tm1._generated.operations import Tm1Operations
 from skipcheck_tm1.model import AdministrationSettingsPatch, LogLevel, ServerSettingsPatch
 
 from .conftest import CONFIGURED, REASON
-from .support import is_v12
+from .support import assume_supports, is_v12
 
 pytestmark = pytest.mark.skipif(not CONFIGURED, reason=REASON)
 
@@ -63,3 +64,10 @@ def test_reads_and_sets_logger_levels(tm1: Tm1Client) -> None:
         assert tm1.server.logger(first.name).level == other
     finally:
         tm1.server.set_logger_level(first.name, first.level)
+
+
+def test_reads_metrics(tm1: Tm1Client) -> None:
+    assume_supports(tm1, Tm1Operations.METRICS)
+    metrics = tm1.server.metrics()
+    assert metrics
+    assert metrics[0].name

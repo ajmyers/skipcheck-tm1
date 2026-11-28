@@ -24,7 +24,7 @@ from .dimension import DimensionService, EdgeService, ElementService, HierarchyS
 from .encryption import EncryptionService
 from .git import GitService
 from .process import ChoreService, ProcessDebugService, ProcessService, SqlDataSourceService
-from .security import GroupService, OidcKeyService, SessionService, ThreadService, UserService
+from .security import GroupService, JobService, OidcKeyService, SessionService, ThreadService, UserService
 from .server import LogService, ServerService
 
 __all__ = [
@@ -50,6 +50,7 @@ __all__ = [
     "GitService",
     "GroupService",
     "HierarchyService",
+    "JobService",
     "LevelService",
     "LocalizedAttributeService",
     "LogService",

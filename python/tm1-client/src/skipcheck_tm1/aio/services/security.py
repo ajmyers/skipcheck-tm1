@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""Services for security: users, groups, sessions, threads and OIDC keys (the Java client's
+"""Services for security: users, groups, sessions, threads, jobs and OIDC keys (the Java client's
 ``io.skipcheck.tm1.client.service.security``)."""
 
 from __future__ import annotations
@@ -9,19 +9,25 @@ from collections.abc import Sequence
 from typing import Any
 
 from ..._calls import endpoint
-from ..._generated.model import Group, Session, Thread, User
+from ..._generated.model import DatabaseReplica, Group, Job, Session, Thread, User
 from ..._generated.operations import Tm1Operations
 from ...odata import ODataPath, ODataQuery
 from ...operation import Tm1Operation
 from ...request import Tm1Request, body_of
+from ...version import Tm1Capability
 from ._base import Service, _require
 
-__all__ = ["GroupService", "OidcKeyService", "SessionService", "ThreadService", "UserService"]
+__all__ = ["GroupService", "JobService", "OidcKeyService", "SessionService", "ThreadService", "UserService"]
 
 _USERS = ODataPath.of("Users")
 _GROUPS = ODataPath.of("Groups")
 _SESSIONS = ODataPath.of("Sessions")
 _THREADS = ODataPath.of("Threads")
+_JOBS = ODataPath.of("Jobs")
+_JOBS_SET = Tm1Capability.entity_set("Jobs").since("12.2.0")
+_WAITING_ON = Tm1Capability.property("tm1.Job", "WaitingOn").since("12.3.0")
+_JOB_SESSION = Tm1Capability.property("tm1.Job", "Session").since("12.2.0")
+_JOB_REPLICA = Tm1Capability.property("tm1.Job", "Replica").since("12.2.0")
 
 
 class UserService(Service):
@@ -268,6 +274,53 @@ class ThreadService(Service):
         ``TM1UserException: Cancel`` (code 174), rather than reporting it ``Aborted``. Needs
         schema 10.2.2.1."""
         await self._session.execute(_action(Tm1Operations.THREAD_CANCEL_OPERATION, _THREADS.key(id)))
+
+
+class JobService(Service):
+    """Active jobs on TM1 12 (``/Jobs``): what each database replica is running right now, which
+    jobs are blocking it, its session and replica, and cancelling a job. Needs schema 12.2.0
+    (:meth:`waiting_on` needs 12.3.0); on TM1 11, every method fails with
+    ``Tm1UnsupportedOperationError`` before sending a request (use :class:`ThreadService` on
+    TM1 11)."""
+
+    @endpoint("EntitySet Jobs")
+    async def list(self, query: ODataQuery | None = None, **options: Any) -> list[Job]:
+        """``GET Jobs``. Needs schema 12.2.0."""
+        request = Tm1Request.list(_JOBS, ODataQuery.of(query, **options), Job).requires(_JOBS_SET)
+        return await self._session.collect(request)
+
+    @endpoint("EntitySet Jobs")
+    async def get(self, id: str, query: ODataQuery | None = None, **options: Any) -> Job:
+        """``GET Jobs('id')``: the job, or a ``Tm1NotFoundError`` if it's gone. Needs schema 12.2.0."""
+        request = Tm1Request.get(_job(id), ODataQuery.of(query, **options), Job).requires(_JOBS_SET)
+        return await self._session.execute(request)
+
+    @endpoint("Navigation Job/WaitingOn")
+    async def waiting_on(self, id: str, query: ODataQuery | None = None, **options: Any) -> list[Job]:
+        """``GET Jobs('id')/WaitingOn``: the jobs blocking this job. Needs schema 12.3.0."""
+        request = Tm1Request.list(_job(id).nav("WaitingOn"), ODataQuery.of(query, **options), Job).requires(_WAITING_ON)
+        return await self._session.collect(request)
+
+    @endpoint("Navigation Job/Session")
+    async def session(self, id: str, query: ODataQuery | None = None, **options: Any) -> Session:  # type: ignore[override]
+        """``GET Jobs('id')/Session``: the session this job is servicing. Needs schema 12.2.0."""
+        request = Tm1Request.get(_job(id).nav("Session"), ODataQuery.of(query, **options), Session).requires(_JOB_SESSION)
+        return await self._session.execute(request)
+
+    @endpoint("Navigation Job/Replica")
+    async def replica(self, id: str, query: ODataQuery | None = None, **options: Any) -> DatabaseReplica:
+        """``GET Jobs('id')/Replica``: the database replica this job is running on. Needs schema 12.2.0."""
+        request = Tm1Request.get(_job(id).nav("Replica"), ODataQuery.of(query, **options), DatabaseReplica).requires(_JOB_REPLICA)
+        return await self._session.execute(request)
+
+    @endpoint("Action Job/Cancel")
+    async def cancel(self, id: str) -> None:
+        """``tm1.Cancel``: asks the job to stop what it's doing. Needs schema 12.2.0."""
+        await self._session.execute(_action(Tm1Operations.JOB_CANCEL, _job(id)))
+
+
+def _job(id: str) -> ODataPath:
+    return _JOBS.key(_require(id, "id"))
 
 
 class OidcKeyService(Service):

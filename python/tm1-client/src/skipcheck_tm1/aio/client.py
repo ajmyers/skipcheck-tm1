@@ -41,6 +41,7 @@ from .services import (
     GitService,
     GroupService,
     HierarchyService,
+    JobService,
     LevelService,
     LocalizedAttributeService,
     LogService,
@@ -96,6 +97,7 @@ class AsyncTm1Client:
         self._groups = GroupService(session)
         self._sessions = SessionService(session)
         self._threads = ThreadService(session)
+        self._jobs = JobService(session)
         self._server = ServerService(session)
         self._logs = LogService(session)
         self._contents = ContentService(session)
@@ -249,6 +251,11 @@ class AsyncTm1Client:
     def threads(self) -> ThreadService:
         """Server threads: the thread service, on this client's session."""
         return self._threads
+
+    @property
+    def jobs(self) -> JobService:
+        """Active jobs on TM1 12: the job service, on this client's session."""
+        return self._jobs
 
     @property
     def server(self) -> ServerService:
