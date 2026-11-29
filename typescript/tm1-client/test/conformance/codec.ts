@@ -193,7 +193,7 @@ export function decode(value: Json): unknown {
     case "$query":
       return query(v.$query);
     case "$path":
-      return ODataPath.link(v.$path);
+      return path("$path", v.$path);
     case "$map":
       return Object.fromEntries(Object.entries(v.$map as Record<string, Json>).map(([k, x]) => [k, decode(x)]));
     case "$patch": {

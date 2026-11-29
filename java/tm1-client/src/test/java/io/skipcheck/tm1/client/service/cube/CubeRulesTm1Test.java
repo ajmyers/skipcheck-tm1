@@ -120,7 +120,12 @@ class CubeRulesTm1Test {
 	@Test
 	void tracesACalculationAndFeeders() {
 		CalculationComponent calculation = cubes
-			.traceCellCalculation(cube, tuple("North", "Double"), ODataQuery.none().expand("Tuple").expand("Cube"))
+			.traceCellCalculation(cube, tuple("North", "Double"),
+					ODataQuery.none()
+						.expand("Cube", q -> q.select("Name"))
+						.expand("Tuple", q -> q.select("Name"))
+						.expand("Components/Cube", q -> q.select("Name"))
+						.expand("Components/Tuple", q -> q.select("Name")))
 			.block(WAIT);
 		assertThat(calculation.statements()).anySatisfy(s -> assertThat(s).contains("['Amount'] * 2"));
 		assertThat(calculation.cube().name()).isEqualTo(cube);

@@ -98,7 +98,7 @@ public final class ConformanceDecoder {
 		return switch (tag) {
 			case "$double" -> body.asDouble();
 			case "$query" -> query(body);
-			case "$path" -> ODataPath.link(body.asString());
+			case "$path" -> PatchBuilders.encodedPath(body.asString());
 			case "$map" -> {
 				Type value = type instanceof ParameterizedType p ? p.getActualTypeArguments()[1] : Object.class;
 				Map<String, Object> map = new LinkedHashMap<>();

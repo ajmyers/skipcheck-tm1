@@ -18,8 +18,9 @@ import type { Tm1Operation } from "../../operation.js";
 import { Tm1Request } from "../../request.js";
 import type { Tm1CallOptions } from "../../session/session.js";
 import type { Tm1Stream } from "../../stream.js";
-import { entriesOf, required, type Tm1Map } from "../../util.js";
+import { required, type Tm1Map } from "../../util.js";
 import { Tm1Capability } from "../../version/index.js";
+import { Tuples } from "../data/Tuples.js";
 import { Tm1Service, type Tm1Endpoints } from "../service.js";
 
 const CUBES = ODataPath.of("Cubes");
@@ -214,26 +215,41 @@ export class CubeService extends Tm1Service {
   }
 
   /** `tm1.TraceCellCalculation`: how a cell's value is calculated, component by component; `tuple`
-   * maps each dimension to an element. */
-  traceCellCalculation(name: string, tuple: Tm1Map<string>, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<CalculationComponent> {
+   * is either a dimension-to-element map (each element in its dimension's same-named hierarchy) or
+   * an ordered array of element `ODataPath`s (such as from {@link Tuples.element}, for alternate
+   * hierarchies or multiple hierarchies from the same dimension).
+   *
+   * `Components` is a complex property, so TM1 requires `/` path syntax to expand into it
+   * (`Components/Cube`, `Components/Tuple`, `Components/Components/Cube`); nested options
+   * (`Components($expand=Cube,Tuple)`) fail with 400 (code 278). */
+  traceCellCalculation(
+    name: string,
+    tuple: Tm1Map<string> | readonly ODataPath[],
+    query?: ODataQuery | null,
+    options?: Tm1CallOptions,
+  ): Promise<CalculationComponent> {
     return this.session.execute(
       action(Tm1Operations.CubeTraceCellCalculation, name, { "Tuple@odata.bind": bindings(tuple) }, CalculationComponent).withQuery(query),
       options,
     );
   }
 
-  /** `tm1.TraceFeeders`: what a cell feeds. TM1 (11.8) needs a path to expand into a complex
-   * property (`FedCells/Tuple`); nested options (`FedCells($expand=Tuple)`) get 400. */
-  traceFeeders(name: string, tuple: Tm1Map<string>, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<FeederTrace> {
+  /** `tm1.TraceFeeders`: what a cell feeds; `tuple` is either a dimension-to-element map or an
+   * ordered array of element `ODataPath`s (such as from {@link Tuples.element}). TM1 (11.8) needs
+   * a path to expand into a complex property (`FedCells/Tuple`); nested options
+   * (`FedCells($expand=Tuple)`) get 400. */
+  traceFeeders(name: string, tuple: Tm1Map<string> | readonly ODataPath[], query?: ODataQuery | null, options?: Tm1CallOptions): Promise<FeederTrace> {
     return this.session.execute(action(Tm1Operations.CubeTraceFeeders, name, { "Tuple@odata.bind": bindings(tuple) }, FeederTrace).withQuery(query), options);
   }
 
   /** `tm1.CheckFeeders`: the cells under a consolidated cell that aren't fed though they have
-   * values, chosen by `selection`. Servers before schema 11.8.32 have no `Selection` and list only
-   * the unfed cells: there `Unfed` works and the others fail with `Tm1UnsupportedOperationException`. */
+   * values, chosen by `selection`; `tuple` is either a dimension-to-element map or an ordered array
+   * of element `ODataPath`s (such as from {@link Tuples.element}). Servers before schema 11.8.32
+   * have no `Selection` and list only the unfed cells: there `Unfed` works and the others fail
+   * with `Tm1UnsupportedOperationException`. */
   checkFeeders(
     name: string,
-    tuple: Tm1Map<string>,
+    tuple: Tm1Map<string> | readonly ODataPath[],
     selection: CheckFeedersSelection,
     query?: ODataQuery | null,
     options?: Tm1CallOptions,
@@ -252,10 +268,12 @@ export class CubeService extends Tm1Service {
   }
 }
 
-function bindings(tuple: Tm1Map<string>): string[] {
-  return entriesOf(required(tuple, "tuple")).map(([dimension, element]) =>
-    ODataPath.of("Dimensions").key(dimension).nav("Hierarchies").key(dimension).nav("Elements").key(element).toString(),
-  );
+function bindings(tuple: Tm1Map<string> | readonly ODataPath[]): string[] {
+  const value = required(tuple, "tuple");
+  if (Array.isArray(value)) {
+    return value.map((element) => required(element, "element").toString());
+  }
+  return Tuples.of(value as Tm1Map<string>).map((path) => path.toString());
 }
 
 function cubePath(name: string): ODataPath {

@@ -96,11 +96,20 @@ public static class ConformanceCodec
             case "$query":
                 return Query(body!.AsObject());
             case "$path":
-                return ODataPath.Link(body!.GetValue<string>());
+                return PatchBuilders.EncodedPath(body!.GetValue<string>());
             case "$map":
             {
+                if (target != typeof(object) && !(target.IsGenericType && target.GetGenericArguments().Length == 2))
+                {
+                    throw new UnknownConformanceValueException($"a map for a {target}");
+                }
                 var args = target.IsGenericType ? target.GetGenericArguments() : [typeof(string), typeof(object)];
-                var map = (IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(args[0], args[1]))!;
+                var mapType = typeof(Dictionary<,>).MakeGenericType(args[0], args[1]);
+                if (!target.IsAssignableFrom(mapType))
+                {
+                    throw new UnknownConformanceValueException($"a map for a {target}");
+                }
+                var map = (IDictionary)Activator.CreateInstance(mapType)!;
                 foreach (var (key, value) in body!.AsObject())
                 {
                     map[key] = Decode(value, args[1]);
@@ -260,19 +269,30 @@ public static class ConformanceCodec
             {
                 continue;
             }
-            var values = parameters
-                .Select(
-                    object? (p) =>
-                    {
-                        var i = names.IndexOf(p.Name!);
-                        return i >= 0 ? ConformanceCodec.Decode(args[i], p.ParameterType)
-                            : p.HasDefaultValue ? p.DefaultValue
-                            : p.ParameterType.IsValueType ? Activator.CreateInstance(p.ParameterType)
-                            : null;
-                    }
-                )
-                .ToArray();
-            fits.Add((m, values));
+            object?[] values;
+            try
+            {
+                values = parameters
+                    .Select(
+                        object? (p) =>
+                        {
+                            var i = names.IndexOf(p.Name!);
+                            return i >= 0 ? ConformanceCodec.Decode(args[i], p.ParameterType)
+                                : p.HasDefaultValue ? p.DefaultValue
+                                : p.ParameterType.IsValueType ? Activator.CreateInstance(p.ParameterType)
+                                : null;
+                        }
+                    )
+                    .ToArray();
+            }
+            catch (UnknownConformanceValueException)
+            {
+                continue;
+            }
+            if (values.Select((v, i) => v is null || parameters[i].ParameterType.IsInstanceOfType(v)).All(fits => fits))
+            {
+                fits.Add((m, values));
+            }
         }
         return fits.Count == 1
             ? fits[0]

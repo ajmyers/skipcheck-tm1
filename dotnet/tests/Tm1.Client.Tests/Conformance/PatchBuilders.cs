@@ -143,15 +143,20 @@ internal static class PatchBuilders
         {
             throw new ArgumentException($"{setter.Name} binds a path, not {value?.ToJsonString() ?? "null"}");
         }
-        foreach (var segment in v.GetValue<string>().Split('/'))
+        return EncodedPath(v.GetValue<string>());
+    }
+
+    internal static ODataPath EncodedPath(string encoded)
+    {
+        foreach (var segment in encoded.Split('/'))
         {
             if (!Encoded.IsMatch(segment))
             {
-                throw new ArgumentException($"{v.GetValue<string>()} isn't encoded as TM1 gets it: {segment}");
+                throw new ArgumentException($"{encoded} isn't encoded as TM1 gets it: {segment}");
             }
         }
         var make = typeof(ODataPath).GetConstructor(BindingFlags.NonPublic | BindingFlags.Instance, [typeof(IReadOnlyList<string>)])!;
-        return (ODataPath)make.Invoke([v.GetValue<string>().Split('/').ToList()]);
+        return (ODataPath)make.Invoke([encoded.Split('/').ToList()]);
     }
 
     /// <summary>

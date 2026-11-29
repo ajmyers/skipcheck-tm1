@@ -17,6 +17,7 @@ from skipcheck_tm1.model import (
     CubeCreate,
     CubePatch,
 )
+from skipcheck_tm1.services import Tuples
 
 from ..conftest import Api, FakeTm1, target
 
@@ -101,3 +102,51 @@ def test_traces_by_cell(api: Api, fake: FakeTm1) -> None:
     fake.respond = lambda r: {"value": []}
     api.run(api.client.cubes.check_feeders("Sales", cell, list(CheckFeedersSelection)[0]))
     assert body(fake.last) == {"Tuple@odata.bind": elements, "Selection": list(CheckFeedersSelection)[0].value}
+
+
+def test_traces_by_element_paths_with_alternate_and_multiple_hierarchies(api: Api, fake: FakeTm1) -> None:
+    alternate = [Tuples.element("Region", "Region", "North"), Tuples.element("Product", "By Category", "Bikes")]
+    alternate_expected = [
+        "Dimensions('Region')/Hierarchies('Region')/Elements('North')",
+        "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')",
+    ]
+    expand = (
+        ODataQuery.none()
+        .expand("Cube", lambda q: q.select("Name"))
+        .expand("Tuple", lambda q: q.select("Name"))
+        .expand("Components/Cube", lambda q: q.select("Name"))
+        .expand("Components/Tuple", lambda q: q.select("Name"))
+    )
+    fake.respond = lambda r: {"Type": "Rule"}
+    api.run(api.client.cubes.trace_cell_calculation("Sales", alternate, expand))
+    assert target(fake.last) == (
+        "POST Cubes('Sales')/tm1.TraceCellCalculation?$expand="
+        "Cube($select%3DName),Tuple($select%3DName),"
+        "Components/Cube($select%3DName),Components/Tuple($select%3DName)"
+    )
+    assert body(fake.last) == {"Tuple@odata.bind": alternate_expected}
+
+    multi = [
+        Tuples.element("Product", "Product", "All Products"),
+        Tuples.element("Product", "By Category", "Bikes"),
+        Tuples.element("Measure", "Measure", "Amount"),
+    ]
+    multi_expected = [
+        "Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')",
+        "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')",
+        "Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')",
+    ]
+    fake.respond = lambda r: {}
+    api.run(api.client.cubes.trace_feeders("Sales", multi, ODataQuery.none().expand("FedCells/Tuple")))
+    assert target(fake.last) == "POST Cubes('Sales')/tm1.TraceFeeders?$expand=FedCells/Tuple"
+    assert body(fake.last) == {"Tuple@odata.bind": multi_expected}
+
+    fake.respond = lambda r: {"value": []}
+    api.run(api.client.cubes.check_feeders("Sales", multi, CheckFeedersSelection.UNFED, expand="Tuple"))
+    assert target(fake.last) == "POST Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple"
+    assert body(fake.last) == {"Tuple@odata.bind": multi_expected, "Selection": CheckFeedersSelection.UNFED.value}
+
+    with pytest.raises(TypeError):
+        api.run(api.client.cubes.trace_cell_calculation("Sales", "not-a-tuple"))  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        api.run(api.client.cubes.trace_cell_calculation("Sales", [None]))  # type: ignore[list-item]

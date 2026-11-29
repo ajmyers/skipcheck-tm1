@@ -196,7 +196,7 @@ def decode(value: Any) -> Any:
     if tag == "$query":
         return query(value["$query"])
     if tag == "$path":
-        return ODataPath.link(value["$path"])
+        return ODataPath(tuple(_path("$path", value["$path"]).split("/")))
     if tag == "$map":
         return {k: decode(v) for k, v in value["$map"].items()}
     if tag == "$patch":
