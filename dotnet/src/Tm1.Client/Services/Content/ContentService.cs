@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Skipcheck.Tm1.Client.Errors;
 using Skipcheck.Tm1.Client.Model;
 using Skipcheck.Tm1.Client.OData;
 using Skipcheck.Tm1.Client.Session;
+using Skipcheck.Tm1.Client.Version;
 
 namespace Skipcheck.Tm1.Client.Services;
 
@@ -57,6 +61,8 @@ namespace Skipcheck.Tm1.Client.Services;
 /// </summary>
 public sealed class ContentService : Tm1Service
 {
+    private static readonly Tm1Capability Mpu = Tm1Capability.Reference("ibm.odata.mpu.v1");
+
     /// <summary>A service that sends its requests through <paramref name="session"/>.</summary>
     public ContentService(Tm1Session session)
         : base(session) { }
@@ -170,6 +176,92 @@ public sealed class ContentService : Tm1Service
             Tm1Request.Put(DocumentPath(Require(document, nameof(document))).Nav("Content"), Require(content, nameof(content))),
             cancellationToken
         );
+
+    /// <summary>Initiates a multipart upload (<c>ibm.odata.mpu.v1</c>) on a document's
+    /// <c>Content</c> stream: <c>POST …/Content/mpu.CreateMultipartUpload</c>. Requires TM1 12
+    /// (<c>ibm.odata.mpu.v1</c> in <c>$metadata</c>); on TM1 11, fails with
+    /// <see cref="Tm1UnsupportedOperationException"/> before sending a request.</summary>
+    [Tm1Endpoint("Navigation DocumentReference/Document")]
+    public Task<MultipartUpload> CreateMultipartUploadAsync(ContentPath document, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(
+            Tm1Request
+                .Post<MultipartUpload>(DocumentPath(Require(document, nameof(document))).Nav("Content").Action("mpu.CreateMultipartUpload"), null)
+                .Requires(Mpu),
+            cancellationToken
+        );
+
+    /// <summary>Uploads one part of an active multipart upload:
+    /// <c>POST …/Content/!uploads('uploadId')/Parts</c> as <c>application/octet-stream</c>. TM1
+    /// assigns the part's <c>PartNumber</c> and returns its SHA-1 <c>ETag</c> and <c>Size</c>.</summary>
+    [Tm1Endpoint("Navigation DocumentReference/Document")]
+    public Task<MultipartUploadPart> UploadPartAsync(ContentPath document, string uploadId, byte[] content, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(
+            Tm1Request.Post<MultipartUploadPart>(UploadPath(document, uploadId).Nav("Parts"), Require(content, nameof(content))).Requires(Mpu),
+            cancellationToken
+        );
+
+    /// <summary>Lists the parts uploaded so far for an active multipart upload:
+    /// <c>GET …/Content/!uploads('uploadId')/Parts</c>.</summary>
+    [Tm1Endpoint("Navigation DocumentReference/Document")]
+    public IAsyncEnumerable<MultipartUploadPart> MultipartUploadPartsAsync(
+        ContentPath document,
+        string uploadId,
+        CancellationToken cancellationToken = default
+    ) => Session.StreamAsync(Tm1Request.List<MultipartUploadPart>(UploadPath(document, uploadId).Nav("Parts")).Requires(Mpu), cancellationToken);
+
+    /// <summary>Completes a multipart upload by assembling <paramref name="parts"/> in order:
+    /// <c>POST …/Content/!uploads('uploadId')/mpu.Complete</c>. Returns the SHA-1 digest of the
+    /// assembled document content.</summary>
+    [Tm1Endpoint("Navigation DocumentReference/Document")]
+    public async Task<string> CompleteMultipartUploadAsync(
+        ContentPath document,
+        string uploadId,
+        IReadOnlyList<MultipartUploadPart> parts,
+        CancellationToken cancellationToken = default
+    )
+    {
+        Require(parts, nameof(parts));
+        if (parts.Count == 0)
+        {
+            throw new ArgumentException("parts must not be empty", nameof(parts));
+        }
+        var payload = new List<Dictionary<string, string>>(parts.Count);
+        foreach (var part in parts)
+        {
+            Require(part, nameof(parts));
+            if (string.IsNullOrWhiteSpace(part.PartNumber))
+            {
+                throw new ArgumentException("part.PartNumber must not be blank", nameof(parts));
+            }
+            if (string.IsNullOrWhiteSpace(part.ETag))
+            {
+                throw new ArgumentException("part.ETag must not be blank", nameof(parts));
+            }
+            payload.Add(new Dictionary<string, string> { ["PartNumber"] = part.PartNumber, ["ETag"] = part.ETag });
+        }
+        var body = new Dictionary<string, object?> { ["Parts"] = payload };
+        var path = UploadPath(document, uploadId).Action("mpu.Complete");
+        var answer = await Session.ExecuteAsync(Tm1Request.Post<JsonElement>(path, body).Requires(Mpu), cancellationToken).ConfigureAwait(false);
+        return answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()!
+            : throw new Tm1ProtocolException("mpu.Complete answered with no string value", null, "POST", path.ToString(), null);
+    }
+
+    /// <summary>Aborts an active multipart upload and discards its uploaded parts:
+    /// <c>DELETE …/Content/!uploads('uploadId')</c>.</summary>
+    [Tm1Endpoint("Navigation DocumentReference/Document")]
+    public Task AbortMultipartUploadAsync(ContentPath document, string uploadId, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(Tm1Request.Delete(UploadPath(document, uploadId)).Requires(Mpu), cancellationToken);
+
+    private static ODataPath UploadPath(ContentPath document, string uploadId)
+    {
+        Require(document, nameof(document));
+        if (string.IsNullOrWhiteSpace(uploadId))
+        {
+            throw new ArgumentException("uploadId must not be blank", nameof(uploadId));
+        }
+        return DocumentPath(document).Nav("Content").Custom("!uploads").Key(uploadId);
+    }
 
     private static ODataPath DocumentPath(ContentPath entry) =>
         entry.IsDirectDocumentRoot() ? entry.Path().Cast("tm1.Document") : entry.Path().Cast("tm1.DocumentReference").Nav("Document");

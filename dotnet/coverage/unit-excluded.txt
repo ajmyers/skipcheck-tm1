@@ -46,3 +46,4 @@ Tm1SessionPoolTest#observesEvictionsWithTheirReason: a Micrometer observation, w
 Tm1SessionReloginTest#observesTheReloginWithItsReason: a Micrometer observation, which this client doesn't make
 Tm1SessionTest#observesLoginAndClose: a Micrometer observation, which this client doesn't make
 ConformanceScenariosTest#saysWhatEachScenarioNeedsInTermsEveryClientReadsAlike: checks the shared scenario files in spec/conformance/live (every requires an endpoint list the newest snapshot defines, every bound a version), which Java reads for all four clients; there is no client code of this one to test
+Tm1SessionTest#streamsPutBodiesOnTm1V12: checks Java's reactive Publisher<DataBuffer> streaming PUT path on TM1 12 and 401 re-subscription; .NET takes byte[] directly without reactive buffering

@@ -612,6 +612,7 @@ public class ODataPathTest
         Assert.Equal("Dimensions/$count", ODataPath.Of("Dimensions").Count().ToString());
         Assert.Equal("Cubes('Sales')/Dimensions/$ref", ODataPath.Of("Cubes").Key("Sales").Nav("Dimensions").Ref().ToString());
         Assert.Equal("Threads(42)", ODataPath.Of("Threads").Key(42).ToString());
+        Assert.Equal("Contents('Files')/!uploads('u1')", ODataPath.Of("Contents").Key("Files").Custom("!uploads").Key("u1").ToString());
     }
 
     [Fact]
@@ -687,6 +688,15 @@ public class ODataPathTest
         Assert.Throws<ArgumentException>(() => ODataPath.Of(name));
         Assert.Throws<ArgumentException>(() => ODataPath.Of("Cubes").Nav(name));
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("uploads")]
+    [InlineData("!")]
+    [InlineData("!1abc")]
+    [InlineData("!uploads('x')")]
+    [InlineData("!a/b")]
+    public void RefusesInvalidCustomSegments(string segment) => Assert.Throws<ArgumentException>(() => ODataPath.Of("Contents").Custom(segment));
 
     [Fact]
     public void RefusesTwoKeysOnOneSegment()
