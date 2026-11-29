@@ -6,11 +6,13 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -252,11 +254,11 @@ final class Connection {
 	 * The request as it can be sent to this server: it fails with
 	 * {@link Tm1UnsupportedOperationException} if the server doesn't define what it
 	 * {@linkplain Tm1Request#requirement() needs}. For a request that names its
-	 * {@linkplain Tm1Request#operation() action}, each of the action's parameters its
-	 * body sends, as JSON, is checked against the server's definition too. One the server
-	 * lacks fails the same way, unless the request's
-	 * {@linkplain Tm1Request#parameterDefaults() default} for it is what the body sends,
-	 * in which case it's left out of the body.
+	 * {@linkplain Tm1Request#operation() operation}, each of the action's parameters its
+	 * body sends (as JSON) or each of the function's parameters its path sends is checked
+	 * against the server's definition too. One the server lacks fails the same way,
+	 * unless an action parameter has a {@linkplain Tm1Request#parameterDefaults()
+	 * default} matching what the body sends, in which case it's left out of the body.
 	 */
 	<T> Mono<Tm1Request<T>> prepare(Tm1Request<T> request) {
 		Optional<Tm1Capability> needed = request.requirement();
@@ -269,9 +271,22 @@ final class Connection {
 				return Mono.error(missing.get());
 			}
 			Optional<Tm1Operation> operation = request.operation();
+			if (operation.isEmpty()) {
+				return Mono.just(request);
+			}
+			if (operation.get().kind() == Tm1Operation.Kind.FUNCTION) {
+				Set<String> sent = functionParameters(request.path().toString(), operation.get());
+				for (Tm1Operation.Parameter parameter : operation.get().parameters()) {
+					String name = parameter.name();
+					if (sent.contains(name) && !c.supportsParameter(needed.get(), name)) {
+						return Mono.error(c.checkParameter(needed.get(), name, root).orElseThrow());
+					}
+				}
+				return Mono.just(request);
+			}
 			Object body = request.body();
-			if (operation.isEmpty() || operation.get().kind() != Tm1Operation.Kind.ACTION || body == null
-					|| body instanceof byte[] || body instanceof Tm1Request.Bytes) {
+			if (operation.get().kind() != Tm1Operation.Kind.ACTION || body == null || body instanceof byte[]
+					|| body instanceof Tm1Request.Bytes) {
 				return Mono.just(request);
 			}
 			// The body as it's written, whatever it was built as (a map, a model, a
@@ -299,6 +314,51 @@ final class Connection {
 			}
 			return Mono.just(changed ? request.withBody(sent) : request);
 		});
+	}
+
+	/**
+	 * Parameter names written inside the function call segment matching
+	 * {@code operation}, e.g. {@code TailTransactionLog(StartTime=...)}.
+	 */
+	private static Set<String> functionParameters(String path, Tm1Operation operation) {
+		int query = path.indexOf('?');
+		String bare = query < 0 ? path : path.substring(0, query);
+		int end = bare.length();
+		while (end > 0) {
+			int slash = bare.lastIndexOf('/', end - 1);
+			String segment = bare.substring(slash + 1, end);
+			end = slash;
+			int open = segment.indexOf('(');
+			if (open <= 0 || !segment.endsWith(")")) {
+				continue;
+			}
+			String call = segment.substring(0, open);
+			if (!call.equals(operation.name()) && !call.equals(operation.importName())) {
+				continue;
+			}
+			String inner = segment.substring(open + 1, segment.length() - 1);
+			if (inner.isEmpty()) {
+				return Set.of();
+			}
+			Set<String> names = new LinkedHashSet<>();
+			boolean quoted = false;
+			int start = 0;
+			for (int i = 0; i <= inner.length(); i++) {
+				char ch = i < inner.length() ? inner.charAt(i) : ',';
+				if (ch == '\'') {
+					quoted = !quoted;
+				}
+				else if (ch == ',' && !quoted) {
+					int eq = inner.indexOf('=', start);
+					if (eq > start && eq < i) {
+						names.add(inner.substring(start, eq).trim());
+					}
+					start = i + 1;
+				}
+			}
+			return names;
+		}
+		return Set.of();
 	}
 
 	private Mono<CsdlDocument> metadata() {

@@ -5,6 +5,8 @@ package io.skipcheck.tm1.client.service.server;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +24,7 @@ import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.model.MessageLogEntry;
 import io.skipcheck.tm1.client.model.ProcessCreate;
 import io.skipcheck.tm1.client.model.ProcessExecuteResult;
+import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.model.TransactionLogEntry;
 import io.skipcheck.tm1.client.model.UserCreate;
 import io.skipcheck.tm1.client.odata.ODataQuery;
@@ -111,6 +114,17 @@ class LogServiceTm1Test {
 		assertThat(
 				tm1.logs().tailAuditLog(Duration.ofMillis(300)).take(Duration.ofSeconds(1)).collectList().block(WAIT))
 			.isEmpty();
+	}
+
+	@Test
+	void tailsTheTransactionLogFromAStartTime() {
+		ServerAssumptions.assumeSupportsParameter(tm1, Tm1Operations.TAIL_TRANSACTION_LOG, "StartTime");
+		OffsetDateTime start = OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1);
+		assertThat(tm1.logs()
+			.tailTransactionLog(Duration.ofMillis(300), start)
+			.take(Duration.ofSeconds(1))
+			.collectList()
+			.block(WAIT)).isNotNull();
 	}
 
 	@Test

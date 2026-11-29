@@ -16,6 +16,7 @@ import io.skipcheck.tm1.client.conformance.ConformanceTm1;
 import io.skipcheck.tm1.client.error.Tm1ErrorKind;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
 import io.skipcheck.tm1.client.error.Tm1PreconditionFailedException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.CalculationComponent;
 import io.skipcheck.tm1.client.model.CheckFeedersSelection;
 import io.skipcheck.tm1.client.model.Cube;
@@ -231,6 +232,44 @@ class CubeServiceTest {
 		assertThat(unfed).extracting(FedCellDescriptor::fed).containsExactly(false);
 		assertThat(tm1().last().target()).isEqualTo("Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple");
 		assertThat(tm1().last().text()).isEqualTo("{\"Tuple@odata.bind\":" + ELEMENTS + ",\"Selection\":\"Unfed\"}");
+	}
+
+	@Test
+	void readsMeasuresAndTimeDimensionsAndCollectsRuleStatsOnTm1V12() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		tm1().json("{\"Name\":\"Measure\"}");
+		Dimension measures = conformance.call("cubes", "measuresDimension", "Sales", ODataQuery.none().select("Name"));
+		assertThat(measures.name()).isEqualTo("Measure");
+		assertThat(tm1().last().key()).isEqualTo("GET Cubes('Sales')/MeasuresDimension?$select=Name");
+
+		tm1().json("{\"Name\":\"Month\"}");
+		Dimension time = conformance.call("cubes", "timeDimension", "Sales", ODataQuery.none().select("Name"));
+		assertThat(time.name()).isEqualTo("Month");
+		assertThat(tm1().last().key()).isEqualTo("GET Cubes('Sales')/TimeDimension?$select=Name");
+
+		for (String operation : List.of("startCollectingRuleStats", "stopCollectingRuleStats",
+				"flushCollectedRuleStats")) {
+			tm1().status(204);
+			conformance.call("cubes", operation, "Sales");
+			String action = Character.toUpperCase(operation.charAt(0)) + operation.substring(1);
+			assertThat(tm1().last().key()).isEqualTo("POST Cubes('Sales')/tm1." + action);
+			assertThat(tm1().last().text()).isEqualTo("{}");
+		}
+	}
+
+	@Test
+	void measuresTimeAndRuleStatsFailFastAgainstTm1V11() {
+		assertThat(conformance.fail("cubes", "measuresDimension", "Sales", ODataQuery.none()))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(conformance.fail("cubes", "timeDimension", "Sales", ODataQuery.none()))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(conformance.fail("cubes", "startCollectingRuleStats", "Sales"))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(conformance.fail("cubes", "stopCollectingRuleStats", "Sales"))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(conformance.fail("cubes", "flushCollectedRuleStats", "Sales"))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(tm1().requests()).isEmpty();
 	}
 
 	@Test

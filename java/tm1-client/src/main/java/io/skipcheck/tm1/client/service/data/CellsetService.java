@@ -89,6 +89,28 @@ public final class CellsetService {
 	}
 
 	/**
+	 * {@code ExecuteMDX} with {@code Context}: runs a templated MDX query with the
+	 * context used to render it. The {@code Context} parameter needs schema 12.5.0; on
+	 * TM1 11, fails with {@code Tm1UnsupportedOperationException} before sending a
+	 * request.
+	 * @param mdx the query
+	 * @param context the template rendering context
+	 * @param query what to expand of the cellset
+	 * @return the cellset, with its {@code ID}
+	 */
+	@Tm1Endpoint("ActionImport ExecuteMDX")
+	public Mono<Cellset> execute(String mdx, Map<String, ?> context, ODataQuery query) {
+		Tm1Operation operation = Tm1Operations.EXECUTE_MDX;
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("MDX", Objects.requireNonNull(mdx, "mdx"));
+		body.put("Context", Objects.requireNonNull(context, "context"));
+		return session
+			.execute(Tm1Request.post(ODataPath.of(Objects.requireNonNull(operation.importName())), body, Cellset.class)
+				.withQuery(query)
+				.requires(operation));
+	}
+
+	/**
 	 * {@code ExecuteMDXStatement}: runs an MDX statement for its effect, keeping no
 	 * cellset. Needs schema 11.8.20. TM1 (11.8) runs a {@code SELECT} and returns
 	 * nothing, and rejects {@code CREATE SET} as a syntax error (code 501).
@@ -123,6 +145,32 @@ public final class CellsetService {
 			.key(Objects.requireNonNull(view, "view"))
 			.action(Tm1Operations.NATIVE_VIEW_EXECUTE.name());
 		return session.execute(Tm1Request.post(path, Map.of(), Cellset.class).withQuery(query));
+	}
+
+	/**
+	 * {@code tm1.Execute} on a templated MDX view, with {@code Context} used to render
+	 * its MDX. The {@code Context} parameter needs schema 12.5.0; on TM1 11, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param cube the cube's name
+	 * @param scope where the view is
+	 * @param view the view's name
+	 * @param context the template rendering context
+	 * @param query what to expand of the cellset
+	 * @return the cellset, with its {@code ID}
+	 */
+	@Tm1Endpoint("Action MDXView/Execute")
+	public Mono<Cellset> executeView(String cube, ViewScope scope, String view, Map<String, ?> context,
+			ODataQuery query) {
+		Tm1Operation operation = Tm1Operations.MDX_VIEW_EXECUTE;
+		ODataPath path = ODataPath.of("Cubes")
+			.key(Objects.requireNonNull(cube, "cube"))
+			.nav(scope.navigation())
+			.key(Objects.requireNonNull(view, "view"))
+			.action(operation.name());
+		return session
+			.execute(Tm1Request.post(path, Map.of("Context", Objects.requireNonNull(context, "context")), Cellset.class)
+				.withQuery(query)
+				.requires(operation));
 	}
 
 	/**

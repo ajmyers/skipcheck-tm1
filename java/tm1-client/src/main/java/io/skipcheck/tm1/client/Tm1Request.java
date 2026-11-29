@@ -283,8 +283,9 @@ public final class Tm1Request<T> {
 	 * lacks fails the call with
 	 * {@link io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException}, without
 	 * calling the server, unless {@link #withParameterDefault} says what leaving it out
-	 * means and the body sends just that, in which case it's left out. Only an action's
-	 * body is checked; a function's parameters are in its path.
+	 * means and the body sends just that, in which case it's left out. For a function,
+	 * parameters sent in its path segment are checked against the server's definition
+	 * too.
 	 * @param operation the operation the request invokes
 	 * @return the copy
 	 */

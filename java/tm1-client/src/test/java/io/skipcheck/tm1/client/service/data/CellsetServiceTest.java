@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
 
@@ -19,6 +20,7 @@ import io.skipcheck.tm1.client.conformance.ConformanceHandler;
 import io.skipcheck.tm1.client.conformance.ConformanceTm1;
 import io.skipcheck.tm1.client.error.Tm1BadRequestException;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.Cellset;
 import io.skipcheck.tm1.client.model.CellsetAxis;
 import io.skipcheck.tm1.client.model.CellsetAxisTuple;
@@ -386,6 +388,36 @@ class CellsetServiceTest {
 	void aStreamNeedsAPositivePageSize() {
 		Throwable error = conformance.fail("cellsets", "stream", MDX, CELLS, 0, ConformanceHandler.CELLS);
 		assertThat(error).isInstanceOf(IllegalArgumentException.class);
+		assertThat(tm1().requests()).isEmpty();
+	}
+
+	@Test
+	void executesMdxAndViewsWithContextOnTm1V12() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		tm1().json("{\"ID\":\"c1\"}");
+		Cellset mdxResult = conformance.call("cellsets", "execute", MDX, Map.of("month", "Jan"),
+				ODataQuery.none().expand("Cells", c -> c.select("Value")));
+		assertThat(mdxResult.id()).isEqualTo("c1");
+		assertThat(tm1().last().key()).isEqualTo("POST ExecuteMDX?$expand=Cells($select%3DValue)");
+		assertThat(tm1().last().json().get("MDX").asString()).isEqualTo(MDX);
+		assertThat(tm1().last().json().get("Context").get("month").asString()).isEqualTo("Jan");
+
+		tm1().json("{\"ID\":\"c2\"}");
+		Cellset viewResult = conformance.call("cellsets", "executeView", "Sales", ViewScope.PUBLIC, "Templated",
+				Map.of("month", "Jan"), ODataQuery.none().expand("Cells", c -> c.select("Value")));
+		assertThat(viewResult.id()).isEqualTo("c2");
+		assertThat(tm1().last().key())
+			.isEqualTo("POST Cubes('Sales')/Views('Templated')/tm1.Execute?$expand=Cells($select%3DValue)");
+		assertThat(tm1().last().text()).isEqualTo("{\"Context\":{\"month\":\"Jan\"}}");
+	}
+
+	@Test
+	void contextFailsFastAgainstTm1V11() {
+		assertThat(conformance.fail("cellsets", "execute", MDX, Map.of("month", "Jan"), ODataQuery.none()))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(conformance.fail("cellsets", "executeView", "Sales", ViewScope.PUBLIC, "Templated",
+				Map.of("month", "Jan"), ODataQuery.none()))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
 		assertThat(tm1().requests()).isEmpty();
 	}
 

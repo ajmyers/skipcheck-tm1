@@ -150,6 +150,24 @@ class CubeServiceTm1Test {
 		cubes.reserve(cube).then(cubes.release(cube)).block(WAIT);
 	}
 
+	@Test
+	void collectsRuleStatsAndReadsMeasuresAndTimeDimensions() {
+		ServerAssumptions.assumeSupports(tm1, Tm1Operations.CUBE_START_COLLECTING_RULE_STATS);
+		cubes.startCollectingRuleStats(cube)
+			.then(cubes.flushCollectedRuleStats(cube))
+			.then(cubes.stopCollectingRuleStats(cube))
+			.block(WAIT);
+
+		cubes
+			.update(cube,
+					CubePatch.builder().bindMeasuresDimension(dim(measure)).bindTimeDimension(dim(region)).build())
+			.block(WAIT);
+		assertThat(cubes.measuresDimension(cube, ODataQuery.none().select(Dimension.NAME)).block(WAIT).name())
+			.isEqualTo(measure);
+		assertThat(cubes.timeDimension(cube, ODataQuery.none().select(Dimension.NAME)).block(WAIT).name())
+			.isEqualTo(region);
+	}
+
 	private String rules() {
 		return cubes.get(cube, ODataQuery.none().select(Cube.RULES)).block(WAIT).rules();
 	}

@@ -32,6 +32,7 @@ import io.skipcheck.tm1.client.model.MDXViewCreate;
 import io.skipcheck.tm1.client.model.Member;
 import io.skipcheck.tm1.client.model.NativeViewCreate;
 import io.skipcheck.tm1.client.model.SubsetCreate;
+import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.model.ViewAxisSelectionPatch;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
@@ -224,6 +225,42 @@ class CellsetServiceTm1Test {
 			finally {
 				cellsets.delete(cellset.id()).block(WAIT);
 			}
+		}
+	}
+
+	@Test
+	void executesTemplatedMdxAndViewWithContext() {
+		ServerAssumptions.assumeSupportsParameter(tm1, Tm1Operations.EXECUTE_MDX, "Context");
+		String templated = "SELECT {[" + measure + "].[" + measure + "].[Amount]} ON 0, {[" + region + "].[" + region
+				+ "].Members} ON 1 FROM [" + cube + "]";
+		Map<String, Object> context = Map.of("region", "N");
+		Cellset direct = cellsets.execute(templated, context, ODataQuery.none().expand("Cells", c -> c.select("Value")))
+			.block(WAIT);
+		try {
+			assertThat(values(direct.cells())).containsExactly(1.0, 3.0, 5.0, 7.0);
+		}
+		finally {
+			cellsets.delete(direct.id()).block(WAIT);
+		}
+
+		String viewName = "Templated-" + UUID.randomUUID().toString().substring(0, 8);
+		tm1.views()
+			.create(cube, ViewScope.PUBLIC, MDXViewCreate.builder().name(viewName).mdx(templated).build())
+			.block(WAIT);
+		try {
+			Cellset viaView = cellsets
+				.executeView(cube, ViewScope.PUBLIC, viewName, context,
+						ODataQuery.none().expand("Cells", c -> c.select("Value")))
+				.block(WAIT);
+			try {
+				assertThat(values(viaView.cells())).containsExactly(1.0, 3.0, 5.0, 7.0);
+			}
+			finally {
+				cellsets.delete(viaView.id()).block(WAIT);
+			}
+		}
+		finally {
+			tm1.views().delete(cube, ViewScope.PUBLIC, viewName).block(WAIT);
 		}
 	}
 

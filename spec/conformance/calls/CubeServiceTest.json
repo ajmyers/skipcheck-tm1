@@ -578,6 +578,94 @@
 			]
 		},
 		{
+			"id" : "CubeServiceTest#measuresTimeAndRuleStatsFailFastAgainstTm1V11#1",
+			"service" : "cubes",
+			"method" : "measuresDimension",
+			"params" : [
+				"name",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "CubeServiceTest#measuresTimeAndRuleStatsFailFastAgainstTm1V11#2",
+			"service" : "cubes",
+			"method" : "timeDimension",
+			"params" : [
+				"name",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "CubeServiceTest#measuresTimeAndRuleStatsFailFastAgainstTm1V11#3",
+			"service" : "cubes",
+			"method" : "startCollectingRuleStats",
+			"params" : [
+				"name"
+			],
+			"args" : [
+				"Sales"
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "CubeServiceTest#measuresTimeAndRuleStatsFailFastAgainstTm1V11#4",
+			"service" : "cubes",
+			"method" : "stopCollectingRuleStats",
+			"params" : [
+				"name"
+			],
+			"args" : [
+				"Sales"
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "CubeServiceTest#measuresTimeAndRuleStatsFailFastAgainstTm1V11#5",
+			"service" : "cubes",
+			"method" : "flushCollectedRuleStats",
+			"params" : [
+				"name"
+			],
+			"args" : [
+				"Sales"
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
 			"id" : "CubeServiceTest#quotesANameWithAnApostrophe#1",
 			"service" : "cubes",
 			"method" : "get",
@@ -739,6 +827,203 @@
 					}
 				}
 			]
+		},
+		{
+			"id" : "CubeServiceTest#readsMeasuresAndTimeDimensionsAndCollectsRuleStatsOnTm1V12#1",
+			"service" : "cubes",
+			"method" : "measuresDimension",
+			"params" : [
+				"name",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				{
+					"$query" : {
+						"select" : [
+							"Name"
+						]
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Cubes('Sales')/MeasuresDimension?$select=Name",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"Name" : "Measure"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "Dimension",
+				"json" : {
+					"Name" : "Measure"
+				}
+			}
+		},
+		{
+			"id" : "CubeServiceTest#readsMeasuresAndTimeDimensionsAndCollectsRuleStatsOnTm1V12#2",
+			"service" : "cubes",
+			"method" : "timeDimension",
+			"params" : [
+				"name",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				{
+					"$query" : {
+						"select" : [
+							"Name"
+						]
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Cubes('Sales')/TimeDimension?$select=Name",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"Name" : "Month"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "Dimension",
+				"json" : {
+					"Name" : "Month"
+				}
+			}
+		},
+		{
+			"id" : "CubeServiceTest#readsMeasuresAndTimeDimensionsAndCollectsRuleStatsOnTm1V12#3",
+			"service" : "cubes",
+			"method" : "startCollectingRuleStats",
+			"params" : [
+				"name"
+			],
+			"args" : [
+				"Sales"
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Cubes('Sales')/tm1.StartCollectingRuleStats",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 204,
+						"headers" : { }
+					}
+				}
+			],
+			"result" : null
+		},
+		{
+			"id" : "CubeServiceTest#readsMeasuresAndTimeDimensionsAndCollectsRuleStatsOnTm1V12#4",
+			"service" : "cubes",
+			"method" : "stopCollectingRuleStats",
+			"params" : [
+				"name"
+			],
+			"args" : [
+				"Sales"
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Cubes('Sales')/tm1.StopCollectingRuleStats",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 204,
+						"headers" : { }
+					}
+				}
+			],
+			"result" : null
+		},
+		{
+			"id" : "CubeServiceTest#readsMeasuresAndTimeDimensionsAndCollectsRuleStatsOnTm1V12#5",
+			"service" : "cubes",
+			"method" : "flushCollectedRuleStats",
+			"params" : [
+				"name"
+			],
+			"args" : [
+				"Sales"
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Cubes('Sales')/tm1.FlushCollectedRuleStats",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 204,
+						"headers" : { }
+					}
+				}
+			],
+			"result" : null
 		},
 		{
 			"id" : "CubeServiceTest#refusesAMissingName#1",

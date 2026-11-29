@@ -1,0 +1,151 @@
+{
+	"specVersion" : 1,
+	"name" : "v12-operations",
+	"tm1From" : "12.5",
+	"description" : "TM1 v12 operations and navigations: Chore.ExecuteWithReturn (saved and transient), Cube rule stats, Cube MeasuresDimension/TimeDimension, and ExecuteMDX / MDXView.Execute with Context.",
+	"names" : [ "region", "measure", "cube", "view", "process", "chore", "transientChore", "cellset", "viewCellset" ],
+	"steps" : [
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${region}", "Hierarchies" : [ { "Name" : "${region}", "Elements" : [ { "Name" : "North", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${region}" } }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${measure}", "Hierarchies" : [ { "Name" : "${measure}", "Elements" : [ { "Name" : "Amount", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${measure}" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "create",
+			"params" : [ "cube" ],
+			"args" : [ { "$patch" : "CubeCreate", "json" : { "Name" : "${cube}", "Dimensions@odata.bind" : [ "Dimensions('${region}')", "Dimensions('${measure}')" ] } } ],
+			"expect" : { "fields" : { "Name" : "${cube}" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "update",
+			"params" : [ "name", "patch" ],
+			"args" : [ "${cube}", { "$patch" : "CubePatch", "json" : { "MeasuresDimension@odata.bind" : "Dimensions('${measure}')", "TimeDimension@odata.bind" : "Dimensions('${region}')" } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"requires" : [ "Navigation Cube/MeasuresDimension" ],
+			"service" : "cubes",
+			"method" : "measuresDimension",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "fields" : { "Name" : "${measure}" } }
+		},
+		{
+			"requires" : [ "Navigation Cube/TimeDimension" ],
+			"service" : "cubes",
+			"method" : "timeDimension",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "fields" : { "Name" : "${region}" } }
+		},
+		{
+			"requires" : [ "Action Cube/StartCollectingRuleStats" ],
+			"service" : "cubes",
+			"method" : "startCollectingRuleStats",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"requires" : [ "Action Cube/FlushCollectedRuleStats" ],
+			"service" : "cubes",
+			"method" : "flushCollectedRuleStats",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"requires" : [ "Action Cube/StopCollectingRuleStats" ],
+			"service" : "cubes",
+			"method" : "stopCollectingRuleStats",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "execute",
+			"params" : [ "mdx", "context", "query" ],
+			"args" : [ "SELECT {[${measure}].[${measure}].[Amount]} ON 0, {[${region}].[${region}].[North]} ON 1 FROM [${cube}]", { "$map" : { "region" : "North" } }, { "$query" : { "select" : [ "ID" ] } } ],
+			"expect" : { "fields" : { } },
+			"save" : { "cellset" : "ID" }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "delete",
+			"params" : [ "id" ],
+			"args" : [ "${cellset}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "views",
+			"method" : "create",
+			"params" : [ "cube", "scope", "view" ],
+			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, { "$patch" : "MDXViewCreate", "json" : { "Name" : "${view}", "MDX" : "SELECT {[${measure}].[${measure}].[Amount]} ON 0, {[${region}].[${region}].[North]} ON 1 FROM [${cube}]" } } ],
+			"expect" : { "fields" : { "Name" : "${view}" } }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "executeView",
+			"params" : [ "cube", "scope", "view", "context", "query" ],
+			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${view}", { "$map" : { "region" : "North" } }, { "$query" : { "select" : [ "ID" ] } } ],
+			"expect" : { "fields" : { } },
+			"save" : { "viewCellset" : "ID" }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "delete",
+			"params" : [ "id" ],
+			"args" : [ "${viewCellset}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "processes",
+			"method" : "create",
+			"params" : [ "process" ],
+			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${process}" } } ],
+			"expect" : { "fields" : { "Name" : "${process}" } }
+		},
+		{
+			"service" : "chores",
+			"method" : "create",
+			"params" : [ "chore" ],
+			"args" : [ { "$patch" : "ChoreCreate", "json" : { "Name" : "${chore}", "StartTime" : "2026-01-01T02:00:00Z", "DSTSensitive" : false, "Active" : false, "ExecutionMode" : "SingleCommit", "Frequency" : "PT24H", "Tasks" : [ { "Process@odata.bind" : "Processes('${process}')" } ] } } ],
+			"expect" : { "fields" : { "Name" : "${chore}" } }
+		},
+		{
+			"requires" : [ "Action Chore/ExecuteWithReturn" ],
+			"service" : "chores",
+			"method" : "executeWithReturn",
+			"params" : [ "name", "query" ],
+			"args" : [ "${chore}", { "$query" : { "expand" : { "ErrorLogFile" : { } } } } ],
+			"expect" : { "fields" : { "ChoreExecuteStatusCode" : "CompletedSuccessfully" } }
+		},
+		{
+			"requires" : [ "ActionImport ExecuteChoreWithReturn" ],
+			"service" : "chores",
+			"method" : "executeWithReturn",
+			"params" : [ "definition", "query" ],
+			"args" : [ { "$patch" : "ChoreCreate", "json" : { "Name" : "${transientChore}", "StartTime" : "2026-01-01T02:00:00Z", "DSTSensitive" : false, "Active" : false, "ExecutionMode" : "SingleCommit", "Frequency" : "PT24H", "Tasks" : [ { "Process@odata.bind" : "Processes('${process}')" } ] } }, { "$query" : { "expand" : { "ErrorLogFile" : { } } } } ],
+			"expect" : { "fields" : { "ChoreExecuteStatusCode" : "CompletedSuccessfully" } }
+		}
+	],
+	"finally" : [
+		{ "service" : "chores", "method" : "delete", "params" : [ "name" ], "args" : [ "${chore}" ] },
+		{ "service" : "processes", "method" : "delete", "params" : [ "name" ], "args" : [ "${process}" ] },
+		{ "service" : "cubes", "method" : "delete", "params" : [ "name" ], "args" : [ "${cube}" ] },
+		{ "service" : "dimensions", "method" : "delete", "params" : [ "name" ], "args" : [ "${region}" ] },
+		{ "service" : "dimensions", "method" : "delete", "params" : [ "name" ], "args" : [ "${measure}" ] }
+	]
+}

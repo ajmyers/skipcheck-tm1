@@ -3,6 +3,7 @@
 package io.skipcheck.tm1.client.service.server;
 
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -15,6 +16,7 @@ import io.skipcheck.tm1.client.model.ErrorLogFile;
 import io.skipcheck.tm1.client.model.MessageLogEntry;
 import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.model.TransactionLogEntry;
+import io.skipcheck.tm1.client.odata.ODataLiterals;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.service.Tm1Endpoint;
@@ -189,7 +191,25 @@ public final class LogService {
 										// 12.0.0; still active on TM1 11.8
 	@Tm1Endpoint("FunctionImport TailTransactionLog")
 	public Flux<TransactionLogEntry> tailTransactionLog(Duration every) {
-		return tail(Tm1Operations.TAIL_TRANSACTION_LOG, TransactionLogEntry.class, every);
+		return tail(Tm1Operations.TAIL_TRANSACTION_LOG, Map.of(), TransactionLogEntry.class, every);
+	}
+
+	/**
+	 * Follows the transaction log starting from {@code startTime} (UTC). The
+	 * {@code StartTime} parameter was added in TM1 12; on TM1 11, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param every how long to wait between polls
+	 * @param startTime where to start tailing from; sent in UTC
+	 * @return the entries from {@code startTime} onwards
+	 */
+	@SuppressWarnings("deprecation") // TransactionLogEntry is deprecated in TM1 schema
+										// 12.0.0; still active on TM1 11.8
+	@Tm1Endpoint("FunctionImport TailTransactionLog")
+	public Flux<TransactionLogEntry> tailTransactionLog(Duration every, OffsetDateTime startTime) {
+		Objects.requireNonNull(startTime, "startTime");
+		return tail(Tm1Operations.TAIL_TRANSACTION_LOG,
+				Map.of("StartTime", new ODataLiterals.Raw(startTime.toInstant().toString())), TransactionLogEntry.class,
+				every);
 	}
 
 	/**
@@ -242,11 +262,15 @@ public final class LogService {
 	}
 
 	private <T> Flux<T> tail(Tm1Operation operation, Class<T> type, Duration every) {
+		return tail(operation, Map.of(), type, every);
+	}
+
+	private <T> Flux<T> tail(Tm1Operation operation, Map<String, ?> parameters, Class<T> type, Duration every) {
 		Objects.requireNonNull(every, "every");
+		Tm1Request<JsonNode> start = Tm1Request.get(ODataPath.functionImport(importName(operation), parameters),
+				ODataQuery.none(), JsonNode.class);
 		return session
-			.execute(Tm1Request
-				.get(ODataPath.functionImport(importName(operation), Map.of()), ODataQuery.none(), JsonNode.class)
-				.requires(operation.capability()))
+			.execute(parameters.isEmpty() ? start.requires(operation.capability()) : start.requires(operation))
 			.map(link -> link.path("value").asString())
 			.flatMapMany(link -> {
 				AtomicLong seen = new AtomicLong();
