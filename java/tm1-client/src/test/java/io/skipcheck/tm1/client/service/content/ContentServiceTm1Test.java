@@ -40,8 +40,11 @@ import io.skipcheck.tm1.client.model.Folder;
 import io.skipcheck.tm1.client.model.FolderCreate;
 import io.skipcheck.tm1.client.model.Link;
 import io.skipcheck.tm1.client.model.LinkCreate;
+import io.skipcheck.tm1.client.model.MultipartUpload;
+import io.skipcheck.tm1.client.model.MultipartUploadPart;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
+import io.skipcheck.tm1.client.version.Tm1Capability;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -281,6 +284,52 @@ class ContentServiceTm1Test {
 		}
 		finally {
 			tm1.contents().delete(folder).block(WAIT);
+		}
+	}
+
+	@Test
+	void uploadsInPartsAndAbortsOnTm1V12() {
+		ServerAssumptions.assumeSupports(tm1, Tm1Capability.reference("ibm.odata.mpu.v1"));
+		String filename = unique() + ".txt";
+		Entry created = tm1.contents()
+			.create(ContentPath.files(), ContentScope.PUBLIC, DocumentCreate.builder().name(filename).build())
+			.block(WAIT);
+		ContentPath doc = ContentPath.files().child(created);
+		try {
+			// Streaming multi-chunk PUT on TM1 v12
+			Flux<DataBuffer> multiChunk = Flux.defer(() -> Flux.just(
+					DefaultDataBufferFactory.sharedInstance.wrap("stream-".getBytes(StandardCharsets.UTF_8)),
+					DefaultDataBufferFactory.sharedInstance.wrap("put".getBytes(StandardCharsets.UTF_8))));
+			tm1.contents().upload(doc, multiChunk).block(WAIT);
+			assertThat(text(tm1.contents().content(doc))).isEqualTo("stream-put");
+
+			// Multipart upload: create -> 2 parts -> list -> complete -> verify SHA-1 and
+			// content
+			MultipartUpload upload = tm1.contents().createMultipartUpload(doc).block(WAIT);
+			assertThat(upload.uploadID()).isNotBlank();
+			MultipartUploadPart part1 = tm1.contents().uploadPart(doc, upload.uploadID(), bytes("hello ")).block(WAIT);
+			MultipartUploadPart part2 = tm1.contents().uploadPart(doc, upload.uploadID(), bytes("world!")).block(WAIT);
+			assertThat(part1.size()).isEqualTo(6);
+			assertThat(part2.size()).isEqualTo(6);
+			List<MultipartUploadPart> parts = tm1.contents()
+				.multipartUploadParts(doc, upload.uploadID())
+				.collectList()
+				.block(WAIT);
+			assertThat(parts).hasSize(2);
+			String sha1 = tm1.contents()
+				.completeMultipartUpload(doc, upload.uploadID(), List.of(part1, part2))
+				.block(WAIT);
+			assertThat(sha1).isEqualTo("430ce34d020724ed75a196dfc2ad67c77772d169");
+			assertThat(text(tm1.contents().content(doc))).isEqualTo("hello world!");
+
+			// Abort leaves existing content intact
+			MultipartUpload aborted = tm1.contents().createMultipartUpload(doc).block(WAIT);
+			tm1.contents().uploadPart(doc, aborted.uploadID(), bytes("discard")).block(WAIT);
+			tm1.contents().abortMultipartUpload(doc, aborted.uploadID()).block(WAIT);
+			assertThat(text(tm1.contents().content(doc))).isEqualTo("hello world!");
+		}
+		finally {
+			tm1.contents().delete(doc).block(WAIT);
 		}
 	}
 

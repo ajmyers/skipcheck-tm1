@@ -101,6 +101,11 @@ public final class Tm1Capabilities {
 							.stream()
 							.map(CsdlNavigationProperty::name)
 							.anyMatch(name::equals));
+			case REFERENCE -> metadata.references()
+				.stream()
+				.flatMap(r -> r.includes().stream())
+				.anyMatch(i -> i.namespace().equals(name))
+					|| metadata.schemas().stream().anyMatch(s -> s.namespace().equals(name));
 		};
 	}
 

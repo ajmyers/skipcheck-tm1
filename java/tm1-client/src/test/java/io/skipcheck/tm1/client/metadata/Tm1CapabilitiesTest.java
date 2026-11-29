@@ -77,4 +77,17 @@ class Tm1CapabilitiesTest {
 						+ "http://tm1:8010/api/v1/ (the server reports schema 11.8.35, product version 11.8.03500.6)"));
 	}
 
+	@Test
+	void checksReferencedSchemaNamespaces() {
+		Tm1Capabilities v12 = Tm1Capabilities.of(MetadataSnapshot.load("12.6.0"), Tm1Version.parse("12.6.7"));
+		Tm1Capability mpu = Tm1Capability.reference("ibm.odata.mpu.v1");
+		assertThat(current.supports(mpu)).isFalse();
+		assertThat(v12.supports(mpu)).isTrue();
+		assertThat(v12.supports(Tm1Capability.reference("ibm.tm1.api.v1"))).isTrue();
+		assertThat(current.check(mpu, "http://tm1:8010/api/v1/")).hasValueSatisfying(e -> {
+			assertThat(e.missing()).isEqualTo("reference ibm.odata.mpu.v1");
+			assertThat(e.getMessage()).contains("reference ibm.odata.mpu.v1 isn't defined by the TM1 server");
+		});
+	}
+
 }

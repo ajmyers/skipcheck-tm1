@@ -137,11 +137,11 @@ public final class Tm1Request<T> {
 
 	/**
 	 * {@code PUT} of raw bytes, as {@code application/octet-stream}, such as a document's
-	 * {@code Content}. TM1 (11.8) refuses a chunked body (400, with no message), so the
-	 * bytes are gathered and sent with their {@code Content-Length}: the whole content is
-	 * held in memory while it's sent. If the session has to log in again, the request is
-	 * sent once more and {@code content} subscribed again, so it should be one that can
-	 * be: {@code DataBufferUtils.read} of a file is.
+	 * {@code Content}. TM1 (11.8) refuses a chunked body (400, with no message), so on
+	 * TM1 11 the bytes are gathered and sent with their {@code Content-Length}; on TM1 12
+	 * they're streamed directly. If the session has to log in again, the request is sent
+	 * once more and {@code content} subscribed again, so it should be one that can be:
+	 * {@code DataBufferUtils.read} of a file is.
 	 * @param path the resource path
 	 * @param content the bytes
 	 * @return the request
@@ -152,7 +152,8 @@ public final class Tm1Request<T> {
 	}
 
 	/**
-	 * A body of raw bytes rather than JSON: see {@link #put(ODataPath, Publisher)}.
+	 * A body of raw bytes rather than JSON: see {@link #put(ODataPath, Publisher)} and
+	 * {@link #post(ODataPath, Object, Class)}.
 	 *
 	 * @param content the bytes
 	 */

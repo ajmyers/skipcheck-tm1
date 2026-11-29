@@ -12,9 +12,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -551,6 +554,75 @@ class Tm1SessionTest {
 			.build();
 
 		StepVerifier.create(session.execute(SERVER)).expectError(Tm1ProtocolException.class).verify();
+	}
+
+	@Test
+	void streamsPutBodiesOnTm1V12() {
+		AtomicInteger logins = new AtomicInteger();
+		AtomicInteger subscriptions = new AtomicInteger();
+		List<String> putBodies = new CopyOnWriteArrayList<>();
+		List<String> contentTypes = new CopyOnWriteArrayList<>();
+		FakeTm1 v12 = new FakeTm1()
+			.on("POST http://tm1.test/tm1/auth/v1/session",
+					r -> Mono
+						.just(FakeTm1.status(201, "TM1SessionId=s" + logins.incrementAndGet() + "; Path=/; HttpOnly")))
+			.on("GET http://tm1.test/tm1/api/v1/Databases('sales')/ActiveSession?$select=ID",
+					r -> Mono.just(FakeTm1.json(200, "{\"ID\":" + logins.get() + "}")))
+			.onEach("PUT http://tm1.test/tm1/api/v1/Databases('sales')/Contents('Files')/Contents('a.bin')/tm1.Document/Content",
+					r -> {
+						putBodies.add(FakeTm1.bodyText(r));
+						contentTypes.add(r.headers().getFirst(HttpHeaders.CONTENT_TYPE));
+						return Mono.just(FakeTm1.status(401));
+					}, r -> {
+						putBodies.add(FakeTm1.bodyText(r));
+						contentTypes.add(r.headers().getFirst(HttpHeaders.CONTENT_TYPE));
+						return Mono.just(FakeTm1.status(204));
+					})
+			.on("POST http://tm1.test/tm1/api/v1/Databases('sales')/Contents('Files')/Contents('a.bin')/tm1.Document/Content/!uploads('u1')/Parts",
+					r -> {
+						putBodies.add(FakeTm1.bodyText(r));
+						contentTypes.add(r.headers().getFirst(HttpHeaders.CONTENT_TYPE));
+						return Mono
+							.just(FakeTm1.json(201, "{\"PartNumber\":\"p1\",\"@odata.etag\":\"e1\",\"Size\":4}"));
+					});
+		Tm1Session session = Tm1Session.builder()
+			.dialect(Tm1Dialect.v12("sales"))
+			.address("http://tm1.test")
+			.authenticator(Tm1Authenticator.application("my-app", "s3cr3t", "analyst"))
+			.webClient(WebClient.builder().exchangeFunction(v12))
+			.build();
+		ODataPath contentPath = ODataPath.of("Contents")
+			.key("Files")
+			.nav("Contents")
+			.key("a.bin")
+			.cast("tm1.Document")
+			.nav("Content");
+
+		// Multi-chunk PUT on TM1 12 streams and re-subscribes on 401 re-login
+		Flux<DataBuffer> chunks = Flux.defer(() -> {
+			subscriptions.incrementAndGet();
+			return Flux.just(DefaultDataBufferFactory.sharedInstance.wrap("hello ".getBytes(StandardCharsets.UTF_8)),
+					DefaultDataBufferFactory.sharedInstance.wrap("world".getBytes(StandardCharsets.UTF_8)));
+		});
+		StepVerifier.create(session.execute(Tm1Request.put(contentPath, chunks))).verifyComplete();
+		assertThat(subscriptions.get()).isEqualTo(2);
+		assertThat(putBodies).containsExactly("hello world", "hello world");
+
+		// Empty PUT on TM1 12 succeeds and preserves Content-Type
+		StepVerifier.create(session.execute(Tm1Request.put(contentPath, Flux.empty()))).verifyComplete();
+		assertThat(putBodies).containsExactly("hello world", "hello world", "");
+
+		// POST with raw bytes (uploadPart) on TM1 12 still buffers and sends
+		// application/octet-stream
+		ODataPath partsPath = contentPath.custom("!uploads").key("u1").nav("Parts");
+		Flux<DataBuffer> partBytes = Flux
+			.just(DefaultDataBufferFactory.sharedInstance.wrap("part".getBytes(StandardCharsets.UTF_8)));
+		StepVerifier
+			.create(session.execute(Tm1Request.post(partsPath, new Tm1Request.Bytes(partBytes), JsonNode.class)))
+			.assertNext(n -> assertThat(n.get("PartNumber").asString()).isEqualTo("p1"))
+			.verifyComplete();
+		assertThat(putBodies).containsExactly("hello world", "hello world", "", "part");
+		assertThat(contentTypes).containsOnly("application/octet-stream");
 	}
 
 	/** A body Jackson can't write: reading its property fails. */

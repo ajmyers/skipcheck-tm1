@@ -1,0 +1,137 @@
+{
+	"specVersion" : 1,
+	"name" : "content-multipart",
+	"tm1From" : "12.0",
+	"description" : "TM1 v12 ContentService multipart uploads (ibm.odata.mpu.v1): create, upload parts, list parts, complete, read back, and abort.",
+	"names" : [ "file", "upload", "part1", "etag1", "part2", "etag2", "abortUpload" ],
+	"steps" : [
+		{
+			"service" : "contents",
+			"method" : "create",
+			"params" : [ "folder", "scope", "entry" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "files", "args" : [ ] },
+				{ "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" },
+				{ "$patch" : "DocumentCreate", "json" : { "@odata.type" : "#ibm.tm1.api.v1.Document", "Name" : "${file}.txt" } }
+			],
+			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.Document", "Name" : "${file}.txt" } }
+		},
+		{
+			"service" : "contents",
+			"method" : "createMultipartUpload",
+			"params" : [ "document" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }
+			],
+			"expect" : { "fields" : { } },
+			"save" : { "upload" : "UploadID" }
+		},
+		{
+			"service" : "contents",
+			"method" : "uploadPart",
+			"params" : [ "document", "uploadId", "content" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] },
+				"${upload}",
+				{ "$bytes" : "aGVsbG8g" }
+			],
+			"expect" : { "fields" : { "Size" : 6 } },
+			"save" : { "part1" : "PartNumber", "etag1" : "@odata.etag" }
+		},
+		{
+			"service" : "contents",
+			"method" : "uploadPart",
+			"params" : [ "document", "uploadId", "content" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] },
+				"${upload}",
+				{ "$bytes" : "d29ybGQh" }
+			],
+			"expect" : { "fields" : { "Size" : 6 } },
+			"save" : { "part2" : "PartNumber", "etag2" : "@odata.etag" }
+		},
+		{
+			"service" : "contents",
+			"method" : "multipartUploadParts",
+			"params" : [ "document", "uploadId" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] },
+				"${upload}"
+			],
+			"expect" : { "count" : 2 }
+		},
+		{
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [ "document", "uploadId", "parts" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] },
+				"${upload}",
+				[
+					{ "$model" : "MultipartUploadPart", "json" : { "PartNumber" : "${part1}", "@odata.etag" : "${etag1}" } },
+					{ "$model" : "MultipartUploadPart", "json" : { "PartNumber" : "${part2}", "@odata.etag" : "${etag2}" } }
+				]
+			],
+			"expect" : { }
+		},
+		{
+			"service" : "contents",
+			"method" : "content",
+			"params" : [ "document" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }
+			],
+			"expect" : { "fields" : { "$bytes" : "aGVsbG8gd29ybGQh" } }
+		},
+		{
+			"service" : "contents",
+			"method" : "createMultipartUpload",
+			"params" : [ "document" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }
+			],
+			"expect" : { "fields" : { } },
+			"save" : { "abortUpload" : "UploadID" }
+		},
+		{
+			"service" : "contents",
+			"method" : "uploadPart",
+			"params" : [ "document", "uploadId", "content" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] },
+				"${abortUpload}",
+				{ "$bytes" : "ZGlzY2FyZA==" }
+			],
+			"expect" : { "fields" : { "Size" : 7 } }
+		},
+		{
+			"service" : "contents",
+			"method" : "abortMultipartUpload",
+			"params" : [ "document", "uploadId" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] },
+				"${abortUpload}"
+			],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "contents",
+			"method" : "content",
+			"params" : [ "document" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }
+			],
+			"expect" : { "fields" : { "$bytes" : "aGVsbG8gd29ybGQh" } }
+		}
+	],
+	"finally" : [
+		{
+			"service" : "contents",
+			"method" : "delete",
+			"params" : [ "entry" ],
+			"args" : [
+				{ "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }
+			]
+		}
+	]
+}

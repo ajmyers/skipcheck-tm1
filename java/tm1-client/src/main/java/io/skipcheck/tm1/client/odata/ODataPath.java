@@ -26,6 +26,8 @@ public final class ODataPath {
 
 	private static final Pattern QUALIFIED = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*");
 
+	private static final Pattern CUSTOM = Pattern.compile("![A-Za-z_][A-Za-z0-9_]*");
+
 	private final List<String> segments;
 
 	private ODataPath(List<String> segments) {
@@ -116,6 +118,20 @@ public final class ODataPath {
 	 */
 	public ODataPath nav(String property) {
 		return append(identifier(property));
+	}
+
+	/**
+	 * Adds a TM1 custom resource segment starting with {@code !}, such as
+	 * {@code !uploads}.
+	 * @param segment the segment name, {@code !} followed by an OData identifier
+	 * @return a new path with the segment added
+	 */
+	public ODataPath custom(String segment) {
+		if (segment == null || !CUSTOM.matcher(segment).matches()) {
+			throw new IllegalArgumentException(
+					"Not a custom OData segment (expected ! followed by an identifier): '" + segment + "'");
+		}
+		return append(segment);
 	}
 
 	/**
