@@ -3,7 +3,9 @@
 package io.skipcheck.tm1.client.service.cube;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -272,6 +274,21 @@ class CubeServiceTest {
 		assertThat(unfed).extracting(FedCellDescriptor::fed).containsExactly(false);
 		assertThat(tm1().last().target()).isEqualTo("Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple");
 		assertThat(tm1().last().text()).isEqualTo("{\"Tuple@odata.bind\":" + multiJson + ",\"Selection\":\"Unfed\"}");
+
+		int sentBefore = tm1().requests().size();
+		assertThatThrownBy(() -> conformance.client()
+			.cubes()
+			.traceCellCalculation("Sales", (Map<String, String>) null, ODataQuery.none()))
+			.isInstanceOf(NullPointerException.class);
+		assertThatThrownBy(() -> conformance.client()
+			.cubes()
+			.traceCellCalculation("Sales", (List<ODataPath>) null, ODataQuery.none()))
+			.isInstanceOf(NullPointerException.class);
+		assertThatThrownBy(() -> conformance.client()
+			.cubes()
+			.traceCellCalculation("Sales", Arrays.asList((ODataPath) null), ODataQuery.none()))
+			.isInstanceOf(NullPointerException.class);
+		assertThat(tm1().requests()).hasSize(sentBefore);
 	}
 
 	@Test

@@ -146,7 +146,15 @@ def test_traces_by_element_paths_with_alternate_and_multiple_hierarchies(api: Ap
     assert target(fake.last) == "POST Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple"
     assert body(fake.last) == {"Tuple@odata.bind": multi_expected, "Selection": CheckFeedersSelection.UNFED.value}
 
-    with pytest.raises(TypeError):
-        api.run(api.client.cubes.trace_cell_calculation("Sales", "not-a-tuple"))  # type: ignore[arg-type]
-    with pytest.raises(TypeError):
-        api.run(api.client.cubes.trace_cell_calculation("Sales", [None]))  # type: ignore[list-item]
+    for invalid in (
+        None,
+        "not-a-tuple",
+        b"abc",
+        bytearray(b"abc"),
+        memoryview(b"abc"),
+        {Tuples.element("Region", "Region", "North")},
+        ["North", "Double"],
+        [None],
+    ):
+        with pytest.raises(TypeError):
+            api.run(api.client.cubes.trace_cell_calculation("Sales", invalid))  # type: ignore[arg-type]

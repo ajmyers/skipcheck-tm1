@@ -42,9 +42,14 @@ def _bindings(tuple_: Mapping[str, str] | Sequence[ODataPath]) -> list[str]:
     tuple_ = _require(tuple_, "tuple")
     if isinstance(tuple_, Mapping):
         return [str(p) for p in Tuples.of(tuple_)]
-    if isinstance(tuple_, (str, bytes)):
+    if isinstance(tuple_, (str, bytes, bytearray, memoryview)) or not isinstance(tuple_, Sequence):
         raise TypeError("tuple must be a mapping of dimension to element or a sequence of ODataPath")
-    return [str(_require(p, "element")) for p in tuple_]
+    bindings: list[str] = []
+    for p in tuple_:
+        if not isinstance(p, ODataPath):
+            raise TypeError(f"tuple elements must be ODataPath, got {type(p).__name__}")
+        bindings.append(str(p))
+    return bindings
 
 
 class CubeService(Service):

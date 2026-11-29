@@ -242,8 +242,12 @@ public sealed class CubeService : Tm1Service
             cancellationToken
         );
 
-    /// <summary><c>tm1.TraceFeeders</c>: what a cell feeds. TM1 (11.8) needs a path to expand into a
-    /// complex property (<c>FedCells/Tuple</c>); nested options (<c>FedCells($expand=Tuple)</c>) get 400.</summary>
+    /// <summary><c>tm1.TraceFeeders</c>: what a cell feeds; <paramref name="tuple"/> maps each
+    /// dimension to an element in its same-named hierarchy. For alternate hierarchies or multiple
+    /// hierarchies from the same dimension, use
+    /// <see cref="TraceFeedersAsync(string, IReadOnlyList{ODataPath}, ODataQuery?, CancellationToken)"/>
+    /// with <see cref="Tuples.Element"/>. TM1 (11.8) needs a path to expand into a complex property
+    /// (<c>FedCells/Tuple</c>); nested options (<c>FedCells($expand=Tuple)</c>) get 400.</summary>
     [Tm1Endpoint("Action Cube/TraceFeeders")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Cube")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Tuple")]
@@ -274,9 +278,13 @@ public sealed class CubeService : Tm1Service
         );
 
     /// <summary><c>tm1.CheckFeeders</c>: the cells under a consolidated cell that aren't fed though they
-    /// have values, chosen by <paramref name="selection"/>. Servers before schema 11.8.32 have no
-    /// <c>Selection</c> and list only the unfed cells: there <see cref="CheckFeedersSelection.Unfed"/> works and
-    /// the others fail with <see cref="Errors.Tm1UnsupportedOperationException"/>.</summary>
+    /// have values, chosen by <paramref name="selection"/>; <paramref name="tuple"/> maps each dimension
+    /// to an element in its same-named hierarchy. For alternate hierarchies or multiple hierarchies from
+    /// the same dimension, use
+    /// <see cref="CheckFeedersAsync(string, IReadOnlyList{ODataPath}, CheckFeedersSelection, ODataQuery?, CancellationToken)"/>
+    /// with <see cref="Tuples.Element"/>. Servers before schema 11.8.32 have no <c>Selection</c> and
+    /// list only the unfed cells: there <see cref="CheckFeedersSelection.Unfed"/> works and the others
+    /// fail with <see cref="Errors.Tm1UnsupportedOperationException"/>.</summary>
     [Tm1Endpoint("Action Cube/CheckFeeders")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Cube")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Tuple")]

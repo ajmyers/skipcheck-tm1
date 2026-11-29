@@ -402,7 +402,7 @@ public final class CubeService {
 	 * schema 11.1.0.
 	 * @param name the cube's name
 	 * @param tuple the cell's element paths, in the cube's order, such as from
-	 * {@link Tuples#element(String, String, String)} or {@link Tuples#of(Map)}
+	 * {@link Tuples#element(String, String, String)} or {@code List.of(Tuples.of(map))}
 	 * @param query what to expand of the result, such as {@code Cube}, {@code Tuple},
 	 * {@code Components/Cube} or {@code Components/Tuple}: {@code Components} is a
 	 * complex property, so TM1 wants a {@code /} path (including deeper levels such as

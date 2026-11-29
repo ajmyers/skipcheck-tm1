@@ -143,5 +143,8 @@ describe("CubeService", () => {
 
     expect(() => client.cubes.traceCellCalculation("Sales", null as unknown as ODataPath[])).toThrow(TypeError);
     expect(() => client.cubes.traceCellCalculation("Sales", [null as unknown as ODataPath])).toThrow(TypeError);
+    expect(() => client.cubes.traceCellCalculation("Sales", ["North", "Double"] as unknown as ODataPath[])).toThrow(TypeError);
+    expect(() => client.cubes.traceCellCalculation("Sales", "not-a-tuple" as unknown as ODataPath[])).toThrow(TypeError);
+    expect(() => client.cubes.traceCellCalculation("Sales", Tuples.element("Region", "Region", "North") as unknown as ODataPath[])).toThrow(TypeError);
   });
 });

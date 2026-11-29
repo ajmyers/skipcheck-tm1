@@ -35,6 +35,7 @@ import io.skipcheck.tm1.client.ServerAssumptions.Install;
 import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.metadata.Endpoints;
 import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
+import io.skipcheck.tm1.client.service.cube.CubeService;
 import io.skipcheck.tm1.client.version.Tm1Version;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.JsonNode;
@@ -387,6 +388,35 @@ class ConformanceScenariosTest {
 		assertThat(traffic.exchanges()).hasSize(2);
 		assertThat(traffic.exchanges().get(1).get("request").get("json"))
 			.isEqualTo(ConformanceCodec.json().readTree("{\"Rules\":\"SKIPCHECK;\",\"DrillthroughRules\":\"x\"}"));
+	}
+
+	@Test
+	void resolvesOverloadedTraceMethodsByArgumentType() {
+		List<String> params = List.of("name", "tuple", "query");
+		ConformanceDecoder.Binding mapCall = ConformanceDecoder.bind(CubeService.class, "traceCellCalculation", params,
+				ConformanceCodec.json().readTree("""
+						["Sales",{"$map":{"Region":"North","Month":"Jan"}},{"$query":{}}]"""));
+		assertThat(mapCall.method().getParameterTypes()[1]).isEqualTo(Map.class);
+		ConformanceDecoder.Binding listCall = ConformanceDecoder
+			.bind(CubeService.class, "traceCellCalculation", params, ConformanceCodec.json()
+				.readTree(
+						"""
+								["Sales",[{"$path":"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"}],{"$query":{}}]"""));
+		assertThat(listCall.method().getParameterTypes()[1]).isEqualTo(List.class);
+
+		JsonNode scenario = ConformanceCodec.json()
+			.readTree(
+					"""
+							{"names":["cube"],"steps":[{"service":"cubes","method":"traceCellCalculation","params":["name","tuple","query"],"args":["${cube}",{"$map":{"Region":"North","Month":"Jan"}},{"$query":{}}],"expect":{"fields":{"Type":"Rule"}}},{"service":"cubes","method":"traceCellCalculation","params":["name","tuple","query"],"args":["${cube}",[{"$path":"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"},{"$path":"Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"}],{"$query":{}}],"expect":{"fields":{"Type":"Rule"}}}]}""");
+		Map<String, String> names = ConformanceScenarios.names(scenario);
+		ConformanceScenarios.Traffic traffic = new ConformanceScenarios.Traffic(ConformanceTm1.ROOT);
+		assertThat(ConformanceScenarios.run(client(traffic, expected(scenario, names)), traffic, scenario, names))
+			.isEmpty();
+		assertThat(traffic.exchanges()).hasSize(2);
+		assertThat(traffic.exchanges().get(0).get("request").get("json").get("Tuple@odata.bind").get(0).asString())
+			.isEqualTo("Dimensions('Region')/Hierarchies('Region')/Elements('North')");
+		assertThat(traffic.exchanges().get(1).get("request").get("json").get("Tuple@odata.bind").get(0).asString())
+			.isEqualTo("Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')");
 	}
 
 	@Test

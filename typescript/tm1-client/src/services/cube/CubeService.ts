@@ -271,7 +271,15 @@ export class CubeService extends Tm1Service {
 function bindings(tuple: Tm1Map<string> | readonly ODataPath[]): string[] {
   const value = required(tuple, "tuple");
   if (Array.isArray(value)) {
-    return value.map((element) => required(element, "element").toString());
+    return value.map((element) => {
+      if (!(element instanceof ODataPath)) {
+        throw new TypeError("tuple elements must be ODataPath");
+      }
+      return element.toString();
+    });
+  }
+  if (typeof value !== "object" || value instanceof ODataPath) {
+    throw new TypeError("tuple must be a map of dimension to element or an array of ODataPath");
   }
   return Tuples.of(value as Tm1Map<string>).map((path) => path.toString());
 }

@@ -63,7 +63,7 @@ final class PatchBuilders {
 	/**
 	 * A path segment encoded as a client encodes one: unreserved characters, or a %XX.
 	 */
-	private static final Pattern ENCODED = Pattern.compile("([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})*");
+	private static final Pattern ENCODED = Pattern.compile("([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})+");
 
 	/** Per builder class, the setter that writes each JSON name. */
 	private static final Map<Class<?>, Map<String, Method>> SETTERS = new ConcurrentHashMap<>();

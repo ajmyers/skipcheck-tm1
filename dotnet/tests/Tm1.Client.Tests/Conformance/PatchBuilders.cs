@@ -44,7 +44,7 @@ internal static class PatchBuilders
     private static readonly ConcurrentDictionary<Type, Dictionary<string, JsonNode>> DeclaredOf = new();
 
     /// <summary>A path segment encoded as a client encodes one: unreserved characters, or a %XX.</summary>
-    private static readonly Regex Encoded = new("^([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})*$");
+    private static readonly Regex Encoded = new("^([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})+$");
 
     internal static object Build(Type patch, JsonObject json) => Build(patch, json, null);
 
