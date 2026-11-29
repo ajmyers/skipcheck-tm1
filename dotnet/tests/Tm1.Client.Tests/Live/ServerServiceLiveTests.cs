@@ -74,4 +74,17 @@ public class ServerServiceLiveTests
             await tm1.Server.SetLoggerLevelAsync(first.Name!, first.Level!.Value);
         }
     }
+
+    [Tm1Fact]
+    public async Task ReadsMetrics()
+    {
+        await using var tm1 = Live.Client();
+        if (!await ServerAssumptions.SupportsAsync(tm1, Tm1Operations.Metrics))
+        {
+            return;
+        }
+        var metrics = await tm1.Server.MetricsAsync().ToListAsync();
+        Assert.NotEmpty(metrics);
+        Assert.False(string.IsNullOrEmpty(metrics[0].Name));
+    }
 }

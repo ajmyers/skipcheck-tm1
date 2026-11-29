@@ -23,6 +23,7 @@ export { GitCredentials } from "./git/GitCredentials.js";
 export { GitService } from "./git/GitService.js";
 export { GroupService } from "./security/GroupService.js";
 export { HierarchyService } from "./dimension/HierarchyService.js";
+export { JobService } from "./security/JobService.js";
 export { LevelService } from "./dimension/LevelService.js";
 export { LocalizedAttributeService } from "./attribute/LocalizedAttributeService.js";
 export { LogService } from "./server/LogService.js";

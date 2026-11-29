@@ -17,6 +17,7 @@ from ..._generated.model import (
     Logger,
     LogLevel,
     MessageLogEntry,
+    Metric,
     Server,
     ServerSettings,
     TransactionLogEntry,
@@ -115,6 +116,15 @@ class ServerService(Service):
         """``PATCH Loggers('name')``: changes a logger (a ``LoggerPatch``), at once. TM1 (11.8) changes
         only its ``Level``, which :meth:`set_logger_level` sets as well."""
         await self._session.execute(Tm1Request.patch(_LOGGERS.key(_require(name, "name")), _require(patch, "patch")))
+
+    @endpoint("FunctionImport Metrics")
+    async def metrics(self, query: ODataQuery | None = None, **options: Any) -> list[Metric]:
+        """``Metrics()``: telemetry metrics collected from the database replicas. Needs schema
+        12.5.0; on TM1 11, fails with ``Tm1UnsupportedOperationError`` before sending a request."""
+        operation = Tm1Operations.METRICS
+        path = ODataPath.function_import(_import_name(operation), {})
+        request = Tm1Request.list(path, ODataQuery.of(query, **options), Metric).requires(operation.capability())
+        return await self._session.collect(request)
 
 
 class LogService(Service):

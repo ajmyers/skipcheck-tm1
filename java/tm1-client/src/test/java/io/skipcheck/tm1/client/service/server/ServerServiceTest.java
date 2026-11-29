@@ -12,11 +12,13 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import io.skipcheck.tm1.client.conformance.Conformance;
 import io.skipcheck.tm1.client.conformance.ConformanceTm1;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.AdministrationSettingsPatch;
 import io.skipcheck.tm1.client.model.Configuration;
 import io.skipcheck.tm1.client.model.LogLevel;
 import io.skipcheck.tm1.client.model.Logger;
 import io.skipcheck.tm1.client.model.LoggerPatch;
+import io.skipcheck.tm1.client.model.Metric;
 import io.skipcheck.tm1.client.model.Server;
 import io.skipcheck.tm1.client.model.ServerSettings;
 import io.skipcheck.tm1.client.model.ServerSettingsPatch;
@@ -138,6 +140,30 @@ class ServerServiceTest {
 	void refusesAMissingName() {
 		Throwable error = conformance.fail("server", "logger", null, ODataQuery.none());
 		assertThat(error).isInstanceOf(NullPointerException.class);
+		assertThat(tm1().requests()).isEmpty();
+	}
+
+	@Test
+	void readsMetricsOnTm1V12() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		tm1().json("{\"value\":[{\"Name\":\"memory_used\",\"Value\":1048576,\"Unit\":\"bytes\","
+				+ "\"Timestamp\":\"2026-01-01T00:00:00Z\",\"ReplicaID\":0,\"DatabaseName\":\"tm1\"}]}");
+		List<Metric> metrics = conformance.call("server", "metrics", ODataQuery.none());
+		assertThat(metrics).hasSize(1);
+		assertThat(metrics.get(0).name()).isEqualTo("memory_used");
+		assertThat(metrics.get(0).value()).isEqualTo(1048576L);
+		assertThat(tm1().last().key()).isEqualTo("GET Metrics()");
+
+		tm1().json("{\"value\":[{\"Name\":\"memory_used\",\"Value\":1048576}]}");
+		conformance.call("server", "metrics",
+				ODataQuery.none().select("Name", "Value").filter(Filter.raw("Name eq 'memory_used'")).top(1));
+		assertThat(tm1().last().target()).startsWith("Metrics()?$select=Name,Value&$filter=");
+	}
+
+	@Test
+	void metricsFailsFastAgainstTm1V11() {
+		assertThat(conformance.fail("server", "metrics", ODataQuery.none()))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
 		assertThat(tm1().requests()).isEmpty();
 	}
 

@@ -93,4 +93,68 @@ public sealed class SessionAndThreadLiveTests
             await tm1.Processes.DeleteAsync(process);
         }
     }
+
+    [Tm1Fact]
+    public async Task CancelsARunningProcessThroughItsJob()
+    {
+        await using var tm1 = Live.Client();
+        if (!await ServerAssumptions.SupportsAsync(tm1, Tm1Operations.JobCancel))
+        {
+            return;
+        }
+        var process = Live.Name();
+        await tm1.Processes.CreateAsync(ProcessCreate.Builder().Name(process).PrologProcedure("i = 0;\nWhile(i < 100000000);\n  i = i + 1;\nEnd;\n").Build());
+        var runner = OtherClient.Build();
+        var run = runner.Processes.ExecuteWithReturnAsync(process);
+        try
+        {
+            Job? running = null;
+            for (var i = 0; i < 100 && running is null; i++)
+            {
+                running = (await tm1.Jobs.ListAsync().ToListAsync()).FirstOrDefault(j =>
+                    j.Description is { } d && d.Contains(process, StringComparison.Ordinal)
+                );
+                if (running is null)
+                {
+                    await Task.Delay(100);
+                }
+            }
+            Assert.NotNull(running);
+            Assert.Equal(running.Id, (await tm1.Jobs.GetAsync(running.Id!)).Id);
+            Assert.NotNull(await tm1.Jobs.WaitingOnAsync(running.Id!).ToListAsync());
+            Assert.NotNull((await tm1.Jobs.SessionAsync(running.Id!)).Id);
+            Assert.False(string.IsNullOrEmpty((await tm1.Jobs.ReplicaAsync(running.Id!)).Id));
+
+            await tm1.Jobs.CancelAsync(running.Id!);
+            try
+            {
+                var result = await run.WaitAsync(TimeSpan.FromSeconds(60));
+                Assert.Equal(ProcessExecuteStatusCode.Aborted, result.ProcessExecuteStatusCode);
+            }
+            catch (Tm1ServerException)
+            {
+                // Cancelled, as tested
+            }
+        }
+        finally
+        {
+            try
+            {
+                await run.WaitAsync(TimeSpan.FromSeconds(120));
+            }
+            catch (Exception)
+            {
+                // Cancelled, as tested
+            }
+            try
+            {
+                await runner.DisposeAsync();
+            }
+            catch (Tm1Exception)
+            {
+                // Its session may be gone
+            }
+            await tm1.Processes.DeleteAsync(process);
+        }
+    }
 }

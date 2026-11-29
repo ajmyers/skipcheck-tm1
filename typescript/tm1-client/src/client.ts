@@ -18,6 +18,7 @@ import { EncryptionService } from "./services/encryption/EncryptionService.js";
 import { GitService } from "./services/git/GitService.js";
 import { GroupService } from "./services/security/GroupService.js";
 import { HierarchyService } from "./services/dimension/HierarchyService.js";
+import { JobService } from "./services/security/JobService.js";
 import { LevelService } from "./services/dimension/LevelService.js";
 import { LocalizedAttributeService } from "./services/attribute/LocalizedAttributeService.js";
 import { LogService } from "./services/server/LogService.js";
@@ -104,6 +105,8 @@ export class Tm1Client implements AsyncDisposable {
   readonly sessions: SessionService;
   /** Server threads. The service, on this client's session. */
   readonly threads: ThreadService;
+  /** Active jobs (TM1 12). The service, on this client's session. */
+  readonly jobs: JobService;
   /** The server. The service, on this client's session. */
   readonly server: ServerService;
   /** The server's logs. The service, on this client's session. */
@@ -148,6 +151,7 @@ export class Tm1Client implements AsyncDisposable {
     this.groups = new GroupService(session);
     this.sessions = new SessionService(session);
     this.threads = new ThreadService(session);
+    this.jobs = new JobService(session);
     this.server = new ServerService(session);
     this.logs = new LogService(session);
     this.contents = new ContentService(session);

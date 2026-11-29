@@ -1,0 +1,700 @@
+{
+	"specVersion" : 1,
+	"source" : "io.skipcheck.tm1.client.service.security.JobServiceTest",
+	"session" : {
+		"productVersion" : "12.6.7",
+		"schema" : "12.6.0"
+	},
+	"cases" : [
+		{
+			"id" : "JobServiceTest#cancelsAJob#1",
+			"service" : "jobs",
+			"method" : "cancel",
+			"params" : [
+				"id"
+			],
+			"args" : [
+				"j1"
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Jobs('j1')/tm1.Cancel",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 204,
+						"headers" : { }
+					}
+				}
+			],
+			"result" : null
+		},
+		{
+			"id" : "JobServiceTest#cancelsAJob#2",
+			"service" : "jobs",
+			"method" : "cancel",
+			"params" : [
+				"id"
+			],
+			"args" : [
+				"missing"
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Jobs('missing')/tm1.Cancel",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 404,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"error" : {
+								"code" : "278",
+								"message" : "'missing' can not be found in collection of type 'Job'."
+							}
+						}
+					}
+				}
+			],
+			"error" : {
+				"exception" : "Tm1NotFoundException",
+				"category" : "api",
+				"kind" : "NOT_FOUND",
+				"status" : 404,
+				"code" : "278"
+			}
+		},
+		{
+			"id" : "JobServiceTest#failsFastAgainstTm1V11#1",
+			"service" : "jobs",
+			"method" : "list",
+			"params" : [
+				"query"
+			],
+			"args" : [
+				{
+					"$query" : { }
+				}
+			],
+			"schema" : "11.8.35",
+			"productVersion" : "11.8.03500.6",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "JobServiceTest#failsFastAgainstTm1V11#2",
+			"service" : "jobs",
+			"method" : "get",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j1",
+				{
+					"$query" : { }
+				}
+			],
+			"schema" : "11.8.35",
+			"productVersion" : "11.8.03500.6",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "JobServiceTest#failsFastAgainstTm1V11#3",
+			"service" : "jobs",
+			"method" : "waitingOn",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j1",
+				{
+					"$query" : { }
+				}
+			],
+			"schema" : "11.8.35",
+			"productVersion" : "11.8.03500.6",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "JobServiceTest#failsFastAgainstTm1V11#4",
+			"service" : "jobs",
+			"method" : "session",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j1",
+				{
+					"$query" : { }
+				}
+			],
+			"schema" : "11.8.35",
+			"productVersion" : "11.8.03500.6",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "JobServiceTest#failsFastAgainstTm1V11#5",
+			"service" : "jobs",
+			"method" : "replica",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j1",
+				{
+					"$query" : { }
+				}
+			],
+			"schema" : "11.8.35",
+			"productVersion" : "11.8.03500.6",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "JobServiceTest#failsFastAgainstTm1V11#6",
+			"service" : "jobs",
+			"method" : "cancel",
+			"params" : [
+				"id"
+			],
+			"args" : [
+				"j1"
+			],
+			"schema" : "11.8.35",
+			"productVersion" : "11.8.03500.6",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "JobServiceTest#getsAJob#1",
+			"service" : "jobs",
+			"method" : "get",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j1",
+				{
+					"$query" : {
+						"select" : [
+							"ID",
+							"Description",
+							"State"
+						]
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Jobs('j1')?$select=ID,Description,State",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"ID" : "j1",
+							"Description" : "Load",
+							"State" : "Running",
+							"ElapsedTime" : "PT1S"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "Job",
+				"json" : {
+					"ID" : "j1",
+					"Description" : "Load",
+					"State" : "Running",
+					"ElapsedTime" : "PT1S"
+				}
+			}
+		},
+		{
+			"id" : "JobServiceTest#getsAJob#2",
+			"service" : "jobs",
+			"method" : "get",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"missing",
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Jobs('missing')",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 404,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"error" : {
+								"code" : "278",
+								"message" : "'missing' can not be found in collection of type 'Job'."
+							}
+						}
+					}
+				}
+			],
+			"error" : {
+				"exception" : "Tm1NotFoundException",
+				"category" : "api",
+				"kind" : "NOT_FOUND",
+				"status" : 404,
+				"code" : "278"
+			}
+		},
+		{
+			"id" : "JobServiceTest#listsJobs#1",
+			"service" : "jobs",
+			"method" : "list",
+			"params" : [
+				"query"
+			],
+			"args" : [
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Jobs",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"ID" : "j1",
+									"Description" : "POST /api/v1/Processes('Load')/tm1.ExecuteWithReturn",
+									"State" : "Running",
+									"ElapsedTime" : "PT3S",
+									"WaitTime" : "PT0S"
+								},
+								{
+									"ID" : "j2",
+									"Description" : "GET /api/v1/Cubes",
+									"State" : "Waiting",
+									"ElapsedTime" : "PT10S",
+									"WaitTime" : "PT2S"
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "Job",
+					"json" : {
+						"ID" : "j1",
+						"Description" : "POST /api/v1/Processes('Load')/tm1.ExecuteWithReturn",
+						"State" : "Running",
+						"ElapsedTime" : "PT3S",
+						"WaitTime" : "PT0S"
+					}
+				},
+				{
+					"$model" : "Job",
+					"json" : {
+						"ID" : "j2",
+						"Description" : "GET /api/v1/Cubes",
+						"State" : "Waiting",
+						"ElapsedTime" : "PT10S",
+						"WaitTime" : "PT2S"
+					}
+				}
+			]
+		},
+		{
+			"id" : "JobServiceTest#listsJobs#2",
+			"service" : "jobs",
+			"method" : "list",
+			"params" : [
+				"query"
+			],
+			"args" : [
+				{
+					"$query" : {
+						"select" : [
+							"ID"
+						],
+						"filter" : "State eq 'Running'",
+						"orderBy" : [
+							"ElapsedTime desc"
+						],
+						"top" : 1
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Jobs?$select=ID&$filter=State%20eq%20'Running'&$orderby=ElapsedTime%20desc&$top=1",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"ID" : "j1"
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "Job",
+					"json" : {
+						"ID" : "j1"
+					}
+				}
+			]
+		},
+		{
+			"id" : "JobServiceTest#readsAJobsWaitingOnSessionAndReplica#1",
+			"service" : "jobs",
+			"method" : "waitingOn",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j2",
+				{
+					"$query" : {
+						"select" : [
+							"ID",
+							"Description"
+						]
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Jobs('j2')/WaitingOn?$select=ID,Description",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"ID" : "j0",
+									"Description" : "Lock holder",
+									"State" : "Running",
+									"ElapsedTime" : "PT5S"
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "Job",
+					"json" : {
+						"ID" : "j0",
+						"Description" : "Lock holder",
+						"State" : "Running",
+						"ElapsedTime" : "PT5S"
+					}
+				}
+			]
+		},
+		{
+			"id" : "JobServiceTest#readsAJobsWaitingOnSessionAndReplica#2",
+			"service" : "jobs",
+			"method" : "session",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j1",
+				{
+					"$query" : {
+						"select" : [
+							"ID",
+							"Context"
+						]
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Jobs('j1')/Session?$select=ID,Context",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"ID" : 7,
+							"Context" : "Nightly load"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "Session",
+				"json" : {
+					"ID" : 7,
+					"Context" : "Nightly load"
+				}
+			}
+		},
+		{
+			"id" : "JobServiceTest#readsAJobsWaitingOnSessionAndReplica#3",
+			"service" : "jobs",
+			"method" : "replica",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				"j1",
+				{
+					"$query" : {
+						"select" : [
+							"ID",
+							"Role"
+						]
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Jobs('j1')/Replica?$select=ID,Role",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"ID" : "r1",
+							"State" : "Ready",
+							"Role" : "Leader"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "DatabaseReplica",
+				"json" : {
+					"ID" : "r1",
+					"State" : "Ready",
+					"Role" : "Leader"
+				}
+			}
+		},
+		{
+			"id" : "JobServiceTest#refusesAMissingId#1",
+			"service" : "jobs",
+			"method" : "get",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				null,
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "NullPointerException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "JobServiceTest#refusesAMissingId#2",
+			"service" : "jobs",
+			"method" : "waitingOn",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				null,
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "NullPointerException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "JobServiceTest#refusesAMissingId#3",
+			"service" : "jobs",
+			"method" : "session",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				null,
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "NullPointerException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "JobServiceTest#refusesAMissingId#4",
+			"service" : "jobs",
+			"method" : "replica",
+			"params" : [
+				"id",
+				"query"
+			],
+			"args" : [
+				null,
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "NullPointerException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "JobServiceTest#refusesAMissingId#5",
+			"service" : "jobs",
+			"method" : "cancel",
+			"params" : [
+				"id"
+			],
+			"args" : [
+				null
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "NullPointerException",
+				"category" : "argument"
+			}
+		}
+	]
+}

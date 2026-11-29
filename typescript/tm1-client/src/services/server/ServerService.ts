@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Configuration, Logger, Server, ServerSettings, type LoggerPatch, type LogLevel, type ServerSettingsPatch } from "../../generated/index.js";
+import {
+  Configuration,
+  Logger,
+  Metric,
+  Server,
+  ServerSettings,
+  Tm1Operations,
+  type LoggerPatch,
+  type LogLevel,
+  type ServerSettingsPatch,
+} from "../../generated/index.js";
 import { ODataPath, type ODataQuery } from "../../odata/index.js";
 import { Tm1Request } from "../../request.js";
 import type { Tm1CallOptions } from "../../session/session.js";
@@ -41,6 +51,7 @@ export class ServerService extends Tm1Service {
     logger: ["EntitySet Loggers"],
     setLoggerLevel: ["EntitySet Loggers"],
     updateLogger: ["EntitySet Loggers"],
+    metrics: ["FunctionImport Metrics"],
   } as const satisfies Tm1Endpoints<ServerService>;
 
   /** `GET Server`: the server's name, version and ports. TM1 (11.8) sends no ETag for it. */
@@ -93,5 +104,12 @@ export class ServerService extends Tm1Service {
    * {@link setLoggerLevel} sets as well. */
   updateLogger(name: string, patch: LoggerPatch, options?: Tm1CallOptions): Promise<void> {
     return this.session.execute(Tm1Request.patch(LOGGERS.key(required(name, "name")), required(patch, "patch")), options);
+  }
+
+  /** `GET Metrics()`, streamed: metrics reported by a TM1 12 database. Needs schema 12.5.0; fails
+   * with `Tm1UnsupportedOperationException` on TM1 11 before sending a request. */
+  metrics(query?: ODataQuery | null, options?: Tm1CallOptions): Tm1Stream<Metric> {
+    const operation = Tm1Operations.Metrics;
+    return this.session.stream(Tm1Request.list(ODataPath.functionImport(operation.importName!), query, Metric).requires(operation.capability()), options);
   }
 }

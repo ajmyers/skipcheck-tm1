@@ -8,11 +8,12 @@ import {
   ODataQuery,
   ServerSettingsPatch,
   Tm1BadRequestException,
+  Tm1Operations,
   Tm1Request,
   type Tm1Client,
 } from "../../src/index.js";
 import { Live, liveReason, tm1Test } from "./live.js";
-import { isV12 } from "./server-assumptions.js";
+import { isV12, lacks } from "./server-assumptions.js";
 
 /** ServerService against a real TM1: the server, its configurations and loggers. The Java client's
  * `ServerServiceTm1Test`. */
@@ -90,5 +91,13 @@ describe("ServerService on TM1" + liveReason, () => {
     } finally {
       await tm1.server.setLoggerLevel(first.Name!, first.Level!);
     }
+  });
+
+  tm1Test("reads metrics", async (context) => {
+    const why = await lacks(tm1, Tm1Operations.Metrics);
+    if (why) return context.skip(why);
+    const metrics = await tm1.server.metrics(ODataQuery.none()).toArray();
+    expect(metrics.length).toBeGreaterThan(0);
+    expect(metrics[0]!.Name?.trim()).toBeTruthy();
   });
 });
