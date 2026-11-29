@@ -259,14 +259,18 @@ export class Tm1Session implements AsyncDisposable {
   }
 
   /** The request as it can be sent to this server, as Java's `Connection.prepare`: what it needs is
-   * checked first, and so are the parameters its body sends, for a request that names its operation.
-   * A parameter the server lacks fails the call, unless its default is what the body sends, in which
-   * case it's left out of the body. */
+   * checked first, and so are the parameters an action's body or a function's path sends, for a
+   * request that names its operation. An action parameter the server lacks fails the call, unless
+   * its default is what the body sends, in which case it's left out of the body. */
   private async prepare<T>(request: Tm1Request<T>, options: Tm1CallOptions | undefined): Promise<Tm1Request<T>> {
     const capabilities = await this.check(request.requirement(), options);
     const operation = request.operation();
-    if (!capabilities || operation?.kind !== "Action" || request.body === undefined || request.body === null || request.body instanceof Uint8Array)
+    if (!capabilities || !operation) return request;
+    if (operation.kind === "Function") {
+      checkFunctionParameters(capabilities, request.requirement()!, operation, request.path.toString(), this.connection.root);
       return request;
+    }
+    if (operation.kind !== "Action" || request.body === undefined || request.body === null || request.body instanceof Uint8Array) return request;
     // The body as it's written, whatever it was built as: a plain object, a model, a class instance
     const text = writeJson(request.body) as string | undefined;
     if (text === undefined) return request;
@@ -544,9 +548,11 @@ export class BatchQueue {
     for (const e of this.entries) {
       try {
         const capabilities = await this.sender.check(e.requirement, { signal });
-        // As outside a batch: the body may lose a parameter the server lacks whose value is what
-        // leaving it out means
-        if (capabilities && e.operation?.kind === "Action" && isPlainObject(e.body)) {
+        // As outside a batch: a function's path parameters are checked, and an action's body may
+        // lose a parameter the server lacks whose value is what leaving it out means
+        if (capabilities && e.operation?.kind === "Function") {
+          checkFunctionParameters(capabilities, e.requirement!, e.operation, e.url, this.sender.connection.root);
+        } else if (capabilities && e.operation?.kind === "Action" && isPlainObject(e.body)) {
           e.body = checkParameters(capabilities, e.requirement!, e.operation, e.parameterDefaults, e.body, this.sender.connection.root);
         }
         all.push(e);
@@ -834,4 +840,44 @@ export function checkParameters(
     delete sent[name];
   }
   return sent;
+}
+
+function checkFunctionParameters(capabilities: Tm1Capabilities, needed: Tm1Capability, operation: Tm1Operation, path: string, server: string): void {
+  const sentParams = functionParameters(path, operation);
+  for (const parameter of operation.parameters) {
+    if (sentParams.has(parameter.name) && !capabilities.supportsParameter(needed, parameter.name)) {
+      throw capabilities.checkParameter(needed, parameter.name, server)!;
+    }
+  }
+}
+
+/** Parameter names written inside the function call segment matching `operation`. */
+function functionParameters(path: string, operation: Tm1Operation): Set<string> {
+  const query = path.indexOf("?");
+  const bare = query < 0 ? path : path.slice(0, query);
+  const segments = bare.split("/");
+  for (let s = segments.length - 1; s >= 0; s--) {
+    const segment = segments[s]!;
+    const open = segment.indexOf("(");
+    if (open <= 0 || !segment.endsWith(")")) continue;
+    const call = segment.slice(0, open);
+    if (call !== operation.name && call !== operation.importName) continue;
+    const inner = segment.slice(open + 1, -1);
+    if (!inner) return new Set();
+    const names = new Set<string>();
+    let quoted = false;
+    let start = 0;
+    for (let i = 0; i <= inner.length; i++) {
+      const ch = i < inner.length ? inner[i] : ",";
+      if (ch === "'") {
+        quoted = !quoted;
+      } else if (ch === "," && !quoted) {
+        const eq = inner.indexOf("=", start);
+        if (eq > start && eq < i) names.add(inner.slice(start, eq).trim());
+        start = i + 1;
+      }
+    }
+    return names;
+  }
+  return new Set();
 }

@@ -7,6 +7,7 @@ import {
   NativeViewCreate,
   ODataQuery,
   Tm1NotFoundException,
+  Tm1Operations,
   ViewAxisSelectionPatch,
   ViewScope,
   type CellsetCell,
@@ -14,7 +15,7 @@ import {
 } from "../../src/index.js";
 import { Fixtures } from "./data-fixtures.js";
 import { Live, liveReason, tm1Test } from "./live.js";
-import { isV12 } from "./server-assumptions.js";
+import { isV12, lacksParameter } from "./server-assumptions.js";
 
 const REGIONS = ["N", "S", "E", "W"];
 const MEASURES = ["Amount", "Count"];
@@ -164,6 +165,42 @@ describe("CellsetService on TM1" + liveReason, () => {
       } finally {
         await tm1.cellsets.delete(cellset.ID!);
       }
+    }
+  });
+
+  tm1Test("executes templated MDX and view with context", async (context) => {
+    const why = await lacksParameter(tm1, Tm1Operations.ExecuteMdx, "Context");
+    if (why) return context.skip(why);
+    const templated = `SELECT {[${measure}].[${measure}].[Amount]} ON 0, {[${region}].[${region}].Members} ON 1 FROM [${cube}]`;
+    const renderContext = { region: "N" };
+    const direct = await tm1.cellsets.execute(
+      templated,
+      renderContext,
+      ODataQuery.none().expand("Cells", (c) => c.select("Value")),
+    );
+    try {
+      expect(values(direct.Cells)).toEqual([1, 3, 5, 7]);
+    } finally {
+      await tm1.cellsets.delete(direct.ID!);
+    }
+
+    const viewName = "Templated_" + Live.name();
+    await tm1.views.create(cube, ViewScope.Public, MDXViewCreate.builder().name(viewName).mdx(templated).build());
+    try {
+      const viaView = await tm1.cellsets.executeView(
+        cube,
+        ViewScope.Public,
+        viewName,
+        renderContext,
+        ODataQuery.none().expand("Cells", (c) => c.select("Value")),
+      );
+      try {
+        expect(values(viaView.Cells)).toEqual([1, 3, 5, 7]);
+      } finally {
+        await tm1.cellsets.delete(viaView.ID!);
+      }
+    } finally {
+      await tm1.views.delete(cube, ViewScope.Public, viewName);
     }
   });
 });

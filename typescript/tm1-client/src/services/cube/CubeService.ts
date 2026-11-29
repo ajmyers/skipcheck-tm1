@@ -19,9 +19,12 @@ import { Tm1Request } from "../../request.js";
 import type { Tm1CallOptions } from "../../session/session.js";
 import type { Tm1Stream } from "../../stream.js";
 import { entriesOf, required, type Tm1Map } from "../../util.js";
+import { Tm1Capability } from "../../version/index.js";
 import { Tm1Service, type Tm1Endpoints } from "../service.js";
 
 const CUBES = ODataPath.of("Cubes");
+const MEASURES_DIMENSION = Tm1Capability.property("tm1.Cube", "MeasuresDimension");
+const TIME_DIMENSION = Tm1Capability.property("tm1.Cube", "TimeDimension");
 
 /** Cubes: `/Cubes`, a cube's dimensions, and the operations bound to a cube. Views have a service of
  * their own; cell data is read and written through cellsets.
@@ -58,6 +61,8 @@ export class CubeService extends Tm1Service {
     update: ["EntitySet Cubes"],
     delete: ["EntitySet Cubes"],
     dimensions: ["Navigation Cube/Dimensions"],
+    measuresDimension: ["Navigation Cube/MeasuresDimension"],
+    timeDimension: ["Navigation Cube/TimeDimension"],
     dimensionsStorageOrder: ["Function Cube/DimensionsStorageOrder"],
     reorderDimensions: ["Action Cube/ReorderDimensions"],
     load: ["Action Cube/Load"],
@@ -66,6 +71,9 @@ export class CubeService extends Tm1Service {
     unlock: ["Action Cube/Unlock"],
     reserve: ["Action Cube/Reserve"],
     release: ["Action Cube/Release"],
+    startCollectingRuleStats: ["Action Cube/StartCollectingRuleStats"],
+    stopCollectingRuleStats: ["Action Cube/StopCollectingRuleStats"],
+    flushCollectedRuleStats: ["Action Cube/FlushCollectedRuleStats"],
     checkRules: ["Action Cube/CheckRules"],
     traceCellCalculation: ["Action Cube/TraceCellCalculation", "Navigation CalculationComponent/Cube", "Navigation CalculationComponent/Tuple"],
     traceFeeders: ["Action Cube/TraceFeeders", "Navigation FedCellDescriptor/Cube", "Navigation FedCellDescriptor/Tuple"],
@@ -119,6 +127,18 @@ export class CubeService extends Tm1Service {
     return this.session.stream(Tm1Request.list(cubePath(name).nav("Dimensions"), query, Dimension), options);
   }
 
+  /** `GET Cubes('name')/MeasuresDimension`: the cube's designated measures dimension (TM1 12).
+   * Fails with `Tm1UnsupportedOperationException` on servers whose `$metadata` doesn't expose it. */
+  measuresDimension(name: string, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Dimension> {
+    return this.session.execute(Tm1Request.get(cubePath(name).nav("MeasuresDimension"), query, Dimension).requires(MEASURES_DIMENSION), options);
+  }
+
+  /** `GET Cubes('name')/TimeDimension`: the cube's designated time dimension (TM1 12). Fails with
+   * `Tm1UnsupportedOperationException` on servers whose `$metadata` doesn't expose it. */
+  timeDimension(name: string, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Dimension> {
+    return this.session.execute(Tm1Request.get(cubePath(name).nav("TimeDimension"), query, Dimension).requires(TIME_DIMENSION), options);
+  }
+
   /** `tm1.DimensionsStorageOrder()`: the dimensions in the order TM1 stores the cube's cells. */
   dimensionsStorageOrder(name: string, query?: ODataQuery | null, options?: Tm1CallOptions): Tm1Stream<Dimension> {
     const operation = Tm1Operations.CubeDimensionsStorageOrder;
@@ -164,6 +184,25 @@ export class CubeService extends Tm1Service {
   /** `tm1.Release`. */
   release(name: string, options?: Tm1CallOptions): Promise<void> {
     return this.session.execute(action(Tm1Operations.CubeRelease, name), options);
+  }
+
+  /** `tm1.StartCollectingRuleStats`: turns on rule statistics collection. Needs schema 12.0.0; on
+   * TM1 11, fails with `Tm1UnsupportedOperationException` before sending a request. */
+  startCollectingRuleStats(name: string, options?: Tm1CallOptions): Promise<void> {
+    return this.session.execute(action(Tm1Operations.CubeStartCollectingRuleStats, name), options);
+  }
+
+  /** `tm1.StopCollectingRuleStats`: turns off rule statistics collection. Needs schema 12.0.0; on
+   * TM1 11, fails with `Tm1UnsupportedOperationException` before sending a request. */
+  stopCollectingRuleStats(name: string, options?: Tm1CallOptions): Promise<void> {
+    return this.session.execute(action(Tm1Operations.CubeStopCollectingRuleStats, name), options);
+  }
+
+  /** `tm1.FlushCollectedRuleStats`: updates the rule stats cube with collected rule statistics.
+   * Needs schema 12.0.0; on TM1 11, fails with `Tm1UnsupportedOperationException` before sending a
+   * request. */
+  flushCollectedRuleStats(name: string, options?: Tm1CallOptions): Promise<void> {
+    return this.session.execute(action(Tm1Operations.CubeFlushCollectedRuleStats, name), options);
   }
 
   /** `tm1.CheckRules`: the syntax errors in the cube's rules, or in `rules` if given (checked as if

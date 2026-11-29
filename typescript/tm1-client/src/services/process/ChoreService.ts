@@ -3,6 +3,7 @@
 import {
   Chore,
   type ChoreCreate,
+  ChoreExecuteResult,
   type ChorePatch,
   ChoreTask,
   type ChoreTaskCreate,
@@ -57,6 +58,7 @@ export class ChoreService extends Tm1Service {
     taskProcess: ["Navigation ChoreTask/Process"],
     taskChore: ["Navigation ChoreTask/Chore"],
     execute: ["Action Chore/Execute"],
+    executeWithReturn: ["Action Chore/ExecuteWithReturn", "ActionImport ExecuteChoreWithReturn", "Navigation ChoreExecuteResult/ErrorLogFile"],
     activate: ["Action Chore/Activate"],
     deactivate: ["Action Chore/Deactivate"],
     setServerLocalStartTime: ["Action Chore/SetServerLocalStartTime"],
@@ -128,6 +130,30 @@ export class ChoreService extends Tm1Service {
    * run. Needs schema 10.2.2.2. */
   execute(name: string, options?: Tm1CallOptions): Promise<void> {
     return this.session.execute(action(Tm1Operations.ChoreExecute, name, {}), options);
+  }
+
+  /** `tm1.ExecuteWithReturn`: runs a saved chore and says how it ended. Needs schema 12.5.0; on
+   * TM1 11, fails with `Tm1UnsupportedOperationException` before sending a request. */
+  executeWithReturn(name: string, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<ChoreExecuteResult>;
+  /** `ExecuteChoreWithReturn`: runs a chore definition that needn't be saved, and says how it
+   * ended. Needs schema 12.5.0; on TM1 11, fails with `Tm1UnsupportedOperationException` before
+   * sending a request. */
+  executeWithReturn(definition: ChoreCreate, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<ChoreExecuteResult>;
+  executeWithReturn(nameOrDefinition: string | ChoreCreate, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<ChoreExecuteResult> {
+    if (typeof nameOrDefinition === "string") {
+      const operation = Tm1Operations.ChoreExecuteWithReturn;
+      return this.session.execute(
+        Tm1Request.post(chorePath(nameOrDefinition).action(operation.name), {}, ChoreExecuteResult).withQuery(query).requires(operation.capability()),
+        options,
+      );
+    }
+    const operation = Tm1Operations.ExecuteChoreWithReturn;
+    return this.session.execute(
+      Tm1Request.post(ODataPath.of(operation.importName!), { Chore: required(nameOrDefinition, "definition") }, ChoreExecuteResult)
+        .withQuery(query)
+        .requires(operation.capability()),
+      options,
+    );
   }
 
   /** `tm1.Activate`: schedules the chore.

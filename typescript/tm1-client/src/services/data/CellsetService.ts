@@ -18,7 +18,7 @@ import type { Tm1Operation } from "../../operation.js";
 import { Tm1Request } from "../../request.js";
 import type { Tm1CallOptions } from "../../session/session.js";
 import { Tm1Stream } from "../../stream.js";
-import { required } from "../../util.js";
+import { entriesOf, required, type Tm1Map } from "../../util.js";
 import { ViewScope } from "../cube/ViewScope.js";
 import { Tm1Service, type Tm1Endpoints } from "../service.js";
 import { items, type Tm1Work } from "./ChangeSetService.js";
@@ -84,13 +84,32 @@ export class CellsetService extends Tm1Service {
   /** `ExecuteMDX`: runs an MDX query, leaving its cellset on the server until {@link delete}. Expand
    * `Axes` and `Cells` (with `$top` and `$select`) to get them in the same round trip. The cellset
    * has its `ID`. */
-  execute(mdx: string, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Cellset> {
+  execute(mdx: string, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Cellset>;
+  /** `ExecuteMDX` with `Context`: runs a templated MDX query with the context used to render it.
+   * The `Context` parameter needs schema 12.5.0; on TM1 11, fails with
+   * `Tm1UnsupportedOperationException` before sending a request. */
+  execute(mdx: string, context: Tm1Map<unknown>, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Cellset>;
+  execute(
+    mdx: string,
+    contextOrQuery?: Tm1Map<unknown> | ODataQuery | null,
+    queryOrOptions?: ODataQuery | Tm1CallOptions | null,
+    maybeOptions?: Tm1CallOptions,
+  ): Promise<Cellset> {
     const operation = Tm1Operations.ExecuteMdx;
+    if (contextOrQuery == null || contextOrQuery instanceof ODataQuery) {
+      return this.session.execute(
+        Tm1Request.post(ODataPath.of(operation.importName!), { MDX: required(mdx, "mdx") }, Cellset)
+          .withQuery(contextOrQuery)
+          .requires(operation.capability()),
+        queryOrOptions as Tm1CallOptions | undefined,
+      );
+    }
+    const body = { MDX: required(mdx, "mdx"), Context: Object.fromEntries(entriesOf(required(contextOrQuery, "context"))) };
     return this.session.execute(
-      Tm1Request.post(ODataPath.of(operation.importName!), { MDX: required(mdx, "mdx") }, Cellset)
-        .withQuery(query)
-        .requires(operation.capability()),
-      options,
+      Tm1Request.post(ODataPath.of(operation.importName!), body, Cellset)
+        .withQuery(queryOrOptions as ODataQuery | null | undefined)
+        .requires(operation),
+      maybeOptions,
     );
   }
 
@@ -103,13 +122,40 @@ export class CellsetService extends Tm1Service {
   }
 
   /** `tm1.Execute` on a native or MDX view: its cellset, left on the server until {@link delete}. */
-  executeView(cube: string, scope: ViewScope, view: string, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Cellset> {
+  executeView(cube: string, scope: ViewScope, view: string, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Cellset>;
+  /** `tm1.Execute` on a templated MDX view, with `Context` used to render its MDX. The `Context`
+   * parameter needs schema 12.5.0; on TM1 11, fails with `Tm1UnsupportedOperationException` before
+   * sending a request. */
+  executeView(cube: string, scope: ViewScope, view: string, context: Tm1Map<unknown>, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Cellset>;
+  executeView(
+    cube: string,
+    scope: ViewScope,
+    view: string,
+    contextOrQuery?: Tm1Map<unknown> | ODataQuery | null,
+    queryOrOptions?: ODataQuery | Tm1CallOptions | null,
+    maybeOptions?: Tm1CallOptions,
+  ): Promise<Cellset> {
+    if (contextOrQuery == null || contextOrQuery instanceof ODataQuery) {
+      const path = ODataPath.of("Cubes")
+        .key(required(cube, "cube"))
+        .nav(ViewScope.navigation(required(scope, "scope")))
+        .key(required(view, "view"))
+        .action(Tm1Operations.NativeViewExecute.name);
+      return this.session.execute(Tm1Request.post(path, {}, Cellset).withQuery(contextOrQuery), queryOrOptions as Tm1CallOptions | undefined);
+    }
+    const operation = Tm1Operations.MdxViewExecute;
     const path = ODataPath.of("Cubes")
       .key(required(cube, "cube"))
       .nav(ViewScope.navigation(required(scope, "scope")))
       .key(required(view, "view"))
-      .action(Tm1Operations.NativeViewExecute.name);
-    return this.session.execute(Tm1Request.post(path, {}, Cellset).withQuery(query), options);
+      .action(operation.name);
+    const body = { Context: Object.fromEntries(entriesOf(required(contextOrQuery, "context"))) };
+    return this.session.execute(
+      Tm1Request.post(path, body, Cellset)
+        .withQuery(queryOrOptions as ODataQuery | null | undefined)
+        .requires(operation),
+      maybeOptions,
+    );
   }
 
   /** `GET Cellsets`, streamed. TM1 (11.8) lists none, though each cellset reads by its ID with
