@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterAll, beforeAll, describe, expect } from "vitest";
-import { ODataQuery, ProcessCreate, UserCreate, type MessageLogEntry, type Tm1Client, type Tm1Stream } from "../../src/index.js";
+import { ODataQuery, ProcessCreate, Tm1Operations, UserCreate, type MessageLogEntry, type Tm1Client, type Tm1Stream } from "../../src/index.js";
 import { Live, liveReason, tm1Test } from "./live.js";
-import { isV12 } from "./server-assumptions.js";
+import { isV12, lacksParameter } from "./server-assumptions.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -98,6 +98,13 @@ describe("LogService on TM1" + liveReason, () => {
     expect(await tm1.logs.auditLogEntries(ODataQuery.none().expand("AuditDetails").top(5)).toArray(), "the audit log is off on the test server").toEqual([]);
     expect(await during(1000, (signal) => tm1.logs.tailTransactionLog(300, { signal }))).toBeDefined();
     expect(await during(1000, (signal) => tm1.logs.tailAuditLog(300, { signal }))).toEqual([]);
+  });
+
+  tm1Test("tails the transaction log from a start time", async (context) => {
+    const why = await lacksParameter(tm1, Tm1Operations.TailTransactionLog, "StartTime");
+    if (why) return context.skip(why);
+    const start = new Date(Date.now() - 60_000);
+    expect(await during(1000, (signal) => tm1.logs.tailTransactionLog(300, start, { signal }))).toBeDefined();
   });
 
   tm1Test("reads a process error log", async () => {

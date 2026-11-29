@@ -100,3 +100,15 @@ def test_loads_unloads_locks_and_reserves(tm1: Tm1Client, cube: tuple[str, str, 
     assume_supports(tm1, Tm1Operations.CUBE_RESERVE)
     tm1.cubes.reserve(name)
     tm1.cubes.release(name)
+
+
+def test_collects_rule_stats_and_reads_measures_and_time_dimensions(tm1: Tm1Client, cube: tuple[str, str, str]) -> None:
+    name, region, measure = cube
+    assume_supports(tm1, Tm1Operations.CUBE_START_COLLECTING_RULE_STATS)
+    tm1.cubes.start_collecting_rule_stats(name)
+    tm1.cubes.flush_collected_rule_stats(name)
+    tm1.cubes.stop_collecting_rule_stats(name)
+
+    tm1.cubes.update(name, CubePatch.builder().bind_measures_dimension(dim(measure)).bind_time_dimension(dim(region)).build())
+    assert tm1.cubes.measures_dimension(name, select="Name").name == measure
+    assert tm1.cubes.time_dimension(name, select="Name").name == region

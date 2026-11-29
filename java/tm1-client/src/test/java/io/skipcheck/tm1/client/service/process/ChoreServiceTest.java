@@ -17,8 +17,11 @@ import io.skipcheck.tm1.client.conformance.Conformance;
 import io.skipcheck.tm1.client.conformance.ConformanceTm1;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
 import io.skipcheck.tm1.client.error.Tm1PreconditionFailedException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.Chore;
 import io.skipcheck.tm1.client.model.ChoreCreate;
+import io.skipcheck.tm1.client.model.ChoreExecuteResult;
+import io.skipcheck.tm1.client.model.ChoreExecuteStatusCode;
 import io.skipcheck.tm1.client.model.ChoreExecutionMode;
 import io.skipcheck.tm1.client.model.ChorePatch;
 import io.skipcheck.tm1.client.model.ChoreTask;
@@ -224,6 +227,36 @@ class ChoreServiceTest {
 	void anActiveChoresStartIsRefused() {
 		tm1().error(400, "7", "Can't duplicate active chore");
 		conformance.fail("chores", "setServerLocalStartTime", "Nightly", LocalDate.of(2026, 1, 2), LocalTime.of(3, 4));
+	}
+
+	@Test
+	void executesAChoreWithReturnOnTm1V12() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		tm1().json("{\"ChoreExecuteStatusCode\":\"CompletedSuccessfully\"}");
+		ChoreExecuteResult saved = conformance.call("chores", "executeWithReturn", "Nightly",
+				ODataQuery.none().expand("ErrorLogFile"));
+		assertThat(saved.choreExecuteStatusCode()).isEqualTo(ChoreExecuteStatusCode.COMPLETED_SUCCESSFULLY);
+		assertThat(tm1().last().key()).isEqualTo("POST Chores('Nightly')/tm1.ExecuteWithReturn?$expand=ErrorLogFile");
+		assertThat(tm1().last().text()).isEqualTo("{}");
+
+		tm1().json("{\"ChoreExecuteStatusCode\":\"Aborted\",\"ErrorLogFile\":{\"Filename\":\"tm1choreerror.log\"}}");
+		ChoreExecuteResult transientRun = conformance.call("chores", "executeWithReturn",
+				ChoreCreate.builder().name("Transient").tasks(List.of(task("Load", "Actual"))).build(),
+				ODataQuery.none().expand("ErrorLogFile"));
+		assertThat(transientRun.choreExecuteStatusCode()).isEqualTo(ChoreExecuteStatusCode.ABORTED);
+		assertThat(transientRun.errorLogFile().filename()).isEqualTo("tm1choreerror.log");
+		assertThat(tm1().last().key()).isEqualTo("POST ExecuteChoreWithReturn?$expand=ErrorLogFile");
+		assertThat(tm1().last().json().get("Chore").get("Name").asString()).isEqualTo("Transient");
+	}
+
+	@Test
+	void executeWithReturnFailsFastAgainstTm1V11() {
+		assertThat(conformance.fail("chores", "executeWithReturn", "Nightly", ODataQuery.none()))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(conformance.fail("chores", "executeWithReturn", ChoreCreate.builder().name("Transient").build(),
+				ODataQuery.none()))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(tm1().requests()).isEmpty();
 	}
 
 	@Test

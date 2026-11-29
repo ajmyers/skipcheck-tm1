@@ -11,6 +11,7 @@ from typing import Any
 from ..._calls import endpoint
 from ..._generated.model import (
     Chore,
+    ChoreExecuteResult,
     ChoreTask,
     Process,
     ProcessDebugContext,
@@ -582,6 +583,51 @@ class ChoreService(Service):
         """``tm1.Execute``: runs the chore now, whether or not it's active, and returns when its
         tasks have run. Needs schema 10.2.2.2."""
         await self._session.execute(_chore_action(Tm1Operations.CHORE_EXECUTE, name, {}))
+
+    @endpoint(
+        "Action Chore/ExecuteWithReturn",
+        "ActionImport ExecuteChoreWithReturn",
+        "Navigation ChoreExecuteResult/ErrorLogFile",
+    )
+    async def execute_with_return(
+        self,
+        name: Any = None,
+        definition: Any = None,
+        query: ODataQuery | None = None,
+        **options: Any,
+    ) -> ChoreExecuteResult:
+        """Runs a chore and says how it ended: ``ChoreExecuteStatusCode``, and the error log's
+        file if it wrote one (expand ``ErrorLogFile`` with ``query``). Needs schema 12.5.0; on
+        TM1 11, fails with ``Tm1UnsupportedOperationError`` before sending a request.
+
+        * ``execute_with_return(name, query)``: ``tm1.ExecuteWithReturn``, a saved chore;
+        * ``execute_with_return(definition, query)``: ``ExecuteChoreWithReturn``, a transient
+          chore definition that needn't be saved."""
+        if _is_definition(name):
+            if isinstance(definition, ODataQuery):
+                if query is not None:
+                    raise TypeError("query given twice")
+                name, definition, query = None, name, definition
+            elif definition is None:
+                name, definition = None, name
+            else:
+                raise TypeError("Give exactly one of a chore's name and a definition")
+        elif isinstance(definition, ODataQuery):
+            if query is not None:
+                raise TypeError("query given twice")
+            definition, query = None, definition
+        if (name is None) == (definition is None):
+            raise TypeError("Give exactly one of a chore's name and a definition")
+        if name is not None:
+            operation = Tm1Operations.CHORE_EXECUTE_WITH_RETURN
+            path = _chore(name).action(operation.name)
+            body: dict[str, Any] = {}
+        else:
+            operation = Tm1Operations.EXECUTE_CHORE_WITH_RETURN
+            path = _root(operation)
+            body = {"Chore": definition}
+        request = Tm1Request.post(path, body, ChoreExecuteResult).with_query(ODataQuery.of(query, **options))
+        return await self._session.execute(request.requires(operation.capability()))
 
     @endpoint("Action Chore/Activate")
     async def activate(self, name: str) -> None:

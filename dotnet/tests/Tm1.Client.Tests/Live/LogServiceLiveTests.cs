@@ -109,6 +109,18 @@ public class LogServiceLiveTests
     }
 
     [Tm1Fact]
+    public async Task TailsTheTransactionLogFromAStartTime()
+    {
+        await using var tm1 = Live.Client();
+        if (!await ServerAssumptions.SupportsParameterAsync(tm1, Tm1Operations.TailTransactionLog, "StartTime"))
+        {
+            return;
+        }
+        var start = DateTimeOffset.UtcNow.AddMinutes(-1);
+        Assert.NotNull(await Watch((every, ct) => tm1.Logs.TailTransactionLogAsync(every, start, ct), TimeSpan.FromSeconds(1)));
+    }
+
+    [Tm1Fact]
     public async Task ReadsAProcessErrorLog()
     {
         await using var tm1 = Live.Client();

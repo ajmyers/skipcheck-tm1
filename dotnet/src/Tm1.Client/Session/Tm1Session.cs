@@ -299,13 +299,22 @@ public sealed class Tm1Session : IAsyncDisposable
     }
 
     /// <summary>The request as it can be sent to this server, as Java's <c>Connection.prepare</c>: what
-    /// it needs is checked first, and so are the parameters its body sends, for a request that names its
-    /// operation. A parameter the server lacks fails the call, unless its default is what the body sends,
-    /// in which case it's left out of the body.</summary>
+    /// it needs is checked first, and so are the parameters an action's body or a function's path sends,
+    /// for a request that names its operation. An action parameter the server lacks fails the call, unless
+    /// its default is what the body sends, in which case it's left out of the body.</summary>
     private async Task<Tm1Request<T>> PrepareAsync<T>(Tm1Request<T> request, CancellationToken ct)
     {
         var capabilities = await CheckAsync(request.Requirement, ct).ConfigureAwait(false);
-        if (capabilities is null || request.Operation is not { Kind: Tm1Operation.OperationKind.Action } operation || request.Body is null or byte[])
+        if (capabilities is null || request.Operation is not { } operation)
+        {
+            return request;
+        }
+        if (operation.Kind == Tm1Operation.OperationKind.Function)
+        {
+            CheckFunctionParameters(capabilities, request.Requirement!, operation, request.Path.ToString(), _connection.Root);
+            return request;
+        }
+        if (operation.Kind != Tm1Operation.OperationKind.Action || request.Body is null or byte[])
         {
             return request;
         }
@@ -318,6 +327,66 @@ public sealed class Tm1Session : IAsyncDisposable
         var before = sent.Count;
         CheckParameters(capabilities, request.Requirement!, operation, request.ParameterDefaults, sent, _connection.Root);
         return sent.Count == before ? request : request.WithBody(sent);
+    }
+
+    internal static void CheckFunctionParameters(Tm1Capabilities capabilities, Tm1Capability needed, Tm1Operation operation, string path, string server)
+    {
+        var sentParams = FunctionParameters(path, operation);
+        foreach (var parameter in operation.Parameters)
+        {
+            if (sentParams.Contains(parameter.Name) && !capabilities.SupportsParameter(needed, parameter.Name))
+            {
+                throw capabilities.CheckParameter(needed, parameter.Name, server)!;
+            }
+        }
+    }
+
+    private static HashSet<string> FunctionParameters(string path, Tm1Operation operation)
+    {
+        var query = path.IndexOf('?');
+        var bare = query < 0 ? path : path[..query];
+        var segments = bare.Split('/');
+        for (var s = segments.Length - 1; s >= 0; s--)
+        {
+            var segment = segments[s];
+            var open = segment.IndexOf('(');
+            if (open <= 0 || !segment.EndsWith(')'))
+            {
+                continue;
+            }
+            var call = segment[..open];
+            if (!string.Equals(call, operation.Name, StringComparison.Ordinal) && !string.Equals(call, operation.Import, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var inner = segment[(open + 1)..^1];
+            if (inner.Length == 0)
+            {
+                return [];
+            }
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            var quoted = false;
+            var start = 0;
+            for (var i = 0; i <= inner.Length; i++)
+            {
+                var ch = i < inner.Length ? inner[i] : ',';
+                if (ch == '\'')
+                {
+                    quoted = !quoted;
+                }
+                else if (ch == ',' && !quoted)
+                {
+                    var eq = inner.IndexOf('=', start);
+                    if (eq > start && eq < i)
+                    {
+                        names.Add(inner[start..eq].Trim());
+                    }
+                    start = i + 1;
+                }
+            }
+            return names;
+        }
+        return [];
     }
 
     /// <summary>Checks each of the operation's parameters the body sends against the server's
@@ -787,10 +856,16 @@ internal sealed class BatchQueue
         }
     }
 
-    /// <summary>The entry as it can be sent, as outside a batch: the body may lose a parameter the server
-    /// lacks whose value is what leaving it out means.</summary>
+    /// <summary>The entry as it can be sent, as outside a batch: a function's path parameters are
+    /// checked, and an action's body may lose a parameter the server lacks whose value is what leaving it
+    /// out means.</summary>
     private static Entry Prepared(Entry e, Tm1Capabilities capabilities, string server)
     {
+        if (e.Operation is { Kind: Tm1Operation.OperationKind.Function } function)
+        {
+            Tm1Session.CheckFunctionParameters(capabilities, e.Requirement!, function, e.Url, server);
+            return e;
+        }
         if (e.Operation is not { Kind: Tm1Operation.OperationKind.Action } operation || e.Body is not { ValueKind: JsonValueKind.Object } json)
         {
             return e;

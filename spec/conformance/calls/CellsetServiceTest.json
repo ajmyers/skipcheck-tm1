@@ -569,6 +569,66 @@
 			}
 		},
 		{
+			"id" : "CellsetServiceTest#contextFailsFastAgainstTm1V11#1",
+			"service" : "cellsets",
+			"method" : "execute",
+			"params" : [
+				"mdx",
+				"context",
+				"query"
+			],
+			"args" : [
+				"SELECT {[Month].[Jan]} ON 0 FROM [Sales]",
+				{
+					"$map" : {
+						"month" : "Jan"
+					}
+				},
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "CellsetServiceTest#contextFailsFastAgainstTm1V11#2",
+			"service" : "cellsets",
+			"method" : "executeView",
+			"params" : [
+				"cube",
+				"scope",
+				"view",
+				"context",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				{
+					"$enum" : "ViewScope",
+					"name" : "PUBLIC",
+					"json" : "PUBLIC"
+				},
+				"Templated",
+				{
+					"$map" : {
+						"month" : "Jan"
+					}
+				},
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
 			"id" : "CellsetServiceTest#executesMdxAndExpandsItsAxesAndCells#1",
 			"service" : "cellsets",
 			"method" : "execute",
@@ -677,6 +737,145 @@
 						},
 						"json" : {
 							"MDX" : "SELECT {} ON 0 FROM [Joe's]"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"ID" : "c2"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "Cellset",
+				"json" : {
+					"ID" : "c2"
+				}
+			}
+		},
+		{
+			"id" : "CellsetServiceTest#executesMdxAndViewsWithContextOnTm1V12#1",
+			"service" : "cellsets",
+			"method" : "execute",
+			"params" : [
+				"mdx",
+				"context",
+				"query"
+			],
+			"args" : [
+				"SELECT {[Month].[Jan]} ON 0 FROM [Sales]",
+				{
+					"$map" : {
+						"month" : "Jan"
+					}
+				},
+				{
+					"$query" : {
+						"expand" : {
+							"Cells" : {
+								"select" : [
+									"Value"
+								]
+							}
+						}
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "ExecuteMDX?$expand=Cells($select%3DValue)",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"MDX" : "SELECT {[Month].[Jan]} ON 0 FROM [Sales]",
+							"Context" : {
+								"month" : "Jan"
+							}
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"ID" : "c1"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "Cellset",
+				"json" : {
+					"ID" : "c1"
+				}
+			}
+		},
+		{
+			"id" : "CellsetServiceTest#executesMdxAndViewsWithContextOnTm1V12#2",
+			"service" : "cellsets",
+			"method" : "executeView",
+			"params" : [
+				"cube",
+				"scope",
+				"view",
+				"context",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				{
+					"$enum" : "ViewScope",
+					"name" : "PUBLIC",
+					"json" : "PUBLIC"
+				},
+				"Templated",
+				{
+					"$map" : {
+						"month" : "Jan"
+					}
+				},
+				{
+					"$query" : {
+						"expand" : {
+							"Cells" : {
+								"select" : [
+									"Value"
+								]
+							}
+						}
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Cubes('Sales')/Views('Templated')/tm1.Execute?$expand=Cells($select%3DValue)",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Context" : {
+								"month" : "Jan"
+							}
 						}
 					},
 					"response" : {

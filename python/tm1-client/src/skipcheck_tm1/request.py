@@ -176,8 +176,7 @@ class Tm1Request(Generic[T]):
         named after it, or after it with ``@odata.bind``) is checked against the server's own
         ``$metadata``, and one the server lacks fails the call without calling the server, unless
         :meth:`with_parameter_default` says what leaving it out means and the body sends just that,
-        in which case it's left out. Only an action's body is checked; a function's parameters are
-        in its path."""
+        in which case it's left out. A function's parameters are checked from its path segment."""
         if isinstance(capability, Tm1Operation):
             return replace(self, capability=capability.capability(), operation=capability)
         # A capability replaces an operation set before, whose parameters are then no longer checked

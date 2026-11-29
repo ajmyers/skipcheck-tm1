@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from datetime import timedelta
+from collections.abc import AsyncIterator, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..._calls import endpoint
@@ -24,7 +24,7 @@ from ..._generated.model import (
 )
 from ..._generated.operations import Tm1Operations
 from ..._views import poll_interval
-from ...odata import ODataPath, ODataQuery
+from ...odata import ODataPath, ODataQuery, Raw
 from ...operation import Tm1Operation
 from ...request import Tm1Request
 from ._base import Service, _require
@@ -216,10 +216,12 @@ class LogService(Service):
         return self._tail(Tm1Operations.TAIL_MESSAGE_LOG, MessageLogEntry, every)
 
     @endpoint("FunctionImport TailTransactionLog")
-    def tail_transaction_log(self, every: float | timedelta) -> AsyncIterator[TransactionLogEntry]:
+    def tail_transaction_log(self, every: float | timedelta, start_time: datetime | None = None) -> AsyncIterator[TransactionLogEntry]:
         """Follows the transaction log, as :meth:`tail_message_log` does the message log. Built on
-        ``TailTransactionLog()`` (schema 11.3.0)."""
-        return self._tail(Tm1Operations.TAIL_TRANSACTION_LOG, TransactionLogEntry, every)
+        ``TailTransactionLog()`` (schema 11.3.0). With ``start_time`` (TM1 12), starts from that
+        UTC time; fails with ``Tm1UnsupportedOperationError`` on TM1 11 before sending a request."""
+        params = {} if start_time is None else {"StartTime": Raw(_utc_instant(start_time))}
+        return self._tail(Tm1Operations.TAIL_TRANSACTION_LOG, TransactionLogEntry, every, params)
 
     @endpoint("FunctionImport TailAuditLog")
     def tail_audit_log(self, every: float | timedelta) -> AsyncIterator[AuditLogEntry]:
@@ -247,11 +249,18 @@ class LogService(Service):
         text = await self._session.execute(Tm1Request.text(path))
         return text[1:] if text.startswith(_BYTE_ORDER_MARK) else text
 
-    async def _tail(self, operation: Tm1Operation, type: Any, every: float | timedelta) -> AsyncIterator[Any]:
+    async def _tail(
+        self,
+        operation: Tm1Operation,
+        type: Any,
+        every: float | timedelta,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> AsyncIterator[Any]:
         # As the Java client's: no wait between polls is allowed (a poll waits for its answer anyway)
         seconds = 0.0 if _is_zero(_require(every, "every")) else poll_interval(every)
-        request = Tm1Request.get(ODataPath.function_import(_import_name(operation), {}), ODataQuery.none(), dict)
-        doc = await self._session.execute(request.requires(operation.capability()))
+        path = ODataPath.function_import(_import_name(operation), parameters or {})
+        request = Tm1Request.get(path, ODataQuery.none(), dict)
+        doc = await self._session.execute(request.requires(operation) if parameters else request.requires(operation.capability()))
         link = ODataPath.link(str((doc or {}).get("value", "")))
         seen = 0
         while True:
@@ -262,6 +271,16 @@ class LogService(Service):
                     seen = index
                     yield entry
             await runtime.sleep(seconds)
+
+
+def _utc_instant(value: datetime) -> str:
+    """An instant as Java's ``Instant.toString`` writes it: UTC with seconds and optional fraction."""
+    utc = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    base = utc.strftime("%Y-%m-%dT%H:%M:%S")
+    if utc.microsecond:
+        frac = f"{utc.microsecond // 1000:03d}" if utc.microsecond % 1000 == 0 else f"{utc.microsecond:06d}"
+        return f"{base}.{frac}Z"
+    return f"{base}Z"
 
 
 def _is_zero(every: float | timedelta) -> bool:

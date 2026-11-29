@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
@@ -102,7 +103,23 @@ public sealed class LogService : Tm1Service
     /// Built on <c>TailTransactionLog()</c> (schema 11.3.0).</summary>
     [Tm1Endpoint("FunctionImport TailTransactionLog")]
     public IAsyncEnumerable<TransactionLogEntry> TailTransactionLogAsync(TimeSpan every, CancellationToken cancellationToken = default) =>
-        Tail<TransactionLogEntry>(Tm1Operations.TailTransactionLog, every, cancellationToken);
+        Tail<TransactionLogEntry>(Tm1Operations.TailTransactionLog, null, every, cancellationToken);
+
+    /// <summary>Follows the transaction log starting from <paramref name="startTime"/> (UTC). The
+    /// <c>StartTime</c> parameter was added in TM1 12; on TM1 11, fails with
+    /// <c>Tm1UnsupportedOperationException</c> before sending a request.</summary>
+    [Tm1Endpoint("FunctionImport TailTransactionLog")]
+    public IAsyncEnumerable<TransactionLogEntry> TailTransactionLogAsync(
+        TimeSpan every,
+        DateTimeOffset startTime,
+        CancellationToken cancellationToken = default
+    ) =>
+        Tail<TransactionLogEntry>(
+            Tm1Operations.TailTransactionLog,
+            new Dictionary<string, object?> { ["StartTime"] = new ODataLiterals.Raw(UtcInstant(startTime)) },
+            every,
+            cancellationToken
+        );
 
     /// <summary>Follows the audit log, as <see cref="TailMessageLogAsync"/> does the message log. Built
     /// on <c>TailAuditLog()</c> (schema 11.6.0).</summary>
@@ -133,7 +150,22 @@ public sealed class LogService : Tm1Service
 
     private async IAsyncEnumerable<T> Tail<T>(Tm1Operation operation, TimeSpan every, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var request = Tm1Request.Get<JsonElement>(ODataPath.FunctionImport(operation.Import), null).Requires(operation.Capability());
+        await foreach (var entry in Tail<T>(operation, null, every, cancellationToken).ConfigureAwait(false))
+        {
+            yield return entry;
+        }
+    }
+
+    private async IAsyncEnumerable<T> Tail<T>(
+        Tm1Operation operation,
+        IReadOnlyDictionary<string, object?>? parameters,
+        TimeSpan every,
+        [EnumeratorCancellation] CancellationToken cancellationToken
+    )
+    {
+        var path = parameters is { Count: > 0 } ? ODataPath.FunctionImport(operation.Import, parameters) : ODataPath.FunctionImport(operation.Import);
+        var baseRequest = Tm1Request.Get<JsonElement>(path, null);
+        var request = parameters is { Count: > 0 } ? baseRequest.Requires(operation) : baseRequest.Requires(operation.Capability());
         var answer = await Session.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
         var link = ODataPath.Link(
             answer.TryGetProperty("value", out var value) && value.GetString() is { } delta
@@ -154,5 +186,21 @@ public sealed class LogService : Tm1Service
             }
             await Task.Delay(every, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static string UtcInstant(DateTimeOffset value)
+    {
+        var utc = value.ToUniversalTime();
+        var subSecond = utc.Ticks % TimeSpan.TicksPerSecond;
+        if (subSecond == 0)
+        {
+            return utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        }
+        var nanos = subSecond * 100;
+        var fraction =
+            (nanos % 1_000_000 == 0) ? (nanos / 1_000_000).ToString("D3", CultureInfo.InvariantCulture)
+            : (nanos % 1_000 == 0) ? (nanos / 1_000).ToString("D6", CultureInfo.InvariantCulture)
+            : nanos.ToString("D9", CultureInfo.InvariantCulture);
+        return $"{utc.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)}.{fraction}Z";
     }
 }

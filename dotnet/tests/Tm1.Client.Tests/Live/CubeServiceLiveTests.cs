@@ -100,6 +100,22 @@ public sealed class CubeServiceLiveTests : IAsyncLifetime
         await Cubes.ReleaseAsync(_cube);
     }
 
+    [Tm1Fact]
+    public async Task CollectsRuleStatsAndReadsMeasuresAndTimeDimensions()
+    {
+        if (!await ServerAssumptions.SupportsAsync(_tm1, Tm1Operations.CubeStartCollectingRuleStats))
+        {
+            return;
+        }
+        await Cubes.StartCollectingRuleStatsAsync(_cube);
+        await Cubes.FlushCollectedRuleStatsAsync(_cube);
+        await Cubes.StopCollectingRuleStatsAsync(_cube);
+
+        await Cubes.UpdateAsync(_cube, CubePatch.Builder().BindMeasuresDimension(LiveModel.Dim(Measure)).BindTimeDimension(LiveModel.Dim(Region)).Build());
+        Assert.Equal(Measure, (await Cubes.MeasuresDimensionAsync(_cube, ODataQuery.None().Select(Dimension.Fields.Name))).Name);
+        Assert.Equal(Region, (await Cubes.TimeDimensionAsync(_cube, ODataQuery.None().Select(Dimension.Fields.Name))).Name);
+    }
+
     private async Task<string?> Rules() => (await Cubes.GetAsync(_cube, ODataQuery.None().Select(Cube.Fields.Rules))).Rules;
 
     private static async Task<List<string?>> Names(IAsyncEnumerable<Dimension> dimensions) => await dimensions.Select(d => d.Name).ToListAsync();

@@ -12,6 +12,7 @@ import io.skipcheck.tm1.client.Tm1Operation;
 import io.skipcheck.tm1.client.Tm1Request;
 import io.skipcheck.tm1.client.model.Chore;
 import io.skipcheck.tm1.client.model.ChoreCreate;
+import io.skipcheck.tm1.client.model.ChoreExecuteResult;
 import io.skipcheck.tm1.client.model.ChorePatch;
 import io.skipcheck.tm1.client.model.ChoreTask;
 import io.skipcheck.tm1.client.model.ChoreTaskCreate;
@@ -207,6 +208,44 @@ public final class ChoreService {
 	@Tm1Endpoint("Action Chore/Execute")
 	public Mono<Void> execute(String name) {
 		return session.execute(action(Tm1Operations.CHORE_EXECUTE, name, Map.of()));
+	}
+
+	/**
+	 * {@code tm1.ExecuteWithReturn}: runs a saved chore and says how it ended. Needs
+	 * schema 12.5.0; on TM1 11, fails with {@code Tm1UnsupportedOperationException}
+	 * before sending a request.
+	 * @param name the chore's name
+	 * @param query what to expand of the result, such as {@code ErrorLogFile}
+	 * @return how it ended: {@code ChoreExecuteStatusCode}, and the error log's file if
+	 * it wrote one
+	 */
+	@Tm1Endpoint("Action Chore/ExecuteWithReturn")
+	@Tm1Endpoint("Navigation ChoreExecuteResult/ErrorLogFile")
+	public Mono<ChoreExecuteResult> executeWithReturn(String name, ODataQuery query) {
+		Tm1Operation operation = Tm1Operations.CHORE_EXECUTE_WITH_RETURN;
+		return session.execute(Tm1Request.post(chore(name).action(operation.name()), Map.of(), ChoreExecuteResult.class)
+			.withQuery(query)
+			.requires(operation.capability()));
+	}
+
+	/**
+	 * {@code ExecuteChoreWithReturn}: runs a chore definition that needn't be saved, and
+	 * says how it ended. Needs schema 12.5.0; on TM1 11, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param definition the chore to run (transient or referencing an existing chore)
+	 * @param query what to expand of the result, such as {@code ErrorLogFile}
+	 * @return how it ended: {@code ChoreExecuteStatusCode}, and the error log's file if
+	 * it wrote one
+	 */
+	@Tm1Endpoint("ActionImport ExecuteChoreWithReturn")
+	@Tm1Endpoint("Navigation ChoreExecuteResult/ErrorLogFile")
+	public Mono<ChoreExecuteResult> executeWithReturn(ChoreCreate definition, ODataQuery query) {
+		Tm1Operation operation = Tm1Operations.EXECUTE_CHORE_WITH_RETURN;
+		return session.execute(Tm1Request
+			.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
+					Map.of("Chore", Objects.requireNonNull(definition, "definition")), ChoreExecuteResult.class)
+			.withQuery(query)
+			.requires(operation.capability()));
 	}
 
 	/**

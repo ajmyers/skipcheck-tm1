@@ -438,6 +438,198 @@
 			"result" : null
 		},
 		{
+			"id" : "ChoreServiceTest#executeWithReturnFailsFastAgainstTm1V11#1",
+			"service" : "chores",
+			"method" : "executeWithReturn",
+			"params" : [
+				"name",
+				"query"
+			],
+			"args" : [
+				"Nightly",
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "ChoreServiceTest#executeWithReturnFailsFastAgainstTm1V11#2",
+			"service" : "chores",
+			"method" : "executeWithReturn",
+			"params" : [
+				"definition",
+				"query"
+			],
+			"args" : [
+				{
+					"$patch" : "ChoreCreate",
+					"json" : {
+						"Name" : "Transient"
+					}
+				},
+				{
+					"$query" : { }
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "ChoreServiceTest#executesAChoreWithReturnOnTm1V12#1",
+			"service" : "chores",
+			"method" : "executeWithReturn",
+			"params" : [
+				"name",
+				"query"
+			],
+			"args" : [
+				"Nightly",
+				{
+					"$query" : {
+						"expand" : {
+							"ErrorLogFile" : { }
+						}
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Chores('Nightly')/tm1.ExecuteWithReturn?$expand=ErrorLogFile",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"ChoreExecuteStatusCode" : "CompletedSuccessfully"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "ChoreExecuteResult",
+				"json" : {
+					"ChoreExecuteStatusCode" : "CompletedSuccessfully"
+				}
+			}
+		},
+		{
+			"id" : "ChoreServiceTest#executesAChoreWithReturnOnTm1V12#2",
+			"service" : "chores",
+			"method" : "executeWithReturn",
+			"params" : [
+				"definition",
+				"query"
+			],
+			"args" : [
+				{
+					"$patch" : "ChoreCreate",
+					"json" : {
+						"Name" : "Transient",
+						"Tasks" : [
+							{
+								"Process@odata.bind" : "Processes('Load')",
+								"Parameters" : [
+									{
+										"Name" : "pVersion",
+										"Value" : "Actual"
+									},
+									{
+										"Name" : "pYear",
+										"Value" : 2026
+									}
+								]
+							}
+						]
+					}
+				},
+				{
+					"$query" : {
+						"expand" : {
+							"ErrorLogFile" : { }
+						}
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "ExecuteChoreWithReturn?$expand=ErrorLogFile",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Chore" : {
+								"Name" : "Transient",
+								"Tasks" : [
+									{
+										"Process@odata.bind" : "Processes('Load')",
+										"Parameters" : [
+											{
+												"Name" : "pVersion",
+												"Value" : "Actual"
+											},
+											{
+												"Name" : "pYear",
+												"Value" : 2026
+											}
+										]
+									}
+								]
+							}
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"ChoreExecuteStatusCode" : "Aborted",
+							"ErrorLogFile" : {
+								"Filename" : "tm1choreerror.log"
+							}
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "ChoreExecuteResult",
+				"json" : {
+					"ChoreExecuteStatusCode" : "Aborted",
+					"ErrorLogFile" : {
+						"Filename" : "tm1choreerror.log"
+					}
+				}
+			}
+		},
+		{
 			"id" : "ChoreServiceTest#getsAChoreWithItsTasksAndProcesses#1",
 			"service" : "chores",
 			"method" : "get",

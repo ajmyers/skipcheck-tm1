@@ -24,6 +24,7 @@ import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
 import io.skipcheck.tm1.client.model.CheckFeedersSelection;
 import io.skipcheck.tm1.client.model.Tm1Operations;
+import io.skipcheck.tm1.client.odata.ODataLiterals;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.service.cube.CubeService;
@@ -259,6 +260,67 @@ class Tm1SessionCapabilitiesTest {
 			.requires(Tm1Capability.boundOperation("tm1.Cube", "tm1.CheckFeeders"));
 		assertThat(request.operation()).isEmpty();
 		StepVerifier.create(tm1.session().stream(request)).expectError(Tm1BadRequestException.class).verify();
+	}
+
+	@Test
+	void checksFunctionParametersInDirectCallsAndBatches() {
+		String withStart = "GET TailTransactionLog(StartTime=2026-01-02T03%3A04%3A05Z)";
+		ODataPath startPath = ODataPath.functionImport("TailTransactionLog",
+				Map.of("StartTime", new ODataLiterals.Raw("2026-01-02T03:04:05Z")));
+		Tm1Request<JsonNode> unsupported = Tm1Request.get(startPath, ODataQuery.none(), JsonNode.class)
+			.requires(Tm1Operations.TAIL_TRANSACTION_LOG);
+		Tm1Request<JsonNode> bare = Tm1Request
+			.get(ODataPath.functionImport("TailTransactionLog", Map.of()), ODataQuery.none(), JsonNode.class)
+			.requires(Tm1Operations.TAIL_TRANSACTION_LOG);
+
+		StepVerifier.create(tm1.session().execute(unsupported))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1UnsupportedOperationException.class,
+					u -> assertThat(u.missing()).isEqualTo("parameter StartTime of operation TailTransactionLog")))
+			.verify();
+		assertThat(tm1.requests(withStart)).isEmpty();
+
+		tm1.on("POST $batch", r -> Mono.just(FakeTm1.json(200,
+				"{\"responses\":[{\"id\":\"1\",\"status\":200,\"body\":{}},{\"id\":\"2\",\"status\":200,\"body\":{}}]}")));
+		Tm1SessionBatch batch = tm1.session().batch();
+		Mono<JsonNode> refused = batch.session().execute(unsupported);
+		Mono<JsonNode> sent = batch.session().execute(bare);
+		StepVerifier.create(batch.run()).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(refused).expectError(Tm1UnsupportedOperationException.class).verify(Duration.ofSeconds(5));
+		StepVerifier.create(sent).expectNextCount(1).verifyComplete();
+		assertThat(tm1.requests("POST $batch")).singleElement()
+			.satisfies(body -> assertThat(new String(ConformanceTm1.body(body).block(), StandardCharsets.UTF_8))
+				.contains("TailTransactionLog()")
+				.doesNotContain("StartTime"));
+
+		tm1.on(METADATA, r -> Mono.just(xml(MetadataSnapshot.text("12.6.0").orElseThrow())));
+		tm1.on(withStart, r -> Mono.just(FakeTm1.json(200, "{}")));
+		StepVerifier.create(tm1.session().execute(unsupported)).expectNextCount(1).verifyComplete();
+		assertThat(tm1.requests(withStart)).hasSize(1);
+	}
+
+	@Test
+	void checksFunctionParametersWithQuotedValuesAndTrailingSegments() {
+		Map<String, Object> params = new LinkedHashMap<>();
+		params.put("Label", new ODataLiterals.Raw("'a,b=c''d'"));
+		params.put("StartTime", new ODataLiterals.Raw("2026-01-02T03:04:05Z"));
+		Tm1Request<JsonNode> withTrailing = Tm1Request
+			.get(ODataPath.functionImport("TailTransactionLog", params).nav("Entries"), ODataQuery.none(),
+					JsonNode.class)
+			.requires(Tm1Operations.TAIL_TRANSACTION_LOG);
+		StepVerifier.create(tm1.session().execute(withTrailing))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1UnsupportedOperationException.class,
+					u -> assertThat(u.missing()).isEqualTo("parameter StartTime of operation TailTransactionLog")))
+			.verify();
+
+		ODataPath quotedPath = ODataPath
+			.functionImport("TailTransactionLog", Map.of("Label", new ODataLiterals.Raw("'StartTime=1'")))
+			.nav("Entries");
+		String quotedOnlyKey = "GET " + quotedPath;
+		tm1.on(quotedOnlyKey, r -> Mono.just(FakeTm1.json(200, "{}")));
+		Tm1Request<JsonNode> quotedOnly = Tm1Request.get(quotedPath, ODataQuery.none(), JsonNode.class)
+			.requires(Tm1Operations.TAIL_TRANSACTION_LOG);
+		StepVerifier.create(tm1.session().execute(quotedOnly)).expectNextCount(1).verifyComplete();
+		assertThat(tm1.requests(quotedOnlyKey)).hasSize(1);
 	}
 
 	private static final String CHECK_FEEDERS = "POST Cubes('Sales')/tm1.CheckFeeders";

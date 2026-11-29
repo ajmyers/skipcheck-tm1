@@ -189,8 +189,7 @@ export class Tm1Request<T> {
    * or after it with `@odata.bind`) is checked against the server's own `$metadata`, and one the
    * server lacks fails the call with `Tm1UnsupportedOperationException` without calling the server,
    * unless {@link withParameterDefault} says what leaving it out means and the body sends just that,
-   * in which case it's left out. Only an action's body is checked; a function's parameters are in
-   * its path. */
+   * in which case it's left out. A function's parameters are checked from its path segment. */
   requires(needed: Tm1Capability | Tm1Operation): Tm1Request<T> {
     if (!needed) throw new TypeError("capability is required");
     if (needed instanceof Tm1Operation) return this.copy({ requirement: needed.capability(), operation: needed });

@@ -2,7 +2,7 @@
 
 import { AuditLogEntry, ErrorLogFile, MessageLogEntry, Tm1Operations, TransactionLogEntry } from "../../generated/index.js";
 import { Json, type Tm1Model } from "../../model.js";
-import { ODataPath, ODataQuery } from "../../odata/index.js";
+import { ODataLiterals, ODataPath, ODataQuery } from "../../odata/index.js";
 import type { Tm1Operation } from "../../operation.js";
 import { Tm1Request } from "../../request.js";
 import type { Tm1CallOptions } from "../../session/session.js";
@@ -114,8 +114,17 @@ export class LogService extends Tm1Service {
 
   /** Follows the transaction log, as {@link tailMessageLog} does the message log. Built on
    * `TailTransactionLog()` (schema 11.3.0). */
-  tailTransactionLog(every: number, options?: Tm1CallOptions): Tm1Stream<TransactionLogEntry> {
-    return this.tail(Tm1Operations.TailTransactionLog, TransactionLogEntry, every, options);
+  tailTransactionLog(every: number, options?: Tm1CallOptions): Tm1Stream<TransactionLogEntry>;
+  /** Follows the transaction log starting from `startTime` (UTC). The `StartTime` parameter was
+   * added in TM1 12; on TM1 11, fails with `Tm1UnsupportedOperationException` before sending a
+   * request. */
+  tailTransactionLog(every: number, startTime: string | Date, options?: Tm1CallOptions): Tm1Stream<TransactionLogEntry>;
+  tailTransactionLog(every: number, startTimeOrOptions?: string | Date | Tm1CallOptions, maybeOptions?: Tm1CallOptions): Tm1Stream<TransactionLogEntry> {
+    if (typeof startTimeOrOptions === "string" || startTimeOrOptions instanceof Date) {
+      const parameters = new Map<string, unknown>([["StartTime", new ODataLiterals.Raw(utcInstant(startTimeOrOptions))]]);
+      return this.tail(Tm1Operations.TailTransactionLog, TransactionLogEntry, every, maybeOptions, parameters);
+    }
+    return this.tail(Tm1Operations.TailTransactionLog, TransactionLogEntry, every, startTimeOrOptions);
   }
 
   /** Follows the audit log, as {@link tailMessageLog} does the message log. Built on
@@ -142,11 +151,18 @@ export class LogService extends Tm1Service {
     return text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text;
   }
 
-  private tail<T>(operation: Tm1Operation, type: Tm1Model<T>, every: number, options: Tm1CallOptions | undefined): Tm1Stream<T> {
+  private tail<T>(
+    operation: Tm1Operation,
+    type: Tm1Model<T>,
+    every: number,
+    options: Tm1CallOptions | undefined,
+    parameters?: Map<string, unknown>,
+  ): Tm1Stream<T> {
     if (typeof required(every, "every") !== "number" || !(every >= 0)) throw new RangeError("every is milliseconds, 0 or more: " + String(every));
     const session = this.session;
     return Tm1Stream.from(async function* () {
-      const request = Tm1Request.get(ODataPath.functionImport(importName(operation), {}), ODataQuery.none(), Json).requires(operation.capability());
+      const base = Tm1Request.get(ODataPath.functionImport(importName(operation), parameters ?? {}), ODataQuery.none(), Json);
+      const request = parameters && parameters.size > 0 ? base.requires(operation) : base.requires(operation.capability());
       const answer = (await session.execute(request, options)) as { value?: unknown } | undefined;
       const link = ODataPath.link(typeof answer?.value === "string" ? answer.value : "");
       let seen = 0;
@@ -166,4 +182,37 @@ export class LogService extends Tm1Service {
 
 function importName(operation: Tm1Operation): string {
   return required(operation.importName, operation.name);
+}
+
+/** An instant as Java's `Instant.toString` writes it: UTC with seconds and optional 3/6/9-digit fraction. */
+function utcInstant(value: string | Date): string {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) throw new RangeError("Not a valid Date");
+    return value.toISOString().replace(/\.000Z$/, "Z");
+  }
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/i.exec(value);
+  if (!m) throw new RangeError("Not an ISO-8601 date-time with offset: " + String(value));
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  const second = Number(m[6]);
+  const offSign = m[8]!.toUpperCase() === "Z" ? 0 : m[8]![0] === "-" ? -1 : 1;
+  const offHours = offSign === 0 ? 0 : Number(m[8]!.slice(1, 3));
+  const offMinutes = offSign === 0 ? 0 : Number(m[8]!.slice(4, 6));
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 || offHours > 23 || offMinutes > 59) {
+    throw new RangeError("Not a valid ISO-8601 date-time: " + String(value));
+  }
+  const localMs = Date.UTC(year, month - 1, day, hour, minute, second);
+  const check = new Date(localMs);
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+    throw new RangeError("Not a valid ISO-8601 date-time: " + String(value));
+  }
+  const utc = new Date(localMs - offSign * (offHours * 60 + offMinutes) * 60_000);
+  const base = utc.toISOString().slice(0, 19);
+  const trimmed = (m[7] ?? "").replace(/0+$/, "");
+  if (!trimmed) return base + "Z";
+  const width = trimmed.length <= 3 ? 3 : trimmed.length <= 6 ? 6 : 9;
+  return `${base}.${trimmed.padEnd(width, "0")}Z`;
 }

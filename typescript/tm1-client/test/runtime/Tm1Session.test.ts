@@ -7,6 +7,7 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   Json,
+  ODataLiterals,
   ODataPath,
   ODataQuery,
   Tm1ApiException,
@@ -1543,6 +1544,57 @@ describe("Tm1Session capabilities", () => {
     const request = checkFeeders("Both").requires(Tm1Capability.boundOperation("tm1.Cube", "tm1.CheckFeeders"));
     expect(request.operation()).toBeUndefined();
     expect(await failure(tm1.session().stream(request).toArray())).toBeInstanceOf(Tm1BadRequestException);
+  });
+
+  it("checks function parameters in direct calls and batches", async () => {
+    const startPath = ODataPath.functionImport("TailTransactionLog", new Map([["StartTime", new ODataLiterals.Raw("2026-01-02T03:04:05Z")]]));
+    const withStart = "GET " + startPath.toString();
+    const unsupported = Tm1Request.get(startPath, ODataQuery.none(), Json).requires(Tm1Operations.TailTransactionLog);
+    const bare = Tm1Request.get(ODataPath.functionImport("TailTransactionLog"), ODataQuery.none(), Json).requires(Tm1Operations.TailTransactionLog);
+
+    const tm1 = scripted()
+      .on("POST $batch", () => ScriptedTm1.json(200, '{"responses":[{"id":"1","status":200,"body":{}},{"id":"2","status":200,"body":{}}]}'))
+      .on(withStart, () => ScriptedTm1.json(200, "{}"));
+    const e = await failure(tm1.session().execute(unsupported));
+    expect(e).toBeInstanceOf(Tm1UnsupportedOperationException);
+    expect((e as Tm1UnsupportedOperationException).missing).toBe("parameter StartTime of operation TailTransactionLog");
+    expect(tm1.requests(withStart)).toHaveLength(0);
+
+    const batch = tm1.session().batch();
+    const refused = batch.session.execute(unsupported);
+    const sent = batch.session.execute(bare);
+    await batch.run();
+    expect(await Promise.race([failure(refused), settle().then(() => "still waiting")])).toBeInstanceOf(Tm1UnsupportedOperationException);
+    expect(await sent).toEqual({});
+    const batches = tm1.requests("POST $batch");
+    expect(batches).toHaveLength(1);
+    expect(batches[0]!.text).toContain("TailTransactionLog()");
+    expect(batches[0]!.text).not.toContain("StartTime");
+
+    const unchecked = tm1.session((b) => b.checkCapabilities(false));
+    expect(await unchecked.execute(unsupported)).toEqual({});
+    expect(tm1.requests(withStart)).toHaveLength(1);
+  });
+
+  it("checks function parameters with quoted values and trailing segments", async () => {
+    const trailingPath = ODataPath.functionImport(
+      "TailTransactionLog",
+      new Map<string, unknown>([
+        ["Label", new ODataLiterals.Raw("'a,b=c''d'")],
+        ["StartTime", new ODataLiterals.Raw("2026-01-02T03:04:05Z")],
+      ]),
+    ).nav("Entries");
+    const quotedPath = ODataPath.functionImport("TailTransactionLog", new Map([["Label", new ODataLiterals.Raw("'StartTime=1'")]])).nav("Entries");
+    const quotedOnlyKey = "GET " + quotedPath.toString();
+    const tm1 = scripted().on(quotedOnlyKey, () => ScriptedTm1.json(200, "{}"));
+    const withTrailing = Tm1Request.get(trailingPath, ODataQuery.none(), Json).requires(Tm1Operations.TailTransactionLog);
+    const e = await failure(tm1.session().execute(withTrailing));
+    expect(e).toBeInstanceOf(Tm1UnsupportedOperationException);
+    expect((e as Tm1UnsupportedOperationException).missing).toBe("parameter StartTime of operation TailTransactionLog");
+
+    const quotedOnly = Tm1Request.get(quotedPath, ODataQuery.none(), Json).requires(Tm1Operations.TailTransactionLog);
+    expect(await tm1.session().execute(quotedOnly)).toEqual({});
+    expect(tm1.requests(quotedOnlyKey)).toHaveLength(1);
   });
 
   it("sends every parameter the server defines", async () => {

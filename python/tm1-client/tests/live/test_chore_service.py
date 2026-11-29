@@ -18,9 +18,11 @@ from skipcheck_tm1 import (
     Tm1Error,
     Tm1PreconditionFailedError,
 )
+from skipcheck_tm1._generated.operations import Tm1Operations
 from skipcheck_tm1.model import (
     Chore,
     ChoreCreate,
+    ChoreExecuteStatusCode,
     ChoreExecutionMode,
     ChorePatch,
     ChoreTask,
@@ -31,6 +33,7 @@ from skipcheck_tm1.model import (
 
 from .conftest import CONFIGURED, REASON
 from .support import (
+    assume_supports,
     process_definition,
 )
 
@@ -138,3 +141,25 @@ def test_activates_by_patch_or_the_deprecated_actions(tm1: Tm1Client, chores: Ch
 def test_runs_the_chore_now(tm1: Tm1Client, chores: Chores) -> None:
     tm1.chores.execute(chores.chore)
     assert tm1.api.dimensions["marker_" + chores.id].get().name == "marker_" + chores.id
+
+
+def test_runs_the_chore_with_return(tm1: Tm1Client, chores: Chores) -> None:
+    assume_supports(tm1, Tm1Operations.CHORE_EXECUTE_WITH_RETURN)
+    saved = tm1.chores.execute_with_return(chores.chore, ODataQuery.none().expand("ErrorLogFile"))
+    assert saved.chore_execute_status_code == ChoreExecuteStatusCode.COMPLETED_SUCCESSFULLY
+    assert tm1.api.dimensions["marker_" + chores.id].get().name == "marker_" + chores.id
+
+    transient = tm1.chores.execute_with_return(
+        ChoreCreate.builder()
+        .name("tm1py_transient_" + chores.id)
+        .start_time(datetime(2026, 1, 1, 2, 0, tzinfo=UTC))
+        .dst_sensitive(False)
+        .active(False)
+        .execution_mode(ChoreExecutionMode.SINGLE_COMMIT)
+        .frequency(timedelta(days=1))
+        .tasks([chores.task("second_" + chores.id)])
+        .build(),
+        ODataQuery.none().expand("ErrorLogFile"),
+    )
+    assert transient.chore_execute_status_code == ChoreExecuteStatusCode.COMPLETED_SUCCESSFULLY
+    assert tm1.api.dimensions["second_" + chores.id].get().name == "second_" + chores.id

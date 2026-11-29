@@ -738,6 +738,28 @@
 			]
 		},
 		{
+			"id" : "LogServiceTest#tailTransactionLogStartTimeFailsFastAgainstTm1V11#1",
+			"service" : "logs",
+			"method" : "tailTransactionLog",
+			"params" : [
+				"every",
+				"startTime"
+			],
+			"args" : [
+				{
+					"$duration" : "PT0S"
+				},
+				{
+					"$dateTime" : "2026-01-02T03:04:05Z"
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
 			"id" : "LogServiceTest#tailsTheMessageLogSkippingWhatItHasEmitted#1",
 			"service" : "logs",
 			"method" : "tailMessageLog",
@@ -1008,6 +1030,162 @@
 					"json" : {
 						"ID" : 1,
 						"ObjectName" : "Region"
+					}
+				}
+			]
+		},
+		{
+			"id" : "LogServiceTest#tailsTheTransactionLogFromAStartTimeOnTm1V12#1",
+			"service" : "logs",
+			"method" : "tailTransactionLog",
+			"params" : [
+				"every",
+				"startTime"
+			],
+			"args" : [
+				{
+					"$duration" : "PT0S"
+				},
+				{
+					"$dateTime" : "2026-01-02T03:04:05Z"
+				}
+			],
+			"take" : 1,
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "TailTransactionLog(StartTime=2026-01-02T03%3A04%3A05Z)",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : "TransactionLogEntries/!delta('1')"
+						}
+					}
+				},
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "TransactionLogEntries/!delta('1')",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"ID" : 0,
+									"Cube" : "Sales",
+									"NewValue" : 1
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "TransactionLogEntry",
+					"json" : {
+						"ID" : 0,
+						"Cube" : "Sales",
+						"NewValue" : 1
+					}
+				}
+			]
+		},
+		{
+			"id" : "LogServiceTest#tailsTheTransactionLogFromAStartTimeOnTm1V12#2",
+			"service" : "logs",
+			"method" : "tailTransactionLog",
+			"params" : [
+				"every",
+				"startTime"
+			],
+			"args" : [
+				{
+					"$duration" : "PT0S"
+				},
+				{
+					"$dateTime" : "2026-01-02T05:04:05+02:00"
+				}
+			],
+			"take" : 1,
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "TailTransactionLog(StartTime=2026-01-02T03%3A04%3A05Z)",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : "TransactionLogEntries/!delta('2')"
+						}
+					}
+				},
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "TransactionLogEntries/!delta('2')",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"ID" : 0,
+									"Cube" : "Sales",
+									"NewValue" : 2
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "TransactionLogEntry",
+					"json" : {
+						"ID" : 0,
+						"Cube" : "Sales",
+						"NewValue" : 2
 					}
 				}
 			]

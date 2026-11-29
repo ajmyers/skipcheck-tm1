@@ -173,8 +173,8 @@ public sealed record Tm1Request<T>
     /// <c>@odata.bind</c>) is checked against the server's own <c>$metadata</c>, and one the server
     /// lacks fails the call with <see cref="Errors.Tm1UnsupportedOperationException"/> without calling
     /// the server, unless <see cref="WithParameterDefault"/> says what leaving it out means and the body
-    /// sends just that, in which case it's left out. Only an action's body is checked; a function's
-    /// parameters are in its path.</summary>
+    /// sends just that, in which case it's left out. A function's parameters are checked from its
+    /// path segment.</summary>
     public Tm1Request<T> Requires(Tm1Operation operation)
     {
         ArgumentNullException.ThrowIfNull(operation);

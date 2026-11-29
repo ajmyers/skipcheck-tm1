@@ -5,6 +5,7 @@ package io.skipcheck.tm1.client.service.server;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import io.skipcheck.tm1.client.conformance.Conformance;
 import io.skipcheck.tm1.client.conformance.ConformanceTm1;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.AuditLogEntry;
 import io.skipcheck.tm1.client.model.ErrorLogFile;
 import io.skipcheck.tm1.client.model.LogLevel;
@@ -170,6 +172,37 @@ class LogServiceTest {
 		tm1().json("{\"value\":[{\"ID\":0,\"ObjectName\":\"Sales\"},{\"ID\":1,\"ObjectName\":\"Region\"}]}");
 		List<AuditLogEntry> audits = conformance.take(2, "logs", "tailAuditLog", Duration.ZERO);
 		assertThat(audits).extracting(AuditLogEntry::objectName).containsExactly("Sales", "Region");
+	}
+
+	@Test
+	void tailsTheTransactionLogFromAStartTimeOnTm1V12() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		tm1().json("{\"value\":\"TransactionLogEntries/!delta('1')\"}");
+		tm1().json("{\"value\":[{\"ID\":0,\"Cube\":\"Sales\",\"NewValue\":1}]}");
+		List<TransactionLogEntry> utc = conformance.take(1, "logs", "tailTransactionLog", Duration.ZERO,
+				OffsetDateTime.parse("2026-01-02T03:04:05Z"));
+		assertThat(utc).extracting(TransactionLogEntry::cube).containsExactly("Sales");
+		assertThat(tm1().requests()).extracting(ConformanceTm1.Recorded::key)
+			.containsExactly("GET TailTransactionLog(StartTime=2026-01-02T03%3A04%3A05Z)",
+					"GET TransactionLogEntries/!delta('1')");
+
+		tm1().json("{\"value\":\"TransactionLogEntries/!delta('2')\"}");
+		tm1().json("{\"value\":[{\"ID\":0,\"Cube\":\"Sales\",\"NewValue\":2}]}");
+		conformance.take(1, "logs", "tailTransactionLog", Duration.ZERO,
+				OffsetDateTime.parse("2026-01-02T05:04:05+02:00"));
+		assertThat(tm1().requests()).extracting(ConformanceTm1.Recorded::key)
+			.containsExactly("GET TailTransactionLog(StartTime=2026-01-02T03%3A04%3A05Z)",
+					"GET TransactionLogEntries/!delta('1')",
+					"GET TailTransactionLog(StartTime=2026-01-02T03%3A04%3A05Z)",
+					"GET TransactionLogEntries/!delta('2')");
+	}
+
+	@Test
+	void tailTransactionLogStartTimeFailsFastAgainstTm1V11() {
+		assertThat(conformance.fail("logs", "tailTransactionLog", Duration.ZERO,
+				OffsetDateTime.parse("2026-01-02T03:04:05Z")))
+			.isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(tm1().requests()).isEmpty();
 	}
 
 	@Test

@@ -1671,6 +1671,67 @@ public class Tm1SessionCapabilitiesTest
     }
 
     [Fact]
+    public async Task ChecksFunctionParametersInDirectCallsAndBatches()
+    {
+        var startPath = ODataPath.FunctionImport(
+            "TailTransactionLog",
+            new Dictionary<string, object?> { ["StartTime"] = new ODataLiterals.Raw("2026-01-02T03:04:05Z") }
+        );
+        var withStart = $"GET {startPath}";
+        var unsupported = Tm1Request.Get<JsonElement>(startPath).Requires(Model.Tm1Operations.TailTransactionLog);
+        var bare = Tm1Request.Get<JsonElement>(ODataPath.FunctionImport("TailTransactionLog")).Requires(Model.Tm1Operations.TailTransactionLog);
+
+        var error = await Assert.ThrowsAsync<Tm1UnsupportedOperationException>(() => _tm1.Session().ExecuteAsync(unsupported));
+        Assert.Equal("parameter StartTime of operation TailTransactionLog", error.Missing);
+        Assert.Empty(_tm1.Requests(withStart));
+
+        _tm1.On("POST $batch", _ =>
+            ScriptedTm1.Json(200, "{\"responses\":[{\"id\":\"1\",\"status\":200,\"body\":{}},{\"id\":\"2\",\"status\":200,\"body\":{}}]}")
+        );
+        var batch = _tm1.Session().Batch();
+        var refused = batch.Session.ExecuteAsync(unsupported);
+        var sent = batch.Session.ExecuteAsync(bare);
+        await batch.RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<Tm1UnsupportedOperationException>(() => refused.WaitAsync(TimeSpan.FromSeconds(5)));
+        await sent.WaitAsync(TimeSpan.FromSeconds(5));
+        var batchBody = Assert.Single(_tm1.Requests("POST $batch")).Text;
+        Assert.Contains("TailTransactionLog()", batchBody);
+        Assert.DoesNotContain("StartTime", batchBody);
+
+        _tm1.On(withStart, _ => ScriptedTm1.Json(200, "{}"));
+        await using var uncheckedSession = _tm1.Session(b => b.CheckCapabilities(false));
+        await uncheckedSession.ExecuteAsync(unsupported);
+        Assert.Single(_tm1.Requests(withStart));
+    }
+
+    [Fact]
+    public async Task ChecksFunctionParametersWithQuotedValuesAndTrailingSegments()
+    {
+        var trailingPath = ODataPath
+            .FunctionImport(
+                "TailTransactionLog",
+                new Dictionary<string, object?>
+                {
+                    ["Label"] = new ODataLiterals.Raw("'a,b=c''d'"),
+                    ["StartTime"] = new ODataLiterals.Raw("2026-01-02T03:04:05Z"),
+                }
+            )
+            .Nav("Entries");
+        var withTrailing = Tm1Request.Get<JsonElement>(trailingPath).Requires(Model.Tm1Operations.TailTransactionLog);
+        var error = await Assert.ThrowsAsync<Tm1UnsupportedOperationException>(() => _tm1.Session().ExecuteAsync(withTrailing));
+        Assert.Equal("parameter StartTime of operation TailTransactionLog", error.Missing);
+
+        var quotedPath = ODataPath
+            .FunctionImport("TailTransactionLog", new Dictionary<string, object?> { ["Label"] = new ODataLiterals.Raw("'StartTime=1'") })
+            .Nav("Entries");
+        var quotedOnlyKey = $"GET {quotedPath}";
+        _tm1.On(quotedOnlyKey, _ => ScriptedTm1.Json(200, "{}"));
+        var quotedOnly = Tm1Request.Get<JsonElement>(quotedPath).Requires(Model.Tm1Operations.TailTransactionLog);
+        await _tm1.Session().ExecuteAsync(quotedOnly);
+        Assert.Single(_tm1.Requests(quotedOnlyKey));
+    }
+
+    [Fact]
     public async Task SendsEveryParameterTheServerDefines()
     {
         _tm1.On(CheckFeedersKey, _ => ScriptedTm1.Json(200, "{\"value\":[]}"));

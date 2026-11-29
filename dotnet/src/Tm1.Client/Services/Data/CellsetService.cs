@@ -14,7 +14,7 @@ namespace Skipcheck.Tm1.Client.Services;
 
 /// <summary>Cellsets: the server-side results of an MDX query or a view, with their axes and cells.
 /// <para>A cellset lives on the server until it's deleted, or the session ends; one that isn't deleted
-/// holds the server's memory. The 1:1 methods (<see cref="ExecuteAsync"/>, <see cref="CellsAsync"/>,
+/// holds the server's memory. The 1:1 methods (<see cref="ExecuteAsync(string, ODataQuery?, CancellationToken)"/>, <see cref="CellsAsync"/>,
 /// <see cref="PartitionAsync"/>, <see cref="DeleteAsync"/>) leave that to the caller.
 /// <see cref="StreamAsync{R}"/> does it all: runs the query, pages the cells in order, and deletes the
 /// cellset however the enumeration ends.</para>
@@ -71,6 +71,23 @@ public sealed class CellsetService : Tm1Service
         return Session.ExecuteAsync(request, cancellationToken);
     }
 
+    /// <summary><c>ExecuteMDX</c> with <c>Context</c>: runs a templated MDX query with the context
+    /// used to render it. The <c>Context</c> parameter needs schema 12.5.0; on TM1 11, fails with
+    /// <c>Tm1UnsupportedOperationException</c> before sending a request.</summary>
+    [Tm1Endpoint("ActionImport ExecuteMDX")]
+    public Task<Cellset> ExecuteAsync(
+        string mdx,
+        IReadOnlyDictionary<string, object?> context,
+        ODataQuery? query = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var operation = Tm1Operations.ExecuteMdx;
+        var body = new Dictionary<string, object?> { ["MDX"] = Require(mdx, nameof(mdx)), ["Context"] = Require(context, nameof(context)) };
+        var request = Tm1Request.Post<Cellset>(ODataPath.Of(operation.Import), body).WithQuery(query).Requires(operation);
+        return Session.ExecuteAsync(request, cancellationToken);
+    }
+
     /// <summary><c>ExecuteMDXStatement</c>: runs an MDX statement for its effect, keeping no cellset.
     /// Needs schema 11.8.20. TM1 (11.8) runs a <c>SELECT</c> and returns nothing, and rejects
     /// <c>CREATE SET</c> as a syntax error (code 501).</summary>
@@ -97,6 +114,25 @@ public sealed class CellsetService : Tm1Service
             .Key(Require(view, nameof(view)))
             .Action(Tm1Operations.NativeViewExecute.Name);
         return Session.ExecuteAsync(Tm1Request.Post<Cellset>(path, new Dictionary<string, object?>()).WithQuery(query), cancellationToken);
+    }
+
+    /// <summary><c>tm1.Execute</c> on a templated MDX view, with <c>Context</c> used to render its
+    /// MDX. The <c>Context</c> parameter needs schema 12.5.0; on TM1 11, fails with
+    /// <c>Tm1UnsupportedOperationException</c> before sending a request.</summary>
+    [Tm1Endpoint("Action MDXView/Execute")]
+    public Task<Cellset> ExecuteViewAsync(
+        string cube,
+        ViewScope scope,
+        string view,
+        IReadOnlyDictionary<string, object?> context,
+        ODataQuery? query = null,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var operation = Tm1Operations.MdxViewExecute;
+        var path = ODataPath.Of("Cubes").Key(Require(cube, nameof(cube))).Nav(scope.Navigation()).Key(Require(view, nameof(view))).Action(operation.Name);
+        var body = new Dictionary<string, object?> { ["Context"] = Require(context, nameof(context)) };
+        return Session.ExecuteAsync(Tm1Request.Post<Cellset>(path, body).WithQuery(query).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>GET Cellsets</c>, streamed. TM1 (11.8) lists none, though each cellset reads by its

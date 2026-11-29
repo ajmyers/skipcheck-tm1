@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect } from "vitest";
 import {
   Chore,
   ChoreCreate,
+  ChoreExecuteStatusCode,
   ChorePatch,
   ChoreTask,
   ChoreTaskCreate,
@@ -15,10 +16,12 @@ import {
   ProcessParameterPatch,
   Tm1Duration,
   Tm1Exception,
+  Tm1Operations,
   Tm1PreconditionFailedException,
   type Tm1Client,
 } from "../../src/index.js";
 import { Live, liveReason, tm1Test } from "./live.js";
+import { lacks } from "./server-assumptions.js";
 
 /** ChoreService against a real TM1, with a process that creates the dimension its pName parameter
  * names: the Java client's `ChoreServiceTm1Test`. */
@@ -133,5 +136,28 @@ describe("ChoreService on TM1" + liveReason, () => {
     await tm1.chores.execute(chore);
     const dimension = await tm1.dimensions.get("marker-" + id);
     expect(dimension.Name).toBe("marker-" + id);
+  });
+
+  tm1Test("runs the chore with return", async (context) => {
+    const why = await lacks(tm1, Tm1Operations.ChoreExecuteWithReturn);
+    if (why) return context.skip(why);
+    const saved = await tm1.chores.executeWithReturn(chore, ODataQuery.none().expand("ErrorLogFile"));
+    expect(saved.ChoreExecuteStatusCode).toBe(ChoreExecuteStatusCode.CompletedSuccessfully);
+    expect((await tm1.dimensions.get("marker-" + id)).Name).toBe("marker-" + id);
+
+    const transient = await tm1.chores.executeWithReturn(
+      ChoreCreate.builder()
+        .name("tm1ts_transient_" + id)
+        .startTime("2026-01-01T02:00:00Z")
+        .dstSensitive(false)
+        .active(false)
+        .executionMode("SingleCommit")
+        .frequency("PT24H")
+        .tasks([task("second-" + id)])
+        .build(),
+      ODataQuery.none().expand("ErrorLogFile"),
+    );
+    expect(transient.ChoreExecuteStatusCode).toBe(ChoreExecuteStatusCode.CompletedSuccessfully);
+    expect((await tm1.dimensions.get("second-" + id)).Name).toBe("second-" + id);
   });
 });

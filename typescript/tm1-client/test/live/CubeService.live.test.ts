@@ -124,4 +124,16 @@ describe("CubeService on TM1" + liveReason, () => {
     await tm1.cubes.reserve(cube);
     await tm1.cubes.release(cube);
   });
+
+  tm1Test("collects rule stats and reads measures and time dimensions", async (context) => {
+    const why = await lacks(tm1, Tm1Operations.CubeStartCollectingRuleStats);
+    if (why) return context.skip(why);
+    await tm1.cubes.startCollectingRuleStats(cube);
+    await tm1.cubes.flushCollectedRuleStats(cube);
+    await tm1.cubes.stopCollectingRuleStats(cube);
+
+    await tm1.cubes.update(cube, CubePatch.builder().bindMeasuresDimension(dim(measure)).bindTimeDimension(dim(region)).build());
+    expect((await tm1.cubes.measuresDimension(cube, ODataQuery.none().select(Dimension.Fields.Name))).Name).toBe(measure);
+    expect((await tm1.cubes.timeDimension(cube, ODataQuery.none().select(Dimension.Fields.Name))).Name).toBe(region);
+  });
 });

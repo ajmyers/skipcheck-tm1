@@ -18,11 +18,14 @@ import org.junit.jupiter.api.Test;
 
 import io.skipcheck.tm1.client.LiveServer;
 import io.skipcheck.tm1.client.LiveTm1;
+import io.skipcheck.tm1.client.ServerAssumptions;
 import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.error.Tm1Exception;
 import io.skipcheck.tm1.client.error.Tm1PreconditionFailedException;
 import io.skipcheck.tm1.client.model.Chore;
 import io.skipcheck.tm1.client.model.ChoreCreate;
+import io.skipcheck.tm1.client.model.ChoreExecuteResult;
+import io.skipcheck.tm1.client.model.ChoreExecuteStatusCode;
 import io.skipcheck.tm1.client.model.ChoreExecutionMode;
 import io.skipcheck.tm1.client.model.ChorePatch;
 import io.skipcheck.tm1.client.model.ChoreTask;
@@ -32,6 +35,7 @@ import io.skipcheck.tm1.client.model.ChoreTaskPatch;
 import io.skipcheck.tm1.client.model.DimensionCreate;
 import io.skipcheck.tm1.client.model.ProcessCreate;
 import io.skipcheck.tm1.client.model.ProcessParameterPatch;
+import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 
@@ -164,6 +168,31 @@ class ChoreServiceTm1Test {
 		chores.execute(chore).block(WAIT);
 		assertThat(tm1.dimensions().get("marker-" + id, ODataQuery.none()).block(WAIT).name())
 			.isEqualTo("marker-" + id);
+	}
+
+	@Test
+	void runsTheChoreWithReturn() {
+		ServerAssumptions.assumeSupports(tm1, Tm1Operations.CHORE_EXECUTE_WITH_RETURN);
+		ChoreExecuteResult saved = chores.executeWithReturn(chore, ODataQuery.none().expand("ErrorLogFile"))
+			.block(WAIT);
+		assertThat(saved.choreExecuteStatusCode()).isEqualTo(ChoreExecuteStatusCode.COMPLETED_SUCCESSFULLY);
+		assertThat(tm1.dimensions().get("marker-" + id, ODataQuery.none()).block(WAIT).name())
+			.isEqualTo("marker-" + id);
+
+		ChoreExecuteResult transientRun = chores
+			.executeWithReturn(ChoreCreate.builder()
+				.name("tm1-client-transient-" + id)
+				.startTime(OffsetDateTime.parse("2026-01-01T02:00:00Z"))
+				.dstSensitive(false)
+				.active(false)
+				.executionMode(ChoreExecutionMode.SINGLE_COMMIT)
+				.frequency(Duration.ofDays(1))
+				.tasks(List.of(task("second-" + id)))
+				.build(), ODataQuery.none().expand("ErrorLogFile"))
+			.block(WAIT);
+		assertThat(transientRun.choreExecuteStatusCode()).isEqualTo(ChoreExecuteStatusCode.COMPLETED_SUCCESSFULLY);
+		assertThat(tm1.dimensions().get("second-" + id, ODataQuery.none()).block(WAIT).name())
+			.isEqualTo("second-" + id);
 	}
 
 	private boolean active() {

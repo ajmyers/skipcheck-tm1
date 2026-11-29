@@ -24,6 +24,7 @@ import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.service.Tm1Endpoint;
 import io.skipcheck.tm1.client.session.Tm1Session;
+import io.skipcheck.tm1.client.version.Tm1Capability;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
@@ -47,6 +48,10 @@ import tools.jackson.databind.JsonNode;
 public final class CubeService {
 
 	private static final ODataPath CUBES = ODataPath.of("Cubes");
+
+	private static final Tm1Capability MEASURES_DIMENSION = Tm1Capability.property("tm1.Cube", "MeasuresDimension");
+
+	private static final Tm1Capability TIME_DIMENSION = Tm1Capability.property("tm1.Cube", "TimeDimension");
 
 	private final Tm1Session session;
 
@@ -169,6 +174,37 @@ public final class CubeService {
 	}
 
 	/**
+	 * {@code GET Cubes('name')/MeasuresDimension}: the cube's designated measures
+	 * dimension, when declared by the server's schema (TM1 12). On servers whose
+	 * {@code $metadata} doesn't expose it, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param name the cube's name
+	 * @param query what to select and expand
+	 * @return the measures dimension, or a {@code Tm1NotFoundException} if the cube has
+	 * none
+	 */
+	@Tm1Endpoint("Navigation Cube/MeasuresDimension")
+	public Mono<Dimension> measuresDimension(String name, ODataQuery query) {
+		return session.execute(Tm1Request.get(cube(name).nav("MeasuresDimension"), query, Dimension.class)
+			.requires(MEASURES_DIMENSION));
+	}
+
+	/**
+	 * {@code GET Cubes('name')/TimeDimension}: the cube's designated time dimension, when
+	 * declared by the server's schema (TM1 12). On servers whose {@code $metadata}
+	 * doesn't expose it, fails with {@code Tm1UnsupportedOperationException} before
+	 * sending a request.
+	 * @param name the cube's name
+	 * @param query what to select and expand
+	 * @return the time dimension, or a {@code Tm1NotFoundException} if the cube has none
+	 */
+	@Tm1Endpoint("Navigation Cube/TimeDimension")
+	public Mono<Dimension> timeDimension(String name, ODataQuery query) {
+		return session
+			.execute(Tm1Request.get(cube(name).nav("TimeDimension"), query, Dimension.class).requires(TIME_DIMENSION));
+	}
+
+	/**
 	 * {@code tm1.DimensionsStorageOrder()}: the cube's dimensions in the order TM1 stores
 	 * them, which can differ from the order they're presented in. Needs schema 11.4.0.
 	 * @param name the cube's name
@@ -266,6 +302,42 @@ public final class CubeService {
 	@Tm1Endpoint("Action Cube/Release")
 	public Mono<Void> release(String name) {
 		return session.execute(action(Tm1Operations.CUBE_RELEASE, name, Map.of(), Void.class));
+	}
+
+	/**
+	 * {@code tm1.StartCollectingRuleStats}: turns on rule statistics collection for the
+	 * cube. Needs schema 12.0.0; on TM1 11, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param name the cube's name
+	 * @return completes when collection starts
+	 */
+	@Tm1Endpoint("Action Cube/StartCollectingRuleStats")
+	public Mono<Void> startCollectingRuleStats(String name) {
+		return session.execute(action(Tm1Operations.CUBE_START_COLLECTING_RULE_STATS, name, Map.of(), Void.class));
+	}
+
+	/**
+	 * {@code tm1.StopCollectingRuleStats}: turns off rule statistics collection for the
+	 * cube. Needs schema 12.0.0; on TM1 11, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param name the cube's name
+	 * @return completes when collection stops
+	 */
+	@Tm1Endpoint("Action Cube/StopCollectingRuleStats")
+	public Mono<Void> stopCollectingRuleStats(String name) {
+		return session.execute(action(Tm1Operations.CUBE_STOP_COLLECTING_RULE_STATS, name, Map.of(), Void.class));
+	}
+
+	/**
+	 * {@code tm1.FlushCollectedRuleStats}: updates the rule stats cube with the collected
+	 * rule statistics for the cube. Needs schema 12.0.0; on TM1 11, fails with
+	 * {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param name the cube's name
+	 * @return completes when statistics are flushed
+	 */
+	@Tm1Endpoint("Action Cube/FlushCollectedRuleStats")
+	public Mono<Void> flushCollectedRuleStats(String name) {
+		return session.execute(action(Tm1Operations.CUBE_FLUSH_COLLECTED_RULE_STATS, name, Map.of(), Void.class));
 	}
 
 	/**
