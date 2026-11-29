@@ -10,7 +10,7 @@ from collections.abc import Iterator
 import httpx2
 import pytest
 
-from skipcheck_tm1 import ODataPath, Tm1BadRequestError, Tm1Client, Tm1NotFoundError, Tm1Request
+from skipcheck_tm1 import ODataPath, Tm1BadRequestError, Tm1Capability, Tm1Client, Tm1NotFoundError, Tm1Request
 from skipcheck_tm1._sync.services.content import ContentPath, ContentScope
 from skipcheck_tm1.model import CubeReference, CubeReferenceCreate, Document, DocumentCreate, DocumentReference, Folder, FolderCreate, Link, LinkCreate
 
@@ -163,3 +163,31 @@ def test_refuses_a_chunked_upload(tm1: Tm1Client, name: str) -> None:
         assert chunked.status_code == (204 if is_v12(tm1) else 400)
     finally:
         tm1.contents.delete(folder)
+
+
+def test_uploads_in_parts_and_aborts_on_tm1_v12(tm1: Tm1Client, name: str) -> None:
+    caps = tm1.session.capabilities()
+    if not caps.supports(Tm1Capability.reference("ibm.odata.mpu.v1")):
+        pytest.skip("ibm.odata.mpu.v1 multipart uploads require TM1 v12")
+    filename = f"{name}.txt"
+    created = tm1.contents.create(ContentPath.files(), ContentScope.PUBLIC, DocumentCreate.builder().name(filename).build())
+    doc = ContentPath.files().child(created)
+    try:
+        upload = tm1.contents.create_multipart_upload(doc)
+        assert upload.upload_id
+        part1 = tm1.contents.upload_part(doc, upload.upload_id, b"hello ")
+        part2 = tm1.contents.upload_part(doc, upload.upload_id, b"world!")
+        assert part1.size == 6
+        assert part2.size == 6
+        assert len(tm1.contents.multipart_upload_parts(doc, upload.upload_id)) == 2
+        sha1 = tm1.contents.complete_multipart_upload(doc, upload.upload_id, [part1, part2])
+        assert sha1 == "430ce34d020724ed75a196dfc2ad67c77772d169"
+        assert tm1.contents.content(doc) == b"hello world!"
+
+        aborted = tm1.contents.create_multipart_upload(doc)
+        assert aborted.upload_id
+        tm1.contents.upload_part(doc, aborted.upload_id, b"discard")
+        tm1.contents.abort_multipart_upload(doc, aborted.upload_id)
+        assert tm1.contents.content(doc) == b"hello world!"
+    finally:
+        tm1.contents.delete(doc)

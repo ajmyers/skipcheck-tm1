@@ -17,7 +17,7 @@ from skipcheck_tm1 import _protocol as p
 from skipcheck_tm1._generated import model as m
 from skipcheck_tm1.version import Tm1Capabilities, Tm1Capability, Tm1Version
 
-from .conftest import BASE, SNAPSHOT, SNAPSHOTS, Api, FakeTm1, target
+from .conftest import BASE, SNAPSHOT, SNAPSHOTS, Api, FakeTm1, snapshot, target
 
 # Views
 
@@ -254,6 +254,18 @@ def test_says_what_it_knows_when_the_added_version_isnt_recorded() -> None:
     assert str(error) == (
         "entity set Bananas isn't defined by the TM1 server at http://tm1:8010/api/v1/ (the server reports schema 11.8.35, product version 11.8.03500.6)"
     )
+
+
+def test_checks_referenced_schema_namespaces() -> None:
+    v12 = Tm1Capabilities.parse(snapshot("12.6.0").read_bytes(), Tm1Version.parse("12.6.7"))
+    mpu = Tm1Capability.reference("ibm.odata.mpu.v1")
+    assert not _current().supports(mpu)
+    assert v12.supports(mpu)
+    assert v12.supports(Tm1Capability.reference("ibm.tm1.api.v1"))
+    error = _current().check(mpu, "http://tm1:8010/api/v1/")
+    assert error is not None
+    assert error.missing == "reference ibm.odata.mpu.v1"
+    assert "reference ibm.odata.mpu.v1 isn't defined by the TM1 server" in str(error)
 
 
 def _old(check: bool) -> tuple[Tm1Client, FakeTm1]:

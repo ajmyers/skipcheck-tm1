@@ -399,6 +399,12 @@ def test_refuses_names_that_arent_identifiers(name: str) -> None:
         ODataPath.of("Cubes").nav(name)
 
 
+@pytest.mark.parametrize("segment", ["", "uploads", "!", "!1abc", "!uploads('x')", "!a/b"])
+def test_refuses_invalid_custom_segments(segment: str) -> None:
+    with pytest.raises(ValueError):
+        ODataPath.of("Contents").custom(segment)
+
+
 def test_refuses_two_keys_on_one_segment() -> None:
     with pytest.raises(ValueError):
         ODataPath.of("Cubes").key("a").key("b")
@@ -421,6 +427,9 @@ def test_builds_nested_paths() -> None:
     assert str(ODataPath.of("Dimensions").count()) == "Dimensions/$count"
     assert str(ODataPath.of("Cubes").key("Sales").nav("Dimensions").ref()) == "Cubes('Sales')/Dimensions/$ref"
     assert str(ODataPath.of("Threads").key(42)) == "Threads(42)"
+    assert (
+        str(ODataPath.of("Contents").key("Files").nav("Content").custom("!uploads").key("u1").nav("Parts")) == "Contents('Files')/Content/!uploads('u1')/Parts"
+    )
 
 
 def test_writes_compound_keys_in_order() -> None:

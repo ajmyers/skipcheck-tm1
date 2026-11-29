@@ -130,6 +130,7 @@ class Tm1Capability:
         BOUND_OPERATION = "bound-operation"
         UNBOUND_OPERATION = "unbound-operation"
         PROPERTY = "property"
+        REFERENCE = "reference"
 
     kind: Tm1Capability.Kind
     type: str | None
@@ -168,6 +169,11 @@ class Tm1Capability:
         type, such as ``tm1.Cube``, and the property's name, such as ``Rules``."""
         return Tm1Capability(Tm1Capability.Kind.PROPERTY, type, prop)
 
+    @staticmethod
+    def reference(namespace: str) -> Tm1Capability:
+        """A CSDL schema namespace defined or referenced by ``$metadata``, such as ``ibm.odata.mpu.v1``."""
+        return Tm1Capability(Tm1Capability.Kind.REFERENCE, None, namespace)
+
     def since(self, schema_version: str) -> Tm1Capability:
         """A copy recording the schema version that added it: the version from ``Core.Revisions``,
         such as ``11.8.34``."""
@@ -187,6 +193,8 @@ class Tm1Capability:
             return "singleton " + self.name
         if self.kind is k.UNBOUND_OPERATION:
             return "operation " + self.name
+        if self.kind is k.REFERENCE:
+            return "reference " + self.name
         return f"{_simple(self.type or '')}.{_simple(self.name)}"
 
     def __eq__(self, other: object) -> bool:
@@ -199,6 +207,7 @@ class Tm1Capability:
 
 
 _EDM = "{http://docs.oasis-open.org/odata/ns/edm}"
+_EDMX = "{http://docs.oasis-open.org/odata/ns/edmx}"
 
 
 @dataclass
@@ -230,6 +239,7 @@ class Tm1Capabilities:
         container: dict[str, set[str]],
         aliases: dict[str, str],
         parameters: dict[tuple[str | None, str], list[set[str]]] | None = None,
+        references: frozenset[str] = frozenset(),
     ):
         self._parameters = parameters or {}
         """Each operation's parameters, by (qualified binding type, name) or (None, import name),
@@ -241,6 +251,7 @@ class Tm1Capabilities:
         self._bound = bound
         self._container = container
         self._aliases = aliases
+        self._references = references
 
     @staticmethod
     def parse(metadata: bytes, product_version: Tm1Version | None = None) -> Tm1Capabilities:
@@ -338,12 +349,17 @@ class Tm1Capabilities:
         operation_parameters = {key: value for key, value in parameters.items() if key[0] is not None}
         for name, imported in imports.items():
             operation_parameters[(None, name)] = parameters.get((None, imported), [])
-        return Tm1Capabilities(version, product_version, frozenset(endpoints), types, bound, container, aliases, operation_parameters)
+        references: set[str] = {s.get("Namespace", "") for s in schemas if s.get("Namespace")}
+        for ref in root.iter(f"{_EDMX}Reference"):
+            for inc in ref.findall(f"{_EDMX}Include"):
+                if inc.get("Namespace"):
+                    references.add(inc.get("Namespace", ""))
+        return Tm1Capabilities(version, product_version, frozenset(endpoints), types, bound, container, aliases, operation_parameters, frozenset(references))
 
     def with_product_version(self, product_version: Tm1Version | None) -> Tm1Capabilities:
         """A copy with the server's product version, which ``$metadata`` doesn't say, for messages."""
         return Tm1Capabilities(
-            self._schema_version, product_version, self.endpoints, self._types, self._bound, self._container, self._aliases, self._parameters
+            self._schema_version, product_version, self.endpoints, self._types, self._bound, self._container, self._aliases, self._parameters, self._references
         )
 
     @property
@@ -380,6 +396,8 @@ class Tm1Capabilities:
             return capability.name in self._container["Singleton"]
         if capability.kind is k.UNBOUND_OPERATION:
             return capability.name in self._container["Import"]
+        if capability.kind is k.REFERENCE:
+            return capability.name in self._references
         assert capability.type is not None
         if capability.kind is k.BOUND_OPERATION:
             name = _simple(capability.name)
