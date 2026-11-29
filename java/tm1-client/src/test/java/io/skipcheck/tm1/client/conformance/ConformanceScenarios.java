@@ -311,12 +311,13 @@ public final class ConformanceScenarios {
 	}
 
 	/**
-	 * A step's arguments, decoded; a {@code $fromRead} one built from what a step before
-	 * kept: {@code {"$fromRead": "CubePatch", "read": "cube", "json": {...}}} is
-	 * {@code CubePatch.builder(read)} with the changes {@code json} names, through the
-	 * setters a {@code $patch} uses.
+	 * Resolves a step's method and decodes its arguments; a {@code $fromRead} one is
+	 * built from what a step before kept: {@code {"$fromRead": "CubePatch", "read":
+	 * "cube", "json": {...}}} is {@code CubePatch.builder(read)} with the changes
+	 * {@code json} names, through the setters a {@code $patch} uses.
 	 */
-	static @Nullable Object[] args(Method method, JsonNode args, Map<String, Object> kept) {
+	static ConformanceDecoder.Binding bind(Class<?> service, String name, List<String> params, JsonNode args,
+			Map<String, Object> kept) {
 		ArrayNode decodable = (ArrayNode) args.deepCopy();
 		Map<Integer, Object> built = new LinkedHashMap<>();
 		for (int i = 0; i < args.size(); i++) {
@@ -338,9 +339,9 @@ public final class ConformanceScenarios {
 				decodable.set(i, ConformanceCodec.json().nullNode());
 			}
 		}
-		@Nullable Object[] out = ConformanceDecoder.args(method, decodable);
-		built.forEach((i, value) -> out[i] = value);
-		return out;
+		ConformanceDecoder.Binding binding = ConformanceDecoder.bind(service, name, params, decodable);
+		built.forEach((i, value) -> binding.args()[i] = value);
+		return binding;
 	}
 
 	/**
@@ -372,8 +373,10 @@ public final class ConformanceScenarios {
 		}
 		List<String> params = new ArrayList<>();
 		step.get("params").forEach(p -> params.add(p.asString()));
-		Method method = ConformanceDecoder.method(service.getClass(), step.get("method").asString(), params);
-		Object[] args = args(method, substitute(step.get("args"), names), kept);
+		ConformanceDecoder.Binding call = bind(service.getClass(), step.get("method").asString(), params,
+				substitute(step.get("args"), names), kept);
+		Method method = call.method();
+		Object[] args = call.args();
 		try {
 			Object returned = method.invoke(service, args);
 			Object value = returned instanceof Mono<?> mono ? mono.block()

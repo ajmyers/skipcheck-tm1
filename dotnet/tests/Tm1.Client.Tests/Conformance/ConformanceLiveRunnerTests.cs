@@ -395,6 +395,29 @@ public class ConformanceLiveRunnerTests
     }
 
     [Fact]
+    public async Task ResolvesOverloadedTraceMethodsByArgumentType()
+    {
+        var scenario = JsonNode
+            .Parse(
+                "{\"names\":[\"cube\"],\"steps\":[{\"service\":\"cubes\",\"method\":\"traceCellCalculation\",\"params\":[\"name\",\"tuple\",\"query\"],\"args\":[\"${cube}\",{\"$map\":{\"Region\":\"North\",\"Month\":\"Jan\"}},{\"$query\":{}}],\"expect\":{\"fields\":{\"Type\":\"Rule\"}}},{\"service\":\"cubes\",\"method\":\"traceCellCalculation\",\"params\":[\"name\",\"tuple\",\"query\"],\"args\":[\"${cube}\",[{\"$path\":\"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')\"},{\"$path\":\"Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')\"}],{\"$query\":{}}],\"expect\":{\"fields\":{\"Type\":\"Rule\"}}}]}"
+            )!
+            .AsObject();
+        var names = ConformanceLive.NamesFor(scenario);
+        var fake = AnsweringAsExpected(scenario, names);
+        var traffic = new ConformanceLive.Traffic(fake, FakeTm1.Base);
+        Assert.Empty(await ConformanceLive.Run(fake.Client(b => b.HttpHandler(traffic)), traffic, scenario, names));
+        Assert.Equal(2, traffic.Exchanges.Count);
+        Assert.Equal(
+            "Dimensions('Region')/Hierarchies('Region')/Elements('North')",
+            traffic.Exchanges[0]["request"]!["json"]!["Tuple@odata.bind"]![0]!.GetValue<string>()
+        );
+        Assert.Equal(
+            "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')",
+            traffic.Exchanges[1]["request"]!["json"]!["Tuple@odata.bind"]![0]!.GetValue<string>()
+        );
+    }
+
+    [Fact]
     public async Task SavesAFieldOfAResultForTheStepsAfterIt()
     {
         var scenario = ConformanceLive.Load("annotations");

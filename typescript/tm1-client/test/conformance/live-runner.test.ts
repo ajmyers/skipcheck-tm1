@@ -260,6 +260,30 @@ describe("the live conformance runner", () => {
     expect((traffic.exchanges[1]!["request"] as { json: unknown }).json).toEqual({ Rules: "SKIPCHECK;", DrillthroughRules: "x" });
   });
 
+  it("resolves overloaded trace methods by argument type", async () => {
+    const s = JSON.parse(
+      '{"names":["cube"],"steps":[{"service":"cubes","method":"traceCellCalculation","params":["name","tuple","query"],"args":["${cube}",{"$map":{"Region":"North","Month":"Jan"}},{"$query":{}}],"expect":{"fields":{"Type":"Rule"}}},{"service":"cubes","method":"traceCellCalculation","params":["name","tuple","query"],"args":["${cube}",[{"$path":"Dimensions(\'Product\')/Hierarchies(\'By%20Category\')/Elements(\'Bikes\')"},{"$path":"Dimensions(\'Measure\')/Hierarchies(\'Measure\')/Elements(\'Amount\')"}],{"$query":{}}],"expect":{"fields":{"Type":"Rule"}}}]}',
+    ) as live.Scenario;
+    const names = live.namesFor(s);
+    const tm1 = answeringAsExpected(s, names);
+    const traffic = new live.Traffic(tm1, FakeTm1.BASE);
+    expect(
+      await live.run(
+        tm1.client((b) => b.transport(traffic)),
+        traffic,
+        s,
+        names,
+      ),
+    ).toEqual([]);
+    expect(traffic.exchanges).toHaveLength(2);
+    expect((traffic.exchanges[0]!["request"] as { json: { "Tuple@odata.bind": string[] } }).json["Tuple@odata.bind"][0]).toBe(
+      "Dimensions('Region')/Hierarchies('Region')/Elements('North')",
+    );
+    expect((traffic.exchanges[1]!["request"] as { json: { "Tuple@odata.bind": string[] } }).json["Tuple@odata.bind"][0]).toBe(
+      "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')",
+    );
+  });
+
   it("saves a field of a result for the steps after it", async () => {
     const s = live.scenarios().find((x) => x.name === "annotations")!;
     const names = live.namesFor(s);

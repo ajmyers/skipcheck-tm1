@@ -3,7 +3,9 @@
 package io.skipcheck.tm1.client.service.cube;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ import io.skipcheck.tm1.client.model.RuleSyntaxError;
 import io.skipcheck.tm1.client.odata.Filter;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
+import io.skipcheck.tm1.client.service.data.Tuples;
 
 /**
  * CubeService against a fake TM1: what each method sends, and how it reads TM1's answer.
@@ -232,6 +235,60 @@ class CubeServiceTest {
 		assertThat(unfed).extracting(FedCellDescriptor::fed).containsExactly(false);
 		assertThat(tm1().last().target()).isEqualTo("Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple");
 		assertThat(tm1().last().text()).isEqualTo("{\"Tuple@odata.bind\":" + ELEMENTS + ",\"Selection\":\"Unfed\"}");
+	}
+
+	@Test
+	void tracesByElementPathsWithAlternateAndMultipleHierarchies() {
+		List<ODataPath> alternate = List.of(Tuples.element("Region", "Region", "North"),
+				Tuples.element("Product", "By Category", "Bikes"));
+		String alternateJson = "[\"Dimensions('Region')/Hierarchies('Region')/Elements('North')\","
+				+ "\"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')\"]";
+		ODataQuery expand = ODataQuery.none()
+			.expand("Cube", q -> q.select("Name"))
+			.expand("Tuple", q -> q.select("Name"))
+			.expand("Components/Cube", q -> q.select("Name"))
+			.expand("Components/Tuple", q -> q.select("Name"));
+		tm1().json("{\"Type\":\"Rule\",\"Statements\":[\"['Margin'] = N: 1;\"]}");
+		CalculationComponent component = conformance.call("cubes", "traceCellCalculation", "Sales", alternate, expand);
+		assertThat(component.statements()).containsExactly("['Margin'] = N: 1;");
+		assertThat(tm1().last().target()).isEqualTo(
+				"Cubes('Sales')/tm1.TraceCellCalculation?$expand=" + "Cube($select%3DName),Tuple($select%3DName),"
+						+ "Components/Cube($select%3DName),Components/Tuple($select%3DName)");
+		assertThat(tm1().last().text()).isEqualTo("{\"Tuple@odata.bind\":" + alternateJson + "}");
+
+		List<ODataPath> multiHierarchy = List.of(Tuples.element("Product", "Product", "All Products"),
+				Tuples.element("Product", "By Category", "Bikes"), Tuples.element("Measure", "Measure", "Amount"));
+		String multiJson = "[\"Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')\","
+				+ "\"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')\","
+				+ "\"Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')\"]";
+		tm1().json("{\"FedCells\":[{\"Fed\":true}],\"Statements\":[]}");
+		FeederTrace trace = conformance.call("cubes", "traceFeeders", "Sales", multiHierarchy,
+				ODataQuery.none().expand("FedCells/Tuple"));
+		assertThat(trace.fedCells()).extracting(FedCellDescriptor::fed).containsExactly(true);
+		assertThat(tm1().last().target()).isEqualTo("Cubes('Sales')/tm1.TraceFeeders?$expand=FedCells/Tuple");
+		assertThat(tm1().last().text()).isEqualTo("{\"Tuple@odata.bind\":" + multiJson + "}");
+
+		tm1().json("{\"value\":[{\"Fed\":false}]}");
+		List<FedCellDescriptor> unfed = conformance.call("cubes", "checkFeeders", "Sales", multiHierarchy,
+				CheckFeedersSelection.UNFED, ODataQuery.none().expand("Tuple"));
+		assertThat(unfed).extracting(FedCellDescriptor::fed).containsExactly(false);
+		assertThat(tm1().last().target()).isEqualTo("Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple");
+		assertThat(tm1().last().text()).isEqualTo("{\"Tuple@odata.bind\":" + multiJson + ",\"Selection\":\"Unfed\"}");
+
+		int sentBefore = tm1().requests().size();
+		assertThatThrownBy(() -> conformance.client()
+			.cubes()
+			.traceCellCalculation("Sales", (Map<String, String>) null, ODataQuery.none()))
+			.isInstanceOf(NullPointerException.class);
+		assertThatThrownBy(() -> conformance.client()
+			.cubes()
+			.traceCellCalculation("Sales", (List<ODataPath>) null, ODataQuery.none()))
+			.isInstanceOf(NullPointerException.class);
+		assertThatThrownBy(() -> conformance.client()
+			.cubes()
+			.traceCellCalculation("Sales", Arrays.asList((ODataPath) null), ODataQuery.none()))
+			.isInstanceOf(NullPointerException.class);
+		assertThat(tm1().requests()).hasSize(sentBefore);
 	}
 
 	@Test

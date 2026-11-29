@@ -62,7 +62,16 @@ public sealed class CubeRulesLiveTests : IAsyncLifetime
     [Tm1Fact]
     public async Task TracesACalculationAndFeeders()
     {
-        var calculation = await Cubes.TraceCellCalculationAsync(_cube, Tuple("North", "Double"), ODataQuery.None().Expand("Tuple").Expand("Cube"));
+        var calculation = await Cubes.TraceCellCalculationAsync(
+            _cube,
+            Tuple("North", "Double"),
+            ODataQuery
+                .None()
+                .Expand("Cube", q => q.Select("Name"))
+                .Expand("Tuple", q => q.Select("Name"))
+                .Expand("Components/Cube", q => q.Select("Name"))
+                .Expand("Components/Tuple", q => q.Select("Name"))
+        );
         Assert.Contains(calculation.Statements!, s => s.Contains("['Amount'] * 2", StringComparison.Ordinal));
         Assert.Equal(_cube, calculation.Cube!.Name);
         Assert.Equal(["North", "Double"], calculation.Tuple!.Select(e => e.Name));

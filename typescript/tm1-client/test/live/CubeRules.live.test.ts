@@ -93,7 +93,15 @@ describe("Cube rules on TM1" + liveReason, () => {
   });
 
   tm1Test("traces a calculation and feeders", async () => {
-    const calculation = await tm1.cubes.traceCellCalculation(cube, tuple("North", "Double"), ODataQuery.none().expand("Tuple").expand("Cube"));
+    const calculation = await tm1.cubes.traceCellCalculation(
+      cube,
+      tuple("North", "Double"),
+      ODataQuery.none()
+        .expand("Cube", (q) => q.select("Name"))
+        .expand("Tuple", (q) => q.select("Name"))
+        .expand("Components/Cube", (q) => q.select("Name"))
+        .expand("Components/Tuple", (q) => q.select("Name")),
+    );
     expect((calculation.Statements ?? []).some((s) => s.includes("['Amount'] * 2"))).toBe(true);
     expect(calculation.Cube?.Name).toBe(cube);
     expect(tupleNames(calculation.Tuple)).toEqual(["North", "Double"]);

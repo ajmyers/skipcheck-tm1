@@ -122,7 +122,7 @@ function path(setter: string, encoded: Json): ODataPath {
   if (typeof encoded !== "string") throw new Error(`${setter} binds a path, not ${JSON.stringify(encoded)}`);
   // Encoded as a client encodes a segment: unreserved characters, or a %XX
   for (const segment of encoded.split("/"))
-    if (!/^([A-Za-z0-9\-._~'()=,@$!]|%[0-9A-F]{2})*$/.test(segment)) throw new Error(`${encoded} isn't encoded as TM1 gets it: ${segment}`);
+    if (!/^([A-Za-z0-9\-._~'()=,@$!]|%[0-9A-F]{2})+$/.test(segment)) throw new Error(`${encoded} isn't encoded as TM1 gets it: ${segment}`);
   const make = ODataPath as unknown as new (segments: readonly string[]) => ODataPath;
   return new make(encoded.split("/"));
 }
@@ -193,7 +193,7 @@ export function decode(value: Json): unknown {
     case "$query":
       return query(v.$query);
     case "$path":
-      return ODataPath.link(v.$path);
+      return path("$path", v.$path);
     case "$map":
       return Object.fromEntries(Object.entries(v.$map as Record<string, Json>).map(([k, x]) => [k, decode(x)]));
     case "$patch": {

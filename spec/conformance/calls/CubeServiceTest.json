@@ -1483,6 +1483,251 @@
 			]
 		},
 		{
+			"id" : "CubeServiceTest#tracesByElementPathsWithAlternateAndMultipleHierarchies#1",
+			"service" : "cubes",
+			"method" : "traceCellCalculation",
+			"params" : [
+				"name",
+				"tuple",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				[
+					{
+						"$path" : "Dimensions('Region')/Hierarchies('Region')/Elements('North')"
+					},
+					{
+						"$path" : "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"
+					}
+				],
+				{
+					"$query" : {
+						"expand" : {
+							"Cube" : {
+								"select" : [
+									"Name"
+								]
+							},
+							"Tuple" : {
+								"select" : [
+									"Name"
+								]
+							},
+							"Components/Cube" : {
+								"select" : [
+									"Name"
+								]
+							},
+							"Components/Tuple" : {
+								"select" : [
+									"Name"
+								]
+							}
+						}
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Cubes('Sales')/tm1.TraceCellCalculation?$expand=Cube($select%3DName),Tuple($select%3DName),Components/Cube($select%3DName),Components/Tuple($select%3DName)",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Tuple@odata.bind" : [
+								"Dimensions('Region')/Hierarchies('Region')/Elements('North')",
+								"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"
+							]
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"Type" : "Rule",
+							"Statements" : [
+								"['Margin'] = N: 1;"
+							]
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "CalculationComponent",
+				"json" : {
+					"Type" : "Rule",
+					"Statements" : [
+						"['Margin'] = N: 1;"
+					]
+				}
+			}
+		},
+		{
+			"id" : "CubeServiceTest#tracesByElementPathsWithAlternateAndMultipleHierarchies#2",
+			"service" : "cubes",
+			"method" : "traceFeeders",
+			"params" : [
+				"name",
+				"tuple",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				[
+					{
+						"$path" : "Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')"
+					},
+					{
+						"$path" : "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"
+					},
+					{
+						"$path" : "Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"
+					}
+				],
+				{
+					"$query" : {
+						"expand" : {
+							"FedCells/Tuple" : { }
+						}
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Cubes('Sales')/tm1.TraceFeeders?$expand=FedCells/Tuple",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Tuple@odata.bind" : [
+								"Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')",
+								"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')",
+								"Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"
+							]
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"FedCells" : [
+								{
+									"Fed" : true
+								}
+							],
+							"Statements" : [ ]
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "FeederTrace",
+				"json" : {
+					"FedCells" : [
+						{
+							"Fed" : true
+						}
+					],
+					"Statements" : [ ]
+				}
+			}
+		},
+		{
+			"id" : "CubeServiceTest#tracesByElementPathsWithAlternateAndMultipleHierarchies#3",
+			"service" : "cubes",
+			"method" : "checkFeeders",
+			"params" : [
+				"name",
+				"tuple",
+				"selection",
+				"query"
+			],
+			"args" : [
+				"Sales",
+				[
+					{
+						"$path" : "Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')"
+					},
+					{
+						"$path" : "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"
+					},
+					{
+						"$path" : "Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"
+					}
+				],
+				{
+					"$enum" : "CheckFeedersSelection",
+					"name" : "UNFED",
+					"json" : "Unfed"
+				},
+				{
+					"$query" : {
+						"expand" : {
+							"Tuple" : { }
+						}
+					}
+				}
+			],
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Tuple@odata.bind" : [
+								"Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')",
+								"Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')",
+								"Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"
+							],
+							"Selection" : "Unfed"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"Fed" : false
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "FedCellDescriptor",
+					"json" : {
+						"Fed" : false
+					}
+				}
+			]
+		},
+		{
 			"id" : "CubeServiceTest#updatesWithAndWithoutAnEtag#1",
 			"service" : "cubes",
 			"method" : "update",

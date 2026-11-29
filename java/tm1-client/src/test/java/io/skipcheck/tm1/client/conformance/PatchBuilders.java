@@ -63,7 +63,7 @@ final class PatchBuilders {
 	/**
 	 * A path segment encoded as a client encodes one: unreserved characters, or a %XX.
 	 */
-	private static final Pattern ENCODED = Pattern.compile("([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})*");
+	private static final Pattern ENCODED = Pattern.compile("([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})+");
 
 	/** Per builder class, the setter that writes each JSON name. */
 	private static final Map<Class<?>, Map<String, Method>> SETTERS = new ConcurrentHashMap<>();
@@ -205,15 +205,23 @@ final class PatchBuilders {
 		if (!value.isString()) {
 			throw new IllegalArgumentException(setter.getName() + " binds a path, not " + value);
 		}
-		for (String segment : value.asString().split("/", -1)) {
+		return encodedPath(value.asString());
+	}
+
+	/**
+	 * A path as written, already encoded, as TM1 gets it: its segments taken as they are,
+	 * so a key's {@code %20} or {@code %2F} stays as encoded.
+	 */
+	static ODataPath encodedPath(String encoded) {
+		for (String segment : encoded.split("/", -1)) {
 			if (!ENCODED.matcher(segment).matches()) {
-				throw new IllegalArgumentException(value + " isn't encoded as TM1 gets it: " + segment);
+				throw new IllegalArgumentException(encoded + " isn't encoded as TM1 gets it: " + segment);
 			}
 		}
 		try {
 			Constructor<ODataPath> make = ODataPath.class.getDeclaredConstructor(List.class);
 			make.setAccessible(true);
-			return make.newInstance(List.of(value.asString().split("/", -1)));
+			return make.newInstance(List.of(encoded.split("/", -1)));
 		}
 		catch (ReflectiveOperationException e) {
 			throw new IllegalStateException("Can't make a path", e);

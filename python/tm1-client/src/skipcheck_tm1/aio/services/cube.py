@@ -23,7 +23,7 @@ from ..._generated.operations import Tm1Operations
 from ...odata import ODataPath, ODataQuery
 from ...operation import Tm1Operation
 from ...request import Tm1Request
-from ...values import ViewScope
+from ...values import Tuples, ViewScope
 from ...version import Tm1Capability
 from ._base import Service, _require
 
@@ -34,10 +34,22 @@ _MEASURES_DIMENSION = Tm1Capability.property("tm1.Cube", "MeasuresDimension")
 _TIME_DIMENSION = Tm1Capability.property("tm1.Cube", "TimeDimension")
 
 
-def _bindings(tuple_: Mapping[str, str]) -> list[str]:
-    """A cell's coordinates, dimension → element, as element paths in each dimension's own
-    hierarchy, in the order given."""
-    return [str(ODataPath.of("Dimensions").key(d).nav("Hierarchies").key(d).nav("Elements").key(e)) for d, e in tuple_.items()]
+def _bindings(tuple_: Mapping[str, str] | Sequence[ODataPath]) -> list[str]:
+    """A cell's coordinates: either a dimension → element mapping (each element in its
+    dimension's own hierarchy), or an ordered sequence of element :class:`ODataPath`s (such
+    as from :meth:`Tuples.element`), allowing alternate hierarchies and multiple hierarchies
+    from the same dimension."""
+    tuple_ = _require(tuple_, "tuple")
+    if isinstance(tuple_, Mapping):
+        return [str(p) for p in Tuples.of(tuple_)]
+    if isinstance(tuple_, (str, bytes, bytearray, memoryview)) or not isinstance(tuple_, Sequence):
+        raise TypeError("tuple must be a mapping of dimension to element or a sequence of ODataPath")
+    bindings: list[str] = []
+    for p in tuple_:
+        if not isinstance(p, ODataPath):
+            raise TypeError(f"tuple elements must be ODataPath, got {type(p).__name__}")
+        bindings.append(str(p))
+    return bindings
 
 
 class CubeService(Service):
@@ -209,17 +221,26 @@ class CubeService(Service):
         return await self._session.collect(request.requires(operation.capability()))
 
     @endpoint("Action Cube/TraceCellCalculation", "Navigation CalculationComponent/Cube", "Navigation CalculationComponent/Tuple")
-    async def trace_cell_calculation(self, name: str, tuple: Mapping[str, str], query: ODataQuery | None = None, **options: Any) -> CalculationComponent:
+    async def trace_cell_calculation(
+        self, name: str, tuple: Mapping[str, str] | Sequence[ODataPath], query: ODataQuery | None = None, **options: Any
+    ) -> CalculationComponent:
         """``tm1.TraceCellCalculation``: how a cell's value is calculated, component by
-        component; ``tuple`` maps each dimension to an element. Expand ``Components`` (and
-        ``Components/Tuple``) to see them."""
+        component; ``tuple`` is either a mapping of each dimension to an element in its
+        same-named hierarchy or an ordered sequence of element :class:`ODataPath`s (such as
+        from :meth:`Tuples.element`, for alternate hierarchies or multiple hierarchies from
+        the same dimension). ``Components`` is a complex property, so TM1 wants ``/`` paths
+        to expand into it (``Components/Cube``, ``Components/Tuple``,
+        ``Components/Components/Cube``); nested options (``Components($expand=Cube,Tuple)``)
+        get 400 (code 278)."""
         request = _action(Tm1Operations.CUBE_TRACE_CELL_CALCULATION, name, {"Tuple@odata.bind": _bindings(tuple)}, CalculationComponent)
         return await self._session.execute(request.with_query(ODataQuery.of(query, **options)))
 
     @endpoint("Action Cube/TraceFeeders", "Navigation FedCellDescriptor/Cube", "Navigation FedCellDescriptor/Tuple")
-    async def trace_feeders(self, name: str, tuple: Mapping[str, str], query: ODataQuery | None = None, **options: Any) -> FeederTrace:
-        """``tm1.TraceFeeders``: what a cell feeds. TM1 (11.8) needs a path to expand into a
-        complex property (``FedCells/Tuple``); nested options (``FedCells($expand=Tuple)``) get 400."""
+    async def trace_feeders(self, name: str, tuple: Mapping[str, str] | Sequence[ODataPath], query: ODataQuery | None = None, **options: Any) -> FeederTrace:
+        """``tm1.TraceFeeders``: what a cell feeds; ``tuple`` is a dimension → element mapping
+        or a sequence of element :class:`ODataPath`s (such as from :meth:`Tuples.element`).
+        TM1 (11.8) needs a path to expand into a complex property (``FedCells/Tuple``); nested
+        options (``FedCells($expand=Tuple)``) get 400."""
         request = _action(Tm1Operations.CUBE_TRACE_FEEDERS, name, {"Tuple@odata.bind": _bindings(tuple)}, FeederTrace)
         return await self._session.execute(request.with_query(ODataQuery.of(query, **options)))
 
@@ -227,14 +248,16 @@ class CubeService(Service):
     async def check_feeders(
         self,
         name: str,
-        tuple: Mapping[str, str],
+        tuple: Mapping[str, str] | Sequence[ODataPath],
         selection: CheckFeedersSelection,
         query: ODataQuery | None = None,
         **options: Any,
     ) -> list[FedCellDescriptor]:
         """``tm1.CheckFeeders``: the cells under a consolidated cell that aren't fed, though
-        they have values, chosen by ``selection``. Servers before schema 11.8.32 have no
-        ``Selection`` and list only the unfed cells: there ``UNFED`` works and the others fail with
+        they have values, chosen by ``selection``; ``tuple`` is a dimension → element mapping
+        or a sequence of element :class:`ODataPath`s (such as from :meth:`Tuples.element`).
+        Servers before schema 11.8.32 have no ``Selection`` and list only the unfed cells:
+        there ``UNFED`` works and the others fail with
         :class:`~skipcheck_tm1.errors.Tm1UnsupportedOperationError`."""
         operation = Tm1Operations.CUBE_CHECK_FEEDERS
         body = {"Tuple@odata.bind": _bindings(tuple), "Selection": _require(selection, "selection").value}

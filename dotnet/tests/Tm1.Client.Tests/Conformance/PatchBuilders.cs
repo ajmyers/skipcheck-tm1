@@ -44,7 +44,7 @@ internal static class PatchBuilders
     private static readonly ConcurrentDictionary<Type, Dictionary<string, JsonNode>> DeclaredOf = new();
 
     /// <summary>A path segment encoded as a client encodes one: unreserved characters, or a %XX.</summary>
-    private static readonly Regex Encoded = new("^([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})*$");
+    private static readonly Regex Encoded = new("^([A-Za-z0-9\\-._~'()=,@$!]|%[0-9A-F]{2})+$");
 
     internal static object Build(Type patch, JsonObject json) => Build(patch, json, null);
 
@@ -143,15 +143,20 @@ internal static class PatchBuilders
         {
             throw new ArgumentException($"{setter.Name} binds a path, not {value?.ToJsonString() ?? "null"}");
         }
-        foreach (var segment in v.GetValue<string>().Split('/'))
+        return EncodedPath(v.GetValue<string>());
+    }
+
+    internal static ODataPath EncodedPath(string encoded)
+    {
+        foreach (var segment in encoded.Split('/'))
         {
             if (!Encoded.IsMatch(segment))
             {
-                throw new ArgumentException($"{v.GetValue<string>()} isn't encoded as TM1 gets it: {segment}");
+                throw new ArgumentException($"{encoded} isn't encoded as TM1 gets it: {segment}");
             }
         }
         var make = typeof(ODataPath).GetConstructor(BindingFlags.NonPublic | BindingFlags.Instance, [typeof(IReadOnlyList<string>)])!;
-        return (ODataPath)make.Invoke([v.GetValue<string>().Split('/').ToList()]);
+        return (ODataPath)make.Invoke([encoded.Split('/').ToList()]);
     }
 
     /// <summary>

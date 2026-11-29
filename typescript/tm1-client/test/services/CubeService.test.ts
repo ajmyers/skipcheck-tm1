@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { Cube, CubeCreate, CubePatch, Filter, ODataPath, ODataQuery, Tm1PreconditionFailedException } from "../../src/index.js";
+import { Cube, CubeCreate, CubePatch, Filter, ODataPath, ODataQuery, Tm1PreconditionFailedException, Tuples } from "../../src/index.js";
 import { FakeTm1 } from "../support/fake-tm1.js";
 
 /** CubeService against a fake TM1: each method sends what the Java client's does, and reads TM1's
@@ -106,5 +106,45 @@ describe("CubeService", () => {
     tm1.respond = () => FakeTm1.collection();
     await client.cubes.checkFeeders("Sales", cell, "Unfed").toArray();
     expect(tm1.last.text).toBe(`{"Tuple@odata.bind":${elements},"Selection":"Unfed"}`);
+  });
+
+  it("traces by element paths with alternate and multiple hierarchies", async () => {
+    const tm1 = new FakeTm1();
+    const client = tm1.client();
+    const alternate = [Tuples.element("Region", "Region", "North"), Tuples.element("Product", "By Category", "Bikes")];
+    const alternateJson = `["Dimensions('Region')/Hierarchies('Region')/Elements('North')","Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"]`;
+    const expand = ODataQuery.none()
+      .expand("Cube", (q) => q.select("Name"))
+      .expand("Tuple", (q) => q.select("Name"))
+      .expand("Components/Cube", (q) => q.select("Name"))
+      .expand("Components/Tuple", (q) => q.select("Name"));
+    tm1.respond = () => ({ Type: "Rule" });
+    await client.cubes.traceCellCalculation("Sales", alternate, expand);
+    expect(tm1.last.target).toBe(
+      "Cubes('Sales')/tm1.TraceCellCalculation?$expand=Cube($select%3DName),Tuple($select%3DName),Components/Cube($select%3DName),Components/Tuple($select%3DName)",
+    );
+    expect(tm1.last.text).toBe(`{"Tuple@odata.bind":${alternateJson}}`);
+
+    const multi = [
+      Tuples.element("Product", "Product", "All Products"),
+      Tuples.element("Product", "By Category", "Bikes"),
+      Tuples.element("Measure", "Measure", "Amount"),
+    ];
+    const multiJson = `["Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')","Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')","Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"]`;
+    tm1.respond = () => ({ FedCells: [] });
+    await client.cubes.traceFeeders("Sales", multi, ODataQuery.none().expand("FedCells/Tuple"));
+    expect(tm1.last.target).toBe("Cubes('Sales')/tm1.TraceFeeders?$expand=FedCells/Tuple");
+    expect(tm1.last.text).toBe(`{"Tuple@odata.bind":${multiJson}}`);
+
+    tm1.respond = () => FakeTm1.collection();
+    await client.cubes.checkFeeders("Sales", multi, "Unfed", ODataQuery.none().expand("Tuple")).toArray();
+    expect(tm1.last.target).toBe("Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple");
+    expect(tm1.last.text).toBe(`{"Tuple@odata.bind":${multiJson},"Selection":"Unfed"}`);
+
+    expect(() => client.cubes.traceCellCalculation("Sales", null as unknown as ODataPath[])).toThrow(TypeError);
+    expect(() => client.cubes.traceCellCalculation("Sales", [null as unknown as ODataPath])).toThrow(TypeError);
+    expect(() => client.cubes.traceCellCalculation("Sales", ["North", "Double"] as unknown as ODataPath[])).toThrow(TypeError);
+    expect(() => client.cubes.traceCellCalculation("Sales", "not-a-tuple" as unknown as ODataPath[])).toThrow(TypeError);
+    expect(() => client.cubes.traceCellCalculation("Sales", Tuples.element("Region", "Region", "North") as unknown as ODataPath[])).toThrow(TypeError);
   });
 });

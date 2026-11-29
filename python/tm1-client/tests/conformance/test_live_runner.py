@@ -261,6 +261,20 @@ def test_builds_a_write_from_what_a_step_kept() -> None:
     assert traffic.exchanges[1]["request"]["json"] == {"Rules": "SKIPCHECK;", "DrillthroughRules": "x"}
 
 
+def test_resolves_overloaded_trace_methods_by_argument_type() -> None:
+    scenario = json.loads(
+        '{"names":["cube"],"steps":[{"service":"cubes","method":"traceCellCalculation","params":["name","tuple","query"],"args":["${cube}",{"$map":{"Region":"North","Month":"Jan"}},{"$query":{}}],"expect":{"fields":{"Type":"Rule"}}},{"service":"cubes","method":"traceCellCalculation","params":["name","tuple","query"],"args":["${cube}",[{"$path":"Dimensions(\'Product\')/Hierarchies(\'By%20Category\')/Elements(\'Bikes\')"},{"$path":"Dimensions(\'Measure\')/Hierarchies(\'Measure\')/Elements(\'Amount\')"}],{"$query":{}}],"expect":{"fields":{"Type":"Rule"}}}]}'
+    )
+    names = live.names_for(scenario)
+    traffic = live.Traffic(BASE)
+    fake = _answering_as_expected(scenario, names)
+    http = httpx2.Client(transport=httpx2.MockTransport(fake.handler), event_hooks={"response": [traffic.record]})
+    assert live.run(Tm1Client(Tm1Session(BASE, auth.basic("admin", "apple"), client=http)), traffic, scenario, names) == []
+    assert len(traffic.exchanges) == 2
+    assert traffic.exchanges[0]["request"]["json"]["Tuple@odata.bind"][0] == "Dimensions('Region')/Hierarchies('Region')/Elements('North')"
+    assert traffic.exchanges[1]["request"]["json"]["Tuple@odata.bind"][0] == "Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"
+
+
 def test_saves_a_field_of_a_result_for_the_steps_after_it() -> None:
     scenario = json.loads((live.SCENARIOS / "annotations.json").read_text(encoding="utf-8"))
     names = live.names_for(scenario)

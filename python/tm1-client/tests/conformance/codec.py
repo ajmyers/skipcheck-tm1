@@ -86,7 +86,7 @@ def build(cls: Any, values: Any, read: Any = None) -> Any:
 
 
 # A path segment encoded as a client encodes one: unreserved characters, or a %XX
-_ENCODED = re.compile(r"([A-Za-z0-9\-._~'()=,@$!]|%[0-9A-F]{2})*")
+_ENCODED = re.compile(r"([A-Za-z0-9\-._~'()=,@$!]|%[0-9A-F]{2})+")
 
 
 def _path(setter: str, path: Any) -> str:
@@ -196,7 +196,7 @@ def decode(value: Any) -> Any:
     if tag == "$query":
         return query(value["$query"])
     if tag == "$path":
-        return ODataPath.link(value["$path"])
+        return ODataPath(tuple(_path("$path", value["$path"]).split("/")))
     if tag == "$map":
         return {k: decode(v) for k, v in value["$map"].items()}
     if tag == "$patch":

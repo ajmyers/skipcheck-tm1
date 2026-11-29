@@ -41,6 +41,31 @@ public final class ConformanceDecoder {
 	private ConformanceDecoder() {
 	}
 
+	/**
+	 * A bound service call: the one public method whose parameters are named
+	 * {@code params} and accept {@code args} decoded for their types.
+	 */
+	public static final class Binding {
+
+		private final Method method;
+
+		private final @Nullable Object[] args;
+
+		Binding(Method method, @Nullable Object[] args) {
+			this.method = method;
+			this.args = args;
+		}
+
+		public Method method() {
+			return method;
+		}
+
+		public @Nullable Object[] args() {
+			return args;
+		}
+
+	}
+
 	/** {@code client.<service>().<method>} whose parameters are named {@code params}. */
 	public static Method method(Class<?> service, String name, List<String> params) {
 		List<Method> fits = Arrays.stream(service.getMethods())
@@ -52,6 +77,60 @@ public final class ConformanceDecoder {
 					fits.size() + " methods " + service.getSimpleName() + "." + name + params);
 		}
 		return fits.get(0);
+	}
+
+	/**
+	 * Resolves {@code client.<service>().<method>} whose parameters are named
+	 * {@code params} and decodes {@code args} for it, disambiguating overloads with the
+	 * same parameter names by target type.
+	 */
+	public static Binding bind(Class<?> service, String name, List<String> params, JsonNode args) {
+		List<Method> candidates = Arrays.stream(service.getMethods())
+			.filter(m -> m.getName().equals(name) && Modifier.isPublic(m.getModifiers()))
+			.filter(m -> Arrays.stream(m.getParameters()).map(Parameter::getName).toList().equals(params))
+			.toList();
+		if (candidates.size() == 1) {
+			Method only = candidates.get(0);
+			return new Binding(only, args(only, args));
+		}
+		List<Binding> fits = new ArrayList<>();
+		IllegalArgumentException last = null;
+		for (Method candidate : candidates) {
+			try {
+				@Nullable Object[] values = args(candidate, args);
+				if (fits(candidate, values)) {
+					fits.add(new Binding(candidate, values));
+				}
+			}
+			catch (IllegalArgumentException e) {
+				last = e;
+			}
+		}
+		if (fits.size() != 1) {
+			throw new IllegalArgumentException(
+					fits.size() + " methods " + service.getSimpleName() + "." + name + params + " fit " + args,
+					fits.isEmpty() ? last : null);
+		}
+		return fits.get(0);
+	}
+
+	private static boolean fits(Method m, @Nullable Object[] values) {
+		Class<?>[] types = m.getParameterTypes();
+		if (types.length != values.length) {
+			return false;
+		}
+		for (int i = 0; i < types.length; i++) {
+			Class<?> t = types[i];
+			if (values[i] == null) {
+				if (t.isPrimitive()) {
+					return false;
+				}
+			}
+			else if (!t.isPrimitive() && !t.isInstance(values[i])) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** The arguments for {@code method}, decoded by its parameter types. */
@@ -73,12 +152,18 @@ public final class ConformanceDecoder {
 			return null;
 		}
 		if (node.isArray()) {
+			if (!raw.isAssignableFrom(List.class)) {
+				throw new IllegalArgumentException("a list for a " + type);
+			}
 			Type element = type instanceof ParameterizedType p ? p.getActualTypeArguments()[0] : Object.class;
 			List<Object> list = new ArrayList<>();
 			node.forEach(item -> list.add(decode(item, element)));
 			return list;
 		}
 		if (node.isString()) {
+			if (!raw.isAssignableFrom(String.class)) {
+				throw new IllegalArgumentException("a string for a " + type);
+			}
 			return node.asString();
 		}
 		if (node.isBoolean()) {
@@ -98,8 +183,11 @@ public final class ConformanceDecoder {
 		return switch (tag) {
 			case "$double" -> body.asDouble();
 			case "$query" -> query(body);
-			case "$path" -> ODataPath.link(body.asString());
+			case "$path" -> PatchBuilders.encodedPath(body.asString());
 			case "$map" -> {
+				if (!raw.isAssignableFrom(Map.class)) {
+					throw new IllegalArgumentException("a map for a " + type);
+				}
 				Type value = type instanceof ParameterizedType p ? p.getActualTypeArguments()[1] : Object.class;
 				Map<String, Object> map = new LinkedHashMap<>();
 				body.properties().forEach(e -> map.put(e.getKey(), decode(e.getValue(), value)));
@@ -166,16 +254,23 @@ public final class ConformanceDecoder {
 					.forEach(candidates::add);
 			}
 		}
+		IllegalArgumentException last = null;
 		for (Executable candidate : candidates) {
 			boolean instance = candidate instanceof Method m && !Modifier.isStatic(m.getModifiers());
 			Object receiver = instance ? decode(args.get(0), raw) : null;
 			Type[] types = candidate.getGenericParameterTypes();
 			Object[] values = new Object[types.length];
 			boolean fits = true;
-			for (int i = 0; i < types.length && fits; i++) {
-				values[i] = decode(args.get(instance ? i + 1 : i), types[i]);
-				Class<?> type = raw(types[i]);
-				fits = values[i] == null ? !type.isPrimitive() : type.isPrimitive() || type.isInstance(values[i]);
+			try {
+				for (int i = 0; i < types.length && fits; i++) {
+					values[i] = decode(args.get(instance ? i + 1 : i), types[i]);
+					Class<?> type = raw(types[i]);
+					fits = values[i] == null ? !type.isPrimitive() : type.isPrimitive() || type.isInstance(values[i]);
+				}
+			}
+			catch (IllegalArgumentException e) {
+				last = e;
+				fits = false;
 			}
 			if (!fits) {
 				continue;
@@ -188,7 +283,8 @@ public final class ConformanceDecoder {
 				throw new IllegalStateException(e);
 			}
 		}
-		throw new IllegalArgumentException("No factory " + raw.getSimpleName() + "." + factory + " takes " + args);
+		throw new IllegalArgumentException("No factory " + raw.getSimpleName() + "." + factory + " takes " + args,
+				last);
 	}
 
 	/** A query rebuilt from its parts, as every runner rebuilds it. */

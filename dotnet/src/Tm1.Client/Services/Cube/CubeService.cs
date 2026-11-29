@@ -200,13 +200,35 @@ public sealed class CubeService : Tm1Service
     }
 
     /// <summary><c>tm1.TraceCellCalculation</c>: how a cell's value is calculated, component by
-    /// component; <paramref name="tuple"/> maps each dimension to an element.</summary>
+    /// component; <paramref name="tuple"/> maps each dimension to an element in its same-named
+    /// hierarchy. For alternate hierarchies or multiple hierarchies from the same dimension, use
+    /// <see cref="TraceCellCalculationAsync(string, IReadOnlyList{ODataPath}, ODataQuery?, CancellationToken)"/>
+    /// with <see cref="Tuples.Element"/>. <c>Components</c> is a complex property, so TM1 wants
+    /// <c>/</c> paths to expand into it (<c>Components/Cube</c>, <c>Components/Tuple</c>,
+    /// <c>Components/Components/Cube</c>); nested options (<c>Components($expand=Cube,Tuple)</c>)
+    /// get 400 (code 278).</summary>
     [Tm1Endpoint("Action Cube/TraceCellCalculation")]
     [Tm1Endpoint("Navigation CalculationComponent/Cube")]
     [Tm1Endpoint("Navigation CalculationComponent/Tuple")]
     public Task<CalculationComponent> TraceCellCalculationAsync(
         string name,
         IReadOnlyDictionary<string, string> tuple,
+        ODataQuery? query = null,
+        CancellationToken cancellationToken = default
+    ) => TraceCellCalculationAsync(name, Tuples.Of(tuple), query, cancellationToken);
+
+    /// <summary><c>tm1.TraceCellCalculation</c>: how a cell's value is calculated, component by
+    /// component, for a cell given as element paths (such as from <see cref="Tuples.Element"/>,
+    /// supporting alternate hierarchies and multiple hierarchies from the same dimension).
+    /// <c>Components</c> is a complex property, so TM1 wants <c>/</c> paths to expand into it
+    /// (<c>Components/Cube</c>, <c>Components/Tuple</c>, <c>Components/Components/Cube</c>); nested
+    /// options (<c>Components($expand=Cube,Tuple)</c>) get 400 (code 278).</summary>
+    [Tm1Endpoint("Action Cube/TraceCellCalculation")]
+    [Tm1Endpoint("Navigation CalculationComponent/Cube")]
+    [Tm1Endpoint("Navigation CalculationComponent/Tuple")]
+    public Task<CalculationComponent> TraceCellCalculationAsync(
+        string name,
+        IReadOnlyList<ODataPath> tuple,
         ODataQuery? query = null,
         CancellationToken cancellationToken = default
     ) =>
@@ -220,14 +242,32 @@ public sealed class CubeService : Tm1Service
             cancellationToken
         );
 
-    /// <summary><c>tm1.TraceFeeders</c>: what a cell feeds. TM1 (11.8) needs a path to expand into a
-    /// complex property (<c>FedCells/Tuple</c>); nested options (<c>FedCells($expand=Tuple)</c>) get 400.</summary>
+    /// <summary><c>tm1.TraceFeeders</c>: what a cell feeds; <paramref name="tuple"/> maps each
+    /// dimension to an element in its same-named hierarchy. For alternate hierarchies or multiple
+    /// hierarchies from the same dimension, use
+    /// <see cref="TraceFeedersAsync(string, IReadOnlyList{ODataPath}, ODataQuery?, CancellationToken)"/>
+    /// with <see cref="Tuples.Element"/>. TM1 (11.8) needs a path to expand into a complex property
+    /// (<c>FedCells/Tuple</c>); nested options (<c>FedCells($expand=Tuple)</c>) get 400.</summary>
     [Tm1Endpoint("Action Cube/TraceFeeders")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Cube")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Tuple")]
     public Task<FeederTrace> TraceFeedersAsync(
         string name,
         IReadOnlyDictionary<string, string> tuple,
+        ODataQuery? query = null,
+        CancellationToken cancellationToken = default
+    ) => TraceFeedersAsync(name, Tuples.Of(tuple), query, cancellationToken);
+
+    /// <summary><c>tm1.TraceFeeders</c>: what a cell feeds, for a cell given as element paths (such
+    /// as from <see cref="Tuples.Element"/>, supporting alternate hierarchies and multiple hierarchies
+    /// from the same dimension). TM1 (11.8) needs a path to expand into a complex property
+    /// (<c>FedCells/Tuple</c>); nested options (<c>FedCells($expand=Tuple)</c>) get 400.</summary>
+    [Tm1Endpoint("Action Cube/TraceFeeders")]
+    [Tm1Endpoint("Navigation FedCellDescriptor/Cube")]
+    [Tm1Endpoint("Navigation FedCellDescriptor/Tuple")]
+    public Task<FeederTrace> TraceFeedersAsync(
+        string name,
+        IReadOnlyList<ODataPath> tuple,
         ODataQuery? query = null,
         CancellationToken cancellationToken = default
     ) =>
@@ -238,15 +278,36 @@ public sealed class CubeService : Tm1Service
         );
 
     /// <summary><c>tm1.CheckFeeders</c>: the cells under a consolidated cell that aren't fed though they
-    /// have values, chosen by <paramref name="selection"/>. Servers before schema 11.8.32 have no
-    /// <c>Selection</c> and list only the unfed cells: there <see cref="CheckFeedersSelection.Unfed"/> works and
-    /// the others fail with <see cref="Errors.Tm1UnsupportedOperationException"/>.</summary>
+    /// have values, chosen by <paramref name="selection"/>; <paramref name="tuple"/> maps each dimension
+    /// to an element in its same-named hierarchy. For alternate hierarchies or multiple hierarchies from
+    /// the same dimension, use
+    /// <see cref="CheckFeedersAsync(string, IReadOnlyList{ODataPath}, CheckFeedersSelection, ODataQuery?, CancellationToken)"/>
+    /// with <see cref="Tuples.Element"/>. Servers before schema 11.8.32 have no <c>Selection</c> and
+    /// list only the unfed cells: there <see cref="CheckFeedersSelection.Unfed"/> works and the others
+    /// fail with <see cref="Errors.Tm1UnsupportedOperationException"/>.</summary>
     [Tm1Endpoint("Action Cube/CheckFeeders")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Cube")]
     [Tm1Endpoint("Navigation FedCellDescriptor/Tuple")]
     public IAsyncEnumerable<FedCellDescriptor> CheckFeedersAsync(
         string name,
         IReadOnlyDictionary<string, string> tuple,
+        CheckFeedersSelection selection,
+        ODataQuery? query = null,
+        CancellationToken cancellationToken = default
+    ) => CheckFeedersAsync(name, Tuples.Of(tuple), selection, query, cancellationToken);
+
+    /// <summary><c>tm1.CheckFeeders</c>: the cells under a consolidated cell that aren't fed though they
+    /// have values, chosen by <paramref name="selection"/>, for a cell given as element paths (such as
+    /// from <see cref="Tuples.Element"/>, supporting alternate hierarchies and multiple hierarchies from
+    /// the same dimension). Servers before schema 11.8.32 have no <c>Selection</c> and list only the
+    /// unfed cells: there <see cref="CheckFeedersSelection.Unfed"/> works and the others fail with
+    /// <see cref="Errors.Tm1UnsupportedOperationException"/>.</summary>
+    [Tm1Endpoint("Action Cube/CheckFeeders")]
+    [Tm1Endpoint("Navigation FedCellDescriptor/Cube")]
+    [Tm1Endpoint("Navigation FedCellDescriptor/Tuple")]
+    public IAsyncEnumerable<FedCellDescriptor> CheckFeedersAsync(
+        string name,
+        IReadOnlyList<ODataPath> tuple,
         CheckFeedersSelection selection,
         ODataQuery? query = null,
         CancellationToken cancellationToken = default
@@ -266,8 +327,8 @@ public sealed class CubeService : Tm1Service
         );
     }
 
-    private static List<string> Bindings(IReadOnlyDictionary<string, string> tuple) =>
-        tuple.Select(e => ODataPath.Of("Dimensions").Key(e.Key).Nav("Hierarchies").Key(e.Key).Nav("Elements").Key(e.Value).ToString()).ToList();
+    private static List<string> Bindings(IReadOnlyList<ODataPath> tuple) =>
+        Require(tuple, nameof(tuple)).Select(e => Require(e, "element").ToString()).ToList();
 
     private static ODataPath CubePath(string name) => Cubes.Key(Require(name, nameof(name)));
 

@@ -23,6 +23,7 @@ import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.service.Tm1Endpoint;
+import io.skipcheck.tm1.client.service.data.Tuples;
 import io.skipcheck.tm1.client.session.Tm1Session;
 import io.skipcheck.tm1.client.version.Tm1Capability;
 import reactor.core.publisher.Flux;
@@ -377,15 +378,42 @@ public final class CubeService {
 	 * @param name the cube's name
 	 * @param tuple the cell: dimension name to element name, for every dimension of the
 	 * cube in its order (a {@code LinkedHashMap}); each element is in its dimension's
-	 * same-named hierarchy
-	 * @param query what to expand of the result, such as {@code Components},
-	 * {@code Tuple} or {@code Cube}
+	 * same-named hierarchy. For alternate hierarchies or multiple hierarchies from the
+	 * same dimension, use {@link #traceCellCalculation(String, List, ODataQuery)} with
+	 * {@link Tuples#element(String, String, String)}
+	 * @param query what to expand of the result, such as {@code Cube}, {@code Tuple},
+	 * {@code Components/Cube} or {@code Components/Tuple}: {@code Components} is a
+	 * complex property, so TM1 wants a {@code /} path (including deeper levels such as
+	 * {@code Components/Components/Cube}), not nested options
+	 * ({@code Components($expand=Cube,Tuple)} gets 400, code 278)
 	 * @return the calculation's root component
 	 */
 	@Tm1Endpoint("Action Cube/TraceCellCalculation")
 	@Tm1Endpoint("Navigation CalculationComponent/Cube")
 	@Tm1Endpoint("Navigation CalculationComponent/Tuple")
 	public Mono<CalculationComponent> traceCellCalculation(String name, Map<String, String> tuple, ODataQuery query) {
+		return traceCellCalculation(name, List.of(Tuples.of(Objects.requireNonNull(tuple, "tuple"))), query);
+	}
+
+	/**
+	 * {@code tm1.TraceCellCalculation}: how a cell's value is calculated, as a tree of
+	 * rule and consolidation components, for a cell given as element paths (supporting
+	 * alternate hierarchies and multiple hierarchies from the same dimension). Needs
+	 * schema 11.1.0.
+	 * @param name the cube's name
+	 * @param tuple the cell's element paths, in the cube's order, such as from
+	 * {@link Tuples#element(String, String, String)} or {@code List.of(Tuples.of(map))}
+	 * @param query what to expand of the result, such as {@code Cube}, {@code Tuple},
+	 * {@code Components/Cube} or {@code Components/Tuple}: {@code Components} is a
+	 * complex property, so TM1 wants a {@code /} path (including deeper levels such as
+	 * {@code Components/Components/Cube}), not nested options
+	 * ({@code Components($expand=Cube,Tuple)} gets 400, code 278)
+	 * @return the calculation's root component
+	 */
+	@Tm1Endpoint("Action Cube/TraceCellCalculation")
+	@Tm1Endpoint("Navigation CalculationComponent/Cube")
+	@Tm1Endpoint("Navigation CalculationComponent/Tuple")
+	public Mono<CalculationComponent> traceCellCalculation(String name, List<ODataPath> tuple, ODataQuery query) {
 		return session.execute(action(Tm1Operations.CUBE_TRACE_CELL_CALCULATION, name,
 				Map.of("Tuple@odata.bind", bindings(tuple)), CalculationComponent.class)
 			.withQuery(query));
@@ -395,7 +423,8 @@ public final class CubeService {
 	 * {@code tm1.TraceFeeders}: which cells a cell feeds, and the feeder statements that
 	 * do it. Needs schema 11.1.0.
 	 * @param name the cube's name
-	 * @param tuple the cell, as for {@link #traceCellCalculation}
+	 * @param tuple the cell, as for
+	 * {@link #traceCellCalculation(String, Map, ODataQuery)}
 	 * @param query what to expand of the result, such as {@code FedCells/Tuple}:
 	 * {@code FedCells} is a complex property, so TM1 wants a path, not nested options
 	 * ({@code FedCells($expand=Tuple)} gets 400)
@@ -405,6 +434,25 @@ public final class CubeService {
 	@Tm1Endpoint("Navigation FedCellDescriptor/Cube")
 	@Tm1Endpoint("Navigation FedCellDescriptor/Tuple")
 	public Mono<FeederTrace> traceFeeders(String name, Map<String, String> tuple, ODataQuery query) {
+		return traceFeeders(name, List.of(Tuples.of(Objects.requireNonNull(tuple, "tuple"))), query);
+	}
+
+	/**
+	 * {@code tm1.TraceFeeders}: which cells a cell feeds, and the feeder statements that
+	 * do it, for a cell given as element paths (supporting alternate hierarchies and
+	 * multiple hierarchies from the same dimension). Needs schema 11.1.0.
+	 * @param name the cube's name
+	 * @param tuple the cell's element paths, as for
+	 * {@link #traceCellCalculation(String, List, ODataQuery)}
+	 * @param query what to expand of the result, such as {@code FedCells/Tuple}:
+	 * {@code FedCells} is a complex property, so TM1 wants a path, not nested options
+	 * ({@code FedCells($expand=Tuple)} gets 400)
+	 * @return the trace
+	 */
+	@Tm1Endpoint("Action Cube/TraceFeeders")
+	@Tm1Endpoint("Navigation FedCellDescriptor/Cube")
+	@Tm1Endpoint("Navigation FedCellDescriptor/Tuple")
+	public Mono<FeederTrace> traceFeeders(String name, List<ODataPath> tuple, ODataQuery query) {
 		return session.execute(action(Tm1Operations.CUBE_TRACE_FEEDERS, name,
 				Map.of("Tuple@odata.bind", bindings(tuple)), FeederTrace.class)
 			.withQuery(query));
@@ -417,7 +465,8 @@ public final class CubeService {
 	 * {@link CheckFeedersSelection#UNFED} works and the others fail with
 	 * {@link io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException}.
 	 * @param name the cube's name
-	 * @param tuple the cell, as for {@link #traceCellCalculation}
+	 * @param tuple the cell, as for
+	 * {@link #traceCellCalculation(String, Map, ODataQuery)}
 	 * @param selection which cells to list
 	 * @param query what to expand of each cell, such as {@code Tuple} or {@code Cube}
 	 * @return the cells, streamed
@@ -426,6 +475,29 @@ public final class CubeService {
 	@Tm1Endpoint("Navigation FedCellDescriptor/Cube")
 	@Tm1Endpoint("Navigation FedCellDescriptor/Tuple")
 	public Flux<FedCellDescriptor> checkFeeders(String name, Map<String, String> tuple, CheckFeedersSelection selection,
+			ODataQuery query) {
+		return checkFeeders(name, List.of(Tuples.of(Objects.requireNonNull(tuple, "tuple"))), selection, query);
+	}
+
+	/**
+	 * {@code tm1.CheckFeeders}: the cells under a consolidated cell that are fed, not
+	 * fed, or both, to find missing feeders, for a cell given as element paths
+	 * (supporting alternate hierarchies and multiple hierarchies from the same
+	 * dimension). Needs schema 11.1.0. Servers before schema 11.8.32 have no
+	 * {@code Selection} and list only the unfed cells: there
+	 * {@link CheckFeedersSelection#UNFED} works and the others fail with
+	 * {@link io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException}.
+	 * @param name the cube's name
+	 * @param tuple the cell's element paths, as for
+	 * {@link #traceCellCalculation(String, List, ODataQuery)}
+	 * @param selection which cells to list
+	 * @param query what to expand of each cell, such as {@code Tuple} or {@code Cube}
+	 * @return the cells, streamed
+	 */
+	@Tm1Endpoint("Action Cube/CheckFeeders")
+	@Tm1Endpoint("Navigation FedCellDescriptor/Cube")
+	@Tm1Endpoint("Navigation FedCellDescriptor/Tuple")
+	public Flux<FedCellDescriptor> checkFeeders(String name, List<ODataPath> tuple, CheckFeedersSelection selection,
 			ODataQuery query) {
 		Tm1Operation operation = Tm1Operations.CUBE_CHECK_FEEDERS;
 		Map<String, Object> body = new LinkedHashMap<>();
@@ -439,16 +511,11 @@ public final class CubeService {
 			.withParameterDefault("Selection", Objects.requireNonNull(CheckFeedersSelection.UNFED.json())));
 	}
 
-	private static List<String> bindings(Map<String, String> tuple) {
+	private static List<String> bindings(List<ODataPath> tuple) {
 		List<String> bindings = new ArrayList<>();
-		tuple.forEach((dimension,
-				element) -> bindings.add(ODataPath.of("Dimensions")
-					.key(dimension)
-					.nav("Hierarchies")
-					.key(dimension)
-					.nav("Elements")
-					.key(element)
-					.toString()));
+		for (ODataPath element : Objects.requireNonNull(tuple, "tuple")) {
+			bindings.add(Objects.requireNonNull(element, "element").toString());
+		}
 		return bindings;
 	}
 

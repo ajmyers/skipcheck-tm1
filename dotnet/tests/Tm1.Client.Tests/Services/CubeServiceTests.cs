@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Skipcheck.Tm1.Client.Errors;
 using Skipcheck.Tm1.Client.Model;
 using Skipcheck.Tm1.Client.OData;
+using Skipcheck.Tm1.Client.Services;
 
 namespace Skipcheck.Tm1.Client.Tests.Services;
 
@@ -118,5 +119,48 @@ public class CubeServiceTests
         _tm1.Respond = _ => FakeTm1.Collection();
         await tm1.Cubes.CheckFeedersAsync("Sales", cell, CheckFeedersSelection.Unfed).ToListAsync();
         Assert.Equal("{\"Tuple@odata.bind\":" + Elements + ",\"Selection\":\"Unfed\"}", _tm1.Last.Text);
+    }
+
+    [Fact]
+    public async Task TracesByElementPathsWithAlternateAndMultipleHierarchies()
+    {
+        var tm1 = _tm1.Client();
+        ODataPath[] alternate = [Tuples.Element("Region", "Region", "North"), Tuples.Element("Product", "By Category", "Bikes")];
+        const string AlternateJson =
+            """["Dimensions('Region')/Hierarchies('Region')/Elements('North')","Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')"]""";
+        var expand = ODataQuery
+            .None()
+            .Expand("Cube", q => q.Select("Name"))
+            .Expand("Tuple", q => q.Select("Name"))
+            .Expand("Components/Cube", q => q.Select("Name"))
+            .Expand("Components/Tuple", q => q.Select("Name"));
+        _tm1.Respond = _ => new Dictionary<string, object?> { ["Type"] = "Rule" };
+        await tm1.Cubes.TraceCellCalculationAsync("Sales", alternate, expand);
+        Assert.Equal(
+            "Cubes('Sales')/tm1.TraceCellCalculation?$expand=Cube($select%3DName),Tuple($select%3DName),Components/Cube($select%3DName),Components/Tuple($select%3DName)",
+            _tm1.Last.Target
+        );
+        Assert.Equal("{\"Tuple@odata.bind\":" + AlternateJson + "}", _tm1.Last.Text);
+
+        ODataPath[] multi =
+        [
+            Tuples.Element("Product", "Product", "All Products"),
+            Tuples.Element("Product", "By Category", "Bikes"),
+            Tuples.Element("Measure", "Measure", "Amount"),
+        ];
+        const string MultiJson =
+            """["Dimensions('Product')/Hierarchies('Product')/Elements('All%20Products')","Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')","Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"]""";
+        _tm1.Respond = _ => new Dictionary<string, object?> { ["FedCells"] = Array.Empty<object>() };
+        await tm1.Cubes.TraceFeedersAsync("Sales", multi, ODataQuery.None().Expand("FedCells/Tuple"));
+        Assert.Equal("Cubes('Sales')/tm1.TraceFeeders?$expand=FedCells/Tuple", _tm1.Last.Target);
+        Assert.Equal("{\"Tuple@odata.bind\":" + MultiJson + "}", _tm1.Last.Text);
+
+        _tm1.Respond = _ => FakeTm1.Collection();
+        await tm1.Cubes.CheckFeedersAsync("Sales", multi, CheckFeedersSelection.Unfed, ODataQuery.None().Expand("Tuple")).ToListAsync();
+        Assert.Equal("Cubes('Sales')/tm1.CheckFeeders?$expand=Tuple", _tm1.Last.Target);
+        Assert.Equal("{\"Tuple@odata.bind\":" + MultiJson + ",\"Selection\":\"Unfed\"}", _tm1.Last.Text);
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => tm1.Cubes.TraceCellCalculationAsync("Sales", (IReadOnlyList<ODataPath>)null!));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => tm1.Cubes.TraceCellCalculationAsync("Sales", new ODataPath[] { null! }));
     }
 }
