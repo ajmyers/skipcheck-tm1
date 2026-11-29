@@ -35,6 +35,7 @@ import io.skipcheck.tm1.client.ServerAssumptions.Install;
 import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.metadata.Endpoints;
 import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
+import io.skipcheck.tm1.client.service.content.ContentPath;
 import io.skipcheck.tm1.client.service.cube.CubeService;
 import io.skipcheck.tm1.client.version.Tm1Version;
 import reactor.core.publisher.Flux;
@@ -417,6 +418,21 @@ class ConformanceScenariosTest {
 			.isEqualTo("Dimensions('Region')/Hierarchies('Region')/Elements('North')");
 		assertThat(traffic.exchanges().get(1).get("request").get("json").get("Tuple@odata.bind").get(0).asString())
 			.isEqualTo("Dimensions('Product')/Hierarchies('By%20Category')/Elements('Bikes')");
+
+		// Overloaded $type factories (ContentPath.child(String) vs child(Entry)) must
+		// resolve regardless of JVM reflection order
+		Object byId = ConformanceDecoder.decode(ConformanceCodec.json()
+			.readTree(
+					"""
+							{"$type":"ContentPath","factory":"child","args":[{"$type":"ContentPath","factory":"applications","args":[]},"Planning"]}"""),
+				ContentPath.class);
+		assertThat(byId).isEqualTo(ContentPath.applications().child("Planning"));
+		Object byEntry = ConformanceDecoder.decode(ConformanceCodec.json()
+			.readTree(
+					"""
+							{"$type":"ContentPath","factory":"child","args":[{"$type":"ContentPath","factory":"applications","args":[]},{"$model":"Folder","json":{"ID":"Planning","Name":"Planning"}}]}"""),
+				ContentPath.class);
+		assertThat(byEntry).isEqualTo(ContentPath.applications().child("Planning"));
 	}
 
 	@Test

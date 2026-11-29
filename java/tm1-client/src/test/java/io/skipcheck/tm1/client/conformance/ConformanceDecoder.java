@@ -254,16 +254,23 @@ public final class ConformanceDecoder {
 					.forEach(candidates::add);
 			}
 		}
+		IllegalArgumentException last = null;
 		for (Executable candidate : candidates) {
 			boolean instance = candidate instanceof Method m && !Modifier.isStatic(m.getModifiers());
 			Object receiver = instance ? decode(args.get(0), raw) : null;
 			Type[] types = candidate.getGenericParameterTypes();
 			Object[] values = new Object[types.length];
 			boolean fits = true;
-			for (int i = 0; i < types.length && fits; i++) {
-				values[i] = decode(args.get(instance ? i + 1 : i), types[i]);
-				Class<?> type = raw(types[i]);
-				fits = values[i] == null ? !type.isPrimitive() : type.isPrimitive() || type.isInstance(values[i]);
+			try {
+				for (int i = 0; i < types.length && fits; i++) {
+					values[i] = decode(args.get(instance ? i + 1 : i), types[i]);
+					Class<?> type = raw(types[i]);
+					fits = values[i] == null ? !type.isPrimitive() : type.isPrimitive() || type.isInstance(values[i]);
+				}
+			}
+			catch (IllegalArgumentException e) {
+				last = e;
+				fits = false;
 			}
 			if (!fits) {
 				continue;
@@ -276,7 +283,8 @@ public final class ConformanceDecoder {
 				throw new IllegalStateException(e);
 			}
 		}
-		throw new IllegalArgumentException("No factory " + raw.getSimpleName() + "." + factory + " takes " + args);
+		throw new IllegalArgumentException("No factory " + raw.getSimpleName() + "." + factory + " takes " + args,
+				last);
 	}
 
 	/** A query rebuilt from its parts, as every runner rebuilds it. */
