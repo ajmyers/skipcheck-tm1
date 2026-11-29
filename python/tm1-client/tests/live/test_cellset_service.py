@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from skipcheck_tm1 import ODataQuery, Tm1Client, Tm1NotFoundError
+from skipcheck_tm1._generated.operations import Tm1Operations
 from skipcheck_tm1.aio.services.cube import ViewScope
 from skipcheck_tm1.model import (
     CubeCreate,
@@ -21,6 +22,7 @@ from skipcheck_tm1.model import (
 
 from .conftest import CONFIGURED, REASON
 from .support import (
+    assume_supports_parameter,
     dim,
     dimension,
     drop,
@@ -131,3 +133,26 @@ def test_executes_mdx_and_native_views(tm1: Tm1Client, cellset_cube: Any) -> Non
             assert [float(c.value) for c in cellset.cells] == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], view
         finally:
             tm1.cellsets.delete(cellset.id)
+
+
+def test_executes_templated_mdx_and_view_with_context(tm1: Tm1Client, cellset_cube: Any) -> None:
+    assume_supports_parameter(tm1, Tm1Operations.EXECUTE_MDX, "Context")
+    cube, region, measure, _ = cellset_cube
+    templated = f"SELECT {{[{measure}].[{measure}].[Amount]}} ON 0, {{[{region}].[{region}].Members}} ON 1 FROM [{cube}]"
+    context = {"region": "B"}
+    direct = tm1.cellsets.execute(templated, context, ODataQuery.none().expand("Cells", lambda c: c.select("Value")))
+    try:
+        assert [float(c.value) for c in direct.cells] == [1.0, 3.0, 5.0, 7.0]
+    finally:
+        tm1.cellsets.delete(direct.id)
+
+    view = "Templated"
+    tm1.views.create(cube, ViewScope.PUBLIC, MDXViewCreate.builder().name(view).mdx(templated).build())
+    try:
+        via_view = tm1.cellsets.execute_view(cube, ViewScope.PUBLIC, view, context, ODataQuery.none().expand("Cells", lambda c: c.select("Value")))
+        try:
+            assert [float(c.value) for c in via_view.cells] == [1.0, 3.0, 5.0, 7.0]
+        finally:
+            tm1.cellsets.delete(via_view.id)
+    finally:
+        tm1.views.delete(cube, ViewScope.PUBLIC, view)

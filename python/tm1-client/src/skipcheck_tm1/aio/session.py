@@ -740,9 +740,10 @@ class AsyncTm1Session:
 
     async def _prepare(self, call: p.Call) -> p.Call:
         """The call as it can be sent to this server: what it needs is checked first, and so are
-        the parameters its body sends, for a call that names its operation. A parameter the server
-        lacks fails the call, unless its default is what the body sends, in which case it's left
-        out of the body. As Java's ``Connection.prepare``."""
+        the parameters an action's body or a function's path sends, for a call that names its
+        operation. An action parameter the server lacks fails the call, unless its default is
+        what the body sends, in which case it's left out of the body. As Java's
+        ``Connection.prepare``."""
         needed = capability_of(call)
         if needed is None or not self._connection.check_capabilities:
             return call
@@ -751,8 +752,18 @@ class AsyncTm1Session:
         if refused is not None:
             raise refused
         operation = call.checked_operation
+        if operation is None:
+            return call
+        if operation.kind is Tm1Operation.Kind.FUNCTION:
+            sent_params = _function_parameters(call.path, operation)
+            for parameter in operation.parameters:
+                if parameter.name in sent_params and not capabilities.supports_parameter(needed, parameter.name):
+                    missing = capabilities.check_parameter(needed, parameter.name, self._connection.base_url)
+                    assert missing is not None
+                    raise missing
+            return call
         body = call.json_body
-        if operation is None or operation.kind is not Tm1Operation.Kind.ACTION or not isinstance(body, dict):
+        if operation.kind is not Tm1Operation.Kind.ACTION or not isinstance(body, dict):
             return call
         sent = dict(body)
         for parameter in operation.parameters:
@@ -1118,3 +1129,32 @@ class AsyncTm1SessionBuilder:
     def build(self) -> AsyncTm1Session:
         """The session. Nothing is sent to TM1 until the first request."""
         return AsyncTm1Session(**self._settings)
+
+
+def _function_parameters(path: str, operation: Tm1Operation) -> set[str]:
+    """Parameter names written inside the function call segment matching ``operation``."""
+    bare = path.split("?", 1)[0]
+    for segment in reversed(bare.split("/")):
+        open_idx = segment.find("(")
+        if open_idx <= 0 or not segment.endswith(")"):
+            continue
+        call = segment[:open_idx]
+        if call != operation.name and call != operation.import_name:
+            continue
+        inner = segment[open_idx + 1 : -1]
+        if not inner:
+            return set()
+        names: set[str] = set()
+        quoted = False
+        start = 0
+        for i in range(len(inner) + 1):
+            ch = inner[i] if i < len(inner) else ","
+            if ch == "'":
+                quoted = not quoted
+            elif ch == "," and not quoted:
+                eq = inner.find("=", start, i)
+                if eq > start:
+                    names.add(inner[start:eq].strip())
+                start = i + 1
+        return names
+    return set()

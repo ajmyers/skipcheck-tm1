@@ -4,17 +4,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from skipcheck_tm1 import ODataQuery, Tm1Client
+from skipcheck_tm1._generated.operations import Tm1Operations
 from skipcheck_tm1.model import ProcessCreate, UserCreate
 
-from .conftest import CONFIGURED, REASON, client
-from .support import assume_v11, is_v12
+from .conftest import CONFIGURED, REASON, async_client, client
+from .support import assume_supports_parameter, assume_v11, is_v12
 
 pytestmark = pytest.mark.skipif(not CONFIGURED, reason=REASON)
 
@@ -60,6 +63,23 @@ def test_reads_the_transaction_and_audit_logs(tm1: Tm1Client) -> None:
     assert tm1.logs.transaction_log_entries(ODataQuery.none().top(5))
     assert all(e.status_message is None for e in tm1.logs.transaction_log(True, True, ODataQuery.none().top(5)))
     assert tm1.logs.audit_log_entries(ODataQuery.none().expand("AuditDetails").top(5)) == [], "the audit log is off on the test server"
+
+
+def test_tails_the_transaction_log_from_a_start_time(tm1: Tm1Client) -> None:
+    assume_supports_parameter(tm1, Tm1Operations.TAIL_TRANSACTION_LOG, "StartTime")
+    start = datetime.now(UTC) - timedelta(minutes=1)
+
+    async def watch() -> None:
+        async with async_client() as aclient:
+            tail = aclient.logs.tail_transaction_log(0.3, start)
+            try:
+                await asyncio.wait_for(anext(tail), timeout=1.0)
+            except (TimeoutError, StopAsyncIteration):
+                pass
+            finally:
+                await tail.aclose()
+
+    asyncio.run(watch())
 
 
 def test_reads_a_passwords_hash_that_isnt_utf8_as_replacement_characters(tm1: Tm1Client, name: str) -> None:

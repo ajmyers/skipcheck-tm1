@@ -1021,6 +1021,55 @@ def test_checks_no_parameters_once_a_requirement_replaces_the_operation(rt: Runt
     rt.raises(Tm1BadRequestError, lambda: rt.session().collect(request))
 
 
+def test_checks_function_parameters_in_direct_calls_and_batches(rt: Runtime) -> None:
+    from skipcheck_tm1.odata import ODataLiterals
+
+    start_path = ODataPath.function_import("TailTransactionLog", {"StartTime": ODataLiterals.Raw("2026-01-02T03:04:05Z")})
+    with_start = f"GET {start_path}"
+    unsupported = Tm1Request.get(start_path, ODataQuery.none(), dict).requires(Tm1Operations.TAIL_TRANSACTION_LOG)
+    bare = Tm1Request.get(ODataPath.function_import("TailTransactionLog"), ODataQuery.none(), dict).requires(Tm1Operations.TAIL_TRANSACTION_LOG)
+
+    error = rt.raises(Tm1UnsupportedOperationError, lambda: rt.session().execute(unsupported))
+    assert error.missing == "parameter StartTime of operation TailTransactionLog"
+    assert requests_to(rt, with_start) == []
+
+    rt.fake.respond = lambda r: {"responses": [{"id": "1", "status": 200, "body": {}}, {"id": "2", "status": 200, "body": {}}]}
+    batch = rt.session().batch()
+    refused = rt.run(batch.session.execute(unsupported))
+    sent = rt.run(batch.session.execute(bare))
+    rt.run(batch.run())
+    with pytest.raises(Tm1UnsupportedOperationError):
+        refused.result()
+    assert sent.result() == {}
+    batches = requests_to(rt, "POST $batch")
+    assert len(batches) == 1
+    assert "TailTransactionLog()" in batches[0].content.decode()
+    assert "StartTime" not in batches[0].content.decode()
+
+    rt.fake.respond = lambda r: {}
+    unchecked = rt.session(rt.builder().check_capabilities(False))
+    assert rt.run(unchecked.execute(unsupported)) == {}
+    assert len(requests_to(rt, with_start)) == 1
+
+
+def test_checks_function_parameters_with_quoted_values_and_trailing_segments(rt: Runtime) -> None:
+    from skipcheck_tm1.odata import ODataLiterals
+
+    trailing_path = ODataPath.function_import(
+        "TailTransactionLog", {"Label": ODataLiterals.Raw("'a,b=c''d'"), "StartTime": ODataLiterals.Raw("2026-01-02T03:04:05Z")}
+    ).nav("Entries")
+    with_trailing = Tm1Request.get(trailing_path, ODataQuery.none(), dict).requires(Tm1Operations.TAIL_TRANSACTION_LOG)
+    error = rt.raises(Tm1UnsupportedOperationError, lambda: rt.session().execute(with_trailing))
+    assert error.missing == "parameter StartTime of operation TailTransactionLog"
+
+    quoted_path = ODataPath.function_import("TailTransactionLog", {"Label": ODataLiterals.Raw("'StartTime=1'")}).nav("Entries")
+    quoted_only_key = f"GET {quoted_path}"
+    rt.fake.respond = lambda r: {}
+    quoted_only = Tm1Request.get(quoted_path, ODataQuery.none(), dict).requires(Tm1Operations.TAIL_TRANSACTION_LOG)
+    assert rt.run(rt.session().execute(quoted_only)) == {}
+    assert len(requests_to(rt, quoted_only_key)) == 1
+
+
 def test_fails_only_the_calls_that_need_them_in_a_batch_when_the_capabilities_cant_be_read(rt: Runtime) -> None:
     rt.fake.metadata = b"<html>Not metadata</html>"
     rt.fake.respond = lambda r: {"responses": [{"id": "1", "status": 200, "body": {}}]}

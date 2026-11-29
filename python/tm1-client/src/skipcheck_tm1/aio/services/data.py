@@ -181,13 +181,27 @@ class CellsetService(Service):
     """
 
     @endpoint("ActionImport ExecuteMDX")
-    async def execute(self, mdx: str, query: ODataQuery | None = None, **options: Any) -> Cellset:
+    async def execute(
+        self,
+        mdx: str,
+        context: Mapping[str, Any] | ODataQuery | None = None,
+        query: ODataQuery | None = None,
+        **options: Any,
+    ) -> Cellset:
         """``ExecuteMDX``: runs an MDX query, leaving its cellset on the server until
         :meth:`delete`. Expand ``Axes`` and ``Cells`` (with ``$top`` and ``$select``) to get them
-        in the same round trip. The cellset has its ``ID``."""
+        in the same round trip. With ``context`` (schema 12.5.0), renders templated MDX; fails
+        with ``Tm1UnsupportedOperationError`` on TM1 11 before sending a request."""
+        if isinstance(context, ODataQuery):
+            if query is not None:
+                raise TypeError("query given twice")
+            context, query = None, context
         operation = Tm1Operations.EXECUTE_MDX
-        request = Tm1Request.post(_import(operation), {"MDX": _require(mdx, "mdx")}, Cellset)
-        return await self._session.execute(request.with_query(ODataQuery.of(query, **options)).requires(operation.capability()))
+        body: dict[str, Any] = {"MDX": _require(mdx, "mdx")}
+        if context is not None:
+            body["Context"] = dict(context)
+        request = Tm1Request.post(_import(operation), body, Cellset).with_query(ODataQuery.of(query, **options))
+        return await self._session.execute(request.requires(operation) if context is not None else request.requires(operation.capability()))
 
     @endpoint("ActionImport ExecuteMDXStatement")
     async def execute_statement(self, mdx: str) -> None:
@@ -199,17 +213,27 @@ class CellsetService(Service):
         await self._session.execute(request.requires(operation.capability()))
 
     @endpoint("Action NativeView/Execute", "Action MDXView/Execute")
-    async def execute_view(self, cube: str, scope: ViewScope, view: str, query: ODataQuery | None = None, **options: Any) -> Cellset:
+    async def execute_view(
+        self,
+        cube: str,
+        scope: ViewScope,
+        view: str,
+        context: Mapping[str, Any] | ODataQuery | None = None,
+        query: ODataQuery | None = None,
+        **options: Any,
+    ) -> Cellset:
         """``tm1.Execute`` on a native or MDX view: its cellset, with its ``ID``, left on the
-        server until :meth:`delete`."""
-        path = (
-            ODataPath.of("Cubes")
-            .key(_require(cube, "cube"))
-            .nav(_require(scope, "scope").navigation())
-            .key(_require(view, "view"))
-            .action(Tm1Operations.NATIVE_VIEW_EXECUTE.name)
-        )
-        return await self._session.execute(Tm1Request.post(path, {}, Cellset).with_query(ODataQuery.of(query, **options)))
+        server until :meth:`delete`. With ``context`` (schema 12.5.0), renders a templated MDX
+        view; fails with ``Tm1UnsupportedOperationError`` on TM1 11 before sending a request."""
+        if isinstance(context, ODataQuery):
+            if query is not None:
+                raise TypeError("query given twice")
+            context, query = None, context
+        operation = Tm1Operations.MDX_VIEW_EXECUTE if context is not None else Tm1Operations.NATIVE_VIEW_EXECUTE
+        path = ODataPath.of("Cubes").key(_require(cube, "cube")).nav(_require(scope, "scope").navigation()).key(_require(view, "view")).action(operation.name)
+        body: dict[str, Any] = {} if context is None else {"Context": dict(context)}
+        request = Tm1Request.post(path, body, Cellset).with_query(ODataQuery.of(query, **options))
+        return await self._session.execute(request.requires(operation) if context is not None else request)
 
     @endpoint("EntitySet Cellsets")
     async def list(self, query: ODataQuery | None = None, **options: Any) -> list[Cellset]:

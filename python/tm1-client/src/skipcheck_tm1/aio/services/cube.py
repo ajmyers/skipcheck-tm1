@@ -24,11 +24,14 @@ from ...odata import ODataPath, ODataQuery
 from ...operation import Tm1Operation
 from ...request import Tm1Request
 from ...values import ViewScope
+from ...version import Tm1Capability
 from ._base import Service, _require
 
 __all__ = ["CubeService", "ViewScope", "ViewService"]
 
 _CUBES = ODataPath.of("Cubes")
+_MEASURES_DIMENSION = Tm1Capability.property("tm1.Cube", "MeasuresDimension")
+_TIME_DIMENSION = Tm1Capability.property("tm1.Cube", "TimeDimension")
 
 
 def _bindings(tuple_: Mapping[str, str]) -> list[str]:
@@ -114,6 +117,22 @@ class CubeService(Service):
         request = Tm1Request.list(_cube(name).nav("Dimensions"), ODataQuery.of(query, **options), Dimension)
         return await self._session.collect(request)
 
+    @endpoint("Navigation Cube/MeasuresDimension")
+    async def measures_dimension(self, name: str, query: ODataQuery | None = None, **options: Any) -> Dimension:
+        """``GET Cubes('name')/MeasuresDimension``: the cube's designated measures dimension
+        (TM1 12). Fails with ``Tm1UnsupportedOperationError`` on servers whose ``$metadata``
+        doesn't expose it."""
+        request = Tm1Request.get(_cube(name).nav("MeasuresDimension"), ODataQuery.of(query, **options), Dimension).requires(_MEASURES_DIMENSION)
+        return await self._session.execute(request)
+
+    @endpoint("Navigation Cube/TimeDimension")
+    async def time_dimension(self, name: str, query: ODataQuery | None = None, **options: Any) -> Dimension:
+        """``GET Cubes('name')/TimeDimension``: the cube's designated time dimension (TM1 12).
+        Fails with ``Tm1UnsupportedOperationError`` on servers whose ``$metadata`` doesn't
+        expose it."""
+        request = Tm1Request.get(_cube(name).nav("TimeDimension"), ODataQuery.of(query, **options), Dimension).requires(_TIME_DIMENSION)
+        return await self._session.execute(request)
+
     @endpoint("Function Cube/DimensionsStorageOrder")
     async def dimensions_storage_order(self, name: str, query: ODataQuery | None = None, **options: Any) -> list[Dimension]:
         """``tm1.DimensionsStorageOrder()``: the dimensions in the order TM1 stores the cube's
@@ -160,6 +179,25 @@ class CubeService(Service):
     async def release(self, name: str) -> None:
         """``tm1.Release``. Needs schema 11.8.34."""
         await self._session.execute(_action(Tm1Operations.CUBE_RELEASE, name, {}, None))
+
+    @endpoint("Action Cube/StartCollectingRuleStats")
+    async def start_collecting_rule_stats(self, name: str) -> None:
+        """``tm1.StartCollectingRuleStats``: turns on rule statistics collection. Needs schema
+        12.0.0; on TM1 11, fails with ``Tm1UnsupportedOperationError`` before sending a request."""
+        await self._session.execute(_action(Tm1Operations.CUBE_START_COLLECTING_RULE_STATS, name, {}, None))
+
+    @endpoint("Action Cube/StopCollectingRuleStats")
+    async def stop_collecting_rule_stats(self, name: str) -> None:
+        """``tm1.StopCollectingRuleStats``: turns off rule statistics collection. Needs schema
+        12.0.0; on TM1 11, fails with ``Tm1UnsupportedOperationError`` before sending a request."""
+        await self._session.execute(_action(Tm1Operations.CUBE_STOP_COLLECTING_RULE_STATS, name, {}, None))
+
+    @endpoint("Action Cube/FlushCollectedRuleStats")
+    async def flush_collected_rule_stats(self, name: str) -> None:
+        """``tm1.FlushCollectedRuleStats``: updates the rule stats cube with collected rule
+        statistics. Needs schema 12.0.0; on TM1 11, fails with ``Tm1UnsupportedOperationError``
+        before sending a request."""
+        await self._session.execute(_action(Tm1Operations.CUBE_FLUSH_COLLECTED_RULE_STATS, name, {}, None))
 
     @endpoint("Action Cube/CheckRules")
     async def check_rules(self, name: str, rules: str | None = None) -> list[RuleSyntaxError]:
