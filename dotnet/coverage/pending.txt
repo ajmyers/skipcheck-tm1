@@ -1,11 +1,2 @@
 # Endpoints the .NET client doesn't implement yet. This list only shrinks: implementing an
 # endpoint means taking it off (CoverageGateTests).
-# Added in TM1 schema 12.6.0 (slated for #473):
-Action Chore/ExecuteWithReturn
-Action Cube/FlushCollectedRuleStats
-Action Cube/StartCollectingRuleStats
-Action Cube/StopCollectingRuleStats
-ActionImport ExecuteChoreWithReturn
-Navigation ChoreExecuteResult/ErrorLogFile
-Navigation Cube/MeasuresDimension
-Navigation Cube/TimeDimension

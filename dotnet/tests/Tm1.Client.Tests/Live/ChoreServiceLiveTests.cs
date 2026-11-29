@@ -129,6 +129,34 @@ public sealed class ChoreServiceLiveTests : IAsyncLifetime
         Assert.Equal("marker_" + _id, dimension.Name);
     }
 
+    [Tm1Fact]
+    public async Task RunsTheChoreWithReturn()
+    {
+        if (!await ServerAssumptions.SupportsAsync(_tm1, Tm1Operations.ChoreExecuteWithReturn))
+        {
+            return;
+        }
+        var saved = await Chores.ExecuteWithReturnAsync(Chore, ODataQuery.None().Expand("ErrorLogFile"));
+        Assert.Equal(ChoreExecuteStatusCode.CompletedSuccessfully, saved.ChoreExecuteStatusCode);
+        Assert.Equal("marker_" + _id, (await _tm1.Dimensions.GetAsync("marker_" + _id)).Name);
+
+        var transient = await Chores.ExecuteWithReturnAsync(
+            ChoreCreate
+                .Builder()
+                .Name("tm1net_transient_" + _id)
+                .StartTime(DateTimeOffset.Parse("2026-01-01T02:00:00Z", System.Globalization.CultureInfo.InvariantCulture))
+                .DstSensitive(false)
+                .Active(false)
+                .ExecutionMode(ChoreExecutionMode.SingleCommit)
+                .Frequency(TimeSpan.FromDays(1))
+                .Tasks([TaskFor("second_" + _id)])
+                .Build(),
+            ODataQuery.None().Expand("ErrorLogFile")
+        );
+        Assert.Equal(ChoreExecuteStatusCode.CompletedSuccessfully, transient.ChoreExecuteStatusCode);
+        Assert.Equal("second_" + _id, (await _tm1.Dimensions.GetAsync("second_" + _id)).Name);
+    }
+
     private async Task<bool> Active() => (await Chores.GetAsync(Chore)).Active == true;
 
     private ChoreTaskCreate TaskFor(string marker) =>

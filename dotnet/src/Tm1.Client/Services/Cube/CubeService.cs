@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Skipcheck.Tm1.Client.Model;
 using Skipcheck.Tm1.Client.OData;
 using Skipcheck.Tm1.Client.Session;
+using Skipcheck.Tm1.Client.Version;
 
 namespace Skipcheck.Tm1.Client.Services;
 
@@ -38,6 +39,8 @@ namespace Skipcheck.Tm1.Client.Services;
 public sealed class CubeService : Tm1Service
 {
     private static readonly ODataPath Cubes = ODataPath.Of("Cubes");
+    private static readonly Tm1Capability MeasuresDimension = Tm1Capability.Property("tm1.Cube", "MeasuresDimension");
+    private static readonly Tm1Capability TimeDimension = Tm1Capability.Property("tm1.Cube", "TimeDimension");
 
     /// <summary>A service that sends its requests through <paramref name="session"/>.</summary>
     public CubeService(Tm1Session session)
@@ -92,6 +95,20 @@ public sealed class CubeService : Tm1Service
     [Tm1Endpoint("Navigation Cube/Dimensions")]
     public IAsyncEnumerable<Dimension> DimensionsAsync(string name, ODataQuery? query = null, CancellationToken cancellationToken = default) =>
         Session.StreamAsync(Tm1Request.List<Dimension>(CubePath(name).Nav("Dimensions"), query), cancellationToken);
+
+    /// <summary><c>GET Cubes('name')/MeasuresDimension</c>: the cube's designated measures dimension
+    /// (TM1 12). Fails with <c>Tm1UnsupportedOperationException</c> on servers whose <c>$metadata</c>
+    /// doesn't expose it.</summary>
+    [Tm1Endpoint("Navigation Cube/MeasuresDimension")]
+    public Task<Dimension> MeasuresDimensionAsync(string name, ODataQuery? query = null, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(Tm1Request.Get<Dimension>(CubePath(name).Nav("MeasuresDimension"), query).Requires(MeasuresDimension), cancellationToken);
+
+    /// <summary><c>GET Cubes('name')/TimeDimension</c>: the cube's designated time dimension (TM1 12).
+    /// Fails with <c>Tm1UnsupportedOperationException</c> on servers whose <c>$metadata</c> doesn't
+    /// expose it.</summary>
+    [Tm1Endpoint("Navigation Cube/TimeDimension")]
+    public Task<Dimension> TimeDimensionAsync(string name, ODataQuery? query = null, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(Tm1Request.Get<Dimension>(CubePath(name).Nav("TimeDimension"), query).Requires(TimeDimension), cancellationToken);
 
     /// <summary><c>tm1.DimensionsStorageOrder()</c>: the dimensions in the order TM1 stores the cube's cells.</summary>
     [Tm1Endpoint("Function Cube/DimensionsStorageOrder")]
@@ -149,6 +166,25 @@ public sealed class CubeService : Tm1Service
     [Tm1Endpoint("Action Cube/Release")]
     public Task ReleaseAsync(string name, CancellationToken cancellationToken = default) =>
         Session.ExecuteAsync(Action(Tm1Operations.CubeRelease, name), cancellationToken);
+
+    /// <summary><c>tm1.StartCollectingRuleStats</c>: turns on rule statistics collection. Needs schema
+    /// 12.0.0; on TM1 11, fails with <c>Tm1UnsupportedOperationException</c> before sending a request.</summary>
+    [Tm1Endpoint("Action Cube/StartCollectingRuleStats")]
+    public Task StartCollectingRuleStatsAsync(string name, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(Action(Tm1Operations.CubeStartCollectingRuleStats, name), cancellationToken);
+
+    /// <summary><c>tm1.StopCollectingRuleStats</c>: turns off rule statistics collection. Needs schema
+    /// 12.0.0; on TM1 11, fails with <c>Tm1UnsupportedOperationException</c> before sending a request.</summary>
+    [Tm1Endpoint("Action Cube/StopCollectingRuleStats")]
+    public Task StopCollectingRuleStatsAsync(string name, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(Action(Tm1Operations.CubeStopCollectingRuleStats, name), cancellationToken);
+
+    /// <summary><c>tm1.FlushCollectedRuleStats</c>: updates the rule stats cube with collected rule
+    /// statistics. Needs schema 12.0.0; on TM1 11, fails with <c>Tm1UnsupportedOperationException</c>
+    /// before sending a request.</summary>
+    [Tm1Endpoint("Action Cube/FlushCollectedRuleStats")]
+    public Task FlushCollectedRuleStatsAsync(string name, CancellationToken cancellationToken = default) =>
+        Session.ExecuteAsync(Action(Tm1Operations.CubeFlushCollectedRuleStats, name), cancellationToken);
 
     /// <summary><c>tm1.CheckRules</c>: the syntax errors in the cube's rules, or in <paramref name="rules"/>
     /// if given (checked as if they were the cube's, without saving them); none if they compile.</summary>

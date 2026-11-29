@@ -115,6 +115,37 @@ public sealed class ChoreService : Tm1Service
     public Task ExecuteAsync(string name, CancellationToken cancellationToken = default) =>
         Session.ExecuteAsync(Action(Tm1Operations.ChoreExecute, name, new()), cancellationToken);
 
+    /// <summary><c>tm1.ExecuteWithReturn</c>: runs a saved chore and says how it ended. Needs schema
+    /// 12.5.0; on TM1 11, fails with <c>Tm1UnsupportedOperationException</c> before sending a request.</summary>
+    [Tm1Endpoint("Action Chore/ExecuteWithReturn")]
+    [Tm1Endpoint("Navigation ChoreExecuteResult/ErrorLogFile")]
+    public Task<ChoreExecuteResult> ExecuteWithReturnAsync(string name, ODataQuery? query = null, CancellationToken cancellationToken = default)
+    {
+        var operation = Tm1Operations.ChoreExecuteWithReturn;
+        return Session.ExecuteAsync(
+            Tm1Request
+                .Post<ChoreExecuteResult>(ChorePath(name).Action(operation.Name), new Dictionary<string, object?>())
+                .WithQuery(query)
+                .Requires(operation.Capability()),
+            cancellationToken
+        );
+    }
+
+    /// <summary><c>ExecuteChoreWithReturn</c>: runs a chore definition that needn't be saved, and says
+    /// how it ended. Needs schema 12.5.0; on TM1 11, fails with <c>Tm1UnsupportedOperationException</c>
+    /// before sending a request.</summary>
+    [Tm1Endpoint("ActionImport ExecuteChoreWithReturn")]
+    [Tm1Endpoint("Navigation ChoreExecuteResult/ErrorLogFile")]
+    public Task<ChoreExecuteResult> ExecuteWithReturnAsync(ChoreCreate definition, ODataQuery? query = null, CancellationToken cancellationToken = default)
+    {
+        var operation = Tm1Operations.ExecuteChoreWithReturn;
+        var body = new Dictionary<string, object?> { ["Chore"] = Require(definition, nameof(definition)) };
+        return Session.ExecuteAsync(
+            Tm1Request.Post<ChoreExecuteResult>(ODataPath.Of(operation.Import), body).WithQuery(query).Requires(operation.Capability()),
+            cancellationToken
+        );
+    }
+
     /// <summary><c>tm1.Activate</c>: schedules the chore. Deprecated in TM1 schema 11.8.3: patch
     /// <c>Active</c> with <c>UpdateAsync</c>.</summary>
     [Obsolete("Deprecated in TM1 schema 11.8.3: patch Active with UpdateAsync.")]

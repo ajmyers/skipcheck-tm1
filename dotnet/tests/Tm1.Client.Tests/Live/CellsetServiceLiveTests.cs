@@ -163,5 +163,50 @@ public sealed class CellsetServiceLiveTests : IAsyncLifetime
         }
     }
 
+    [Tm1Fact]
+    public async Task ExecutesTemplatedMdxAndViewWithContext()
+    {
+        if (!await ServerAssumptions.SupportsParameterAsync(_tm1, Tm1Operations.ExecuteMdx, "Context"))
+        {
+            return;
+        }
+        var templated = $"SELECT {{[{Measure}].[{Measure}].[Amount]}} ON 0, {{[{Region}].[{Region}].Members}} ON 1 FROM [{_cube}]";
+        var context = new Dictionary<string, object?> { ["region"] = "N" };
+        var direct = await Cellsets.ExecuteAsync(templated, context, ODataQuery.None().Expand("Cells", c => c.Select("Value")));
+        try
+        {
+            Assert.Equal([1.0, 3.0, 5.0, 7.0], Values(direct.Cells!));
+        }
+        finally
+        {
+            await Cellsets.DeleteAsync(direct.Id!);
+        }
+
+        var viewName = "Templated_" + Guid.NewGuid().ToString("N")[..8];
+        await _tm1.Views.CreateAsync(_cube, ViewScope.Public, MDXViewCreate.Builder().Name(viewName).Mdx(templated).Build());
+        try
+        {
+            var viaView = await Cellsets.ExecuteViewAsync(
+                _cube,
+                ViewScope.Public,
+                viewName,
+                context,
+                ODataQuery.None().Expand("Cells", c => c.Select("Value"))
+            );
+            try
+            {
+                Assert.Equal([1.0, 3.0, 5.0, 7.0], Values(viaView.Cells!));
+            }
+            finally
+            {
+                await Cellsets.DeleteAsync(viaView.Id!);
+            }
+        }
+        finally
+        {
+            await _tm1.Views.DeleteAsync(_cube, ViewScope.Public, viewName);
+        }
+    }
+
     private static List<double> Values(IEnumerable<CellsetCell> cells) => cells.Select(c => c.Value!.Value.GetDouble()).ToList();
 }
