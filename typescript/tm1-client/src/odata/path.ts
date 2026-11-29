@@ -6,6 +6,7 @@ import { ODataLiterals } from "./literals.js";
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const QUALIFIED = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const CUSTOM = /^![A-Za-z_][A-Za-z0-9_]*$/;
 
 function identifier(name: string): string {
   if (typeof name !== "string" || !IDENTIFIER.test(name)) {
@@ -17,6 +18,11 @@ function identifier(name: string): string {
 function qualified(name: string): string {
   if (typeof name !== "string" || !QUALIFIED.test(name)) throw new RangeError(`Not a qualified OData name: '${name}'`);
   return name;
+}
+
+function customSegment(segment: string): string {
+  if (typeof segment !== "string" || !CUSTOM.test(segment)) throw new RangeError(`Not a custom OData segment (!identifier): '${segment}'`);
+  return segment;
 }
 
 function keyValue(value: unknown): string {
@@ -85,6 +91,12 @@ export class ODataPath {
    * OData identifier. */
   nav(property: string): ODataPath {
     return this.append(identifier(property));
+  }
+
+  /** Adds a custom OData extension segment beginning with `!`, such as `!uploads` in
+   * `ibm.odata.mpu.v1`. */
+  custom(segment: string): ODataPath {
+    return this.append(customSegment(segment));
   }
 
   /** Adds a type-cast segment, such as `tm1.NativeView`: the namespace-qualified type name. */

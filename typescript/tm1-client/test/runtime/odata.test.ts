@@ -256,6 +256,7 @@ describe("ODataPath", () => {
     expect(ODataPath.of("Dimensions").count().toString()).toBe("Dimensions/$count");
     expect(ODataPath.of("Cubes").key("Sales").nav("Dimensions").ref().toString()).toBe("Cubes('Sales')/Dimensions/$ref");
     expect(ODataPath.of("Threads").key(42).toString()).toBe("Threads(42)");
+    expect(ODataPath.of("Contents").key("Files").custom("!uploads").key("u1").toString()).toBe("Contents('Files')/!uploads('u1')");
   });
 
   it("writes compound keys in order", () => {
@@ -304,6 +305,10 @@ describe("ODataPath", () => {
   it.each(["", "Cubes('x')", "a/b", "1abc", "$metadata", "Cubes Sales"])("refuses names that aren't identifiers: %j", (name) => {
     expect(() => ODataPath.of(name)).toThrow(RangeError);
     expect(() => ODataPath.of("Cubes").nav(name)).toThrow(RangeError);
+  });
+
+  it.each(["", "uploads", "!", "!1abc", "!uploads('x')", "!a/b"])("refuses invalid custom segments: %j", (segment) => {
+    expect(() => ODataPath.of("Contents").custom(segment)).toThrow(RangeError);
   });
 
   it("refuses two keys on one segment", () => {

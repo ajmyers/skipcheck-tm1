@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Tm1EngineSource, Tm1Source } from "@skipcheck/tm1-testcontainers";
-import { type Tm1Capabilities, type Tm1Client, type Tm1Operation, Tm1Version } from "../../src/index.js";
+import { type Tm1Capabilities, type Tm1Capability, type Tm1Client, type Tm1Operation, Tm1Version } from "../../src/index.js";
 import { Repo } from "../support/repo.js";
 
 /** What a live test needs of the server it runs against, as Java's `ServerAssumptions`, so the suite
@@ -58,6 +58,12 @@ function described(capabilities: Tm1Capabilities): string {
 export async function lacks(tm1: Tm1Client, operation: Tm1Operation): Promise<string | undefined> {
   const capabilities = await tm1.session.capabilities();
   return capabilities.supports(operation.capability()) ? undefined : `${described(capabilities)} doesn't define ${operation.endpoint()}`;
+}
+
+/** Why the test can't go on, if the server doesn't define the capability. */
+export async function lacksCapability(tm1: Tm1Client, capability: Tm1Capability): Promise<string | undefined> {
+  const capabilities = await tm1.session.capabilities();
+  return capabilities.supports(capability) ? undefined : `${described(capabilities)} doesn't define ${capability.describe()}`;
 }
 
 /** Why the test can't go on, if the server's operation hasn't the parameter. */

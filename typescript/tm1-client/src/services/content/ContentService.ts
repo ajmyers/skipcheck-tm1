@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Document, Entry, Folder, LocalizedAttributes, Tm1Operations, type EntryCreate } from "../../generated/index.js";
+import { Tm1ProtocolException } from "../../errors/index.js";
+import { Document, Entry, Folder, LocalizedAttributes, MultipartUpload, MultipartUploadPart, Tm1Operations, type EntryCreate } from "../../generated/index.js";
+import { Json } from "../../model.js";
 import { ODataPath, type ODataQuery } from "../../odata/index.js";
 import type { Tm1Operation } from "../../operation.js";
 import { Tm1Request } from "../../request.js";
 import type { Tm1CallOptions } from "../../session/session.js";
 import { Tm1Stream } from "../../stream.js";
 import { required } from "../../util.js";
+import { Tm1Capability } from "../../version/index.js";
 import { Tm1Service, type Tm1Endpoints } from "../service.js";
 import { isDirectDocumentRoot, type ContentPath } from "./ContentPath.js";
 import { ContentScope } from "./ContentScope.js";
+
+const MPU = Tm1Capability.reference("ibm.odata.mpu.v1");
 
 /** A document's content to upload, in any form Node and browsers have: bytes, a `Blob` (a browser's
  * `File`), a `ReadableStream` (a `fetch` body, `Readable.toWeb(fs.createReadStream(…))`), or an
@@ -68,6 +73,11 @@ export class ContentService extends Tm1Service {
     document: ["Navigation DocumentReference/Document"],
     content: ["Navigation DocumentReference/Document"],
     upload: ["Navigation DocumentReference/Document"],
+    createMultipartUpload: ["Navigation DocumentReference/Document"],
+    uploadPart: ["Navigation DocumentReference/Document"],
+    multipartUploadParts: ["Navigation DocumentReference/Document"],
+    completeMultipartUpload: ["Navigation DocumentReference/Document"],
+    abortMultipartUpload: ["Navigation DocumentReference/Document"],
   } as const satisfies Tm1Endpoints<ContentService>;
 
   /** `GET Contents`, streamed: the root folders (`Applications` and `Blobs` on TM1 11;
@@ -154,6 +164,58 @@ export class ContentService extends Tm1Service {
     await this.session.execute(Tm1Request.put(path, bytes), options);
   }
 
+  /** Initiates a multipart upload (`ibm.odata.mpu.v1`) on a document's `Content` stream:
+   * `POST …/Content/mpu.CreateMultipartUpload`. Requires TM1 12 (`ibm.odata.mpu.v1` in `$metadata`);
+   * on TM1 11, fails with `Tm1UnsupportedOperationException` before sending a request. */
+  createMultipartUpload(document: ContentPath, options?: Tm1CallOptions): Promise<MultipartUpload> {
+    const path = documentPath(document, "document").nav("Content").action("mpu.CreateMultipartUpload");
+    return this.session.execute(Tm1Request.post(path, null, MultipartUpload).requires(MPU), options);
+  }
+
+  /** Uploads one part of an active multipart upload: `POST …/Content/!uploads('uploadId')/Parts` as
+   * `application/octet-stream`. TM1 assigns the part's `PartNumber` and returns its SHA-1
+   * `@odata.etag` and `Size`. */
+  async uploadPart(document: ContentPath, uploadId: string, content: ContentSource, options?: Tm1CallOptions): Promise<MultipartUploadPart> {
+    const path = uploadPath(document, uploadId).nav("Parts");
+    const bytes = await gather(required(content, "content"));
+    return this.session.execute(Tm1Request.post(path, bytes, MultipartUploadPart).requires(MPU), options);
+  }
+
+  /** Lists the parts uploaded so far for an active multipart upload:
+   * `GET …/Content/!uploads('uploadId')/Parts`. */
+  multipartUploadParts(document: ContentPath, uploadId: string, options?: Tm1CallOptions): Tm1Stream<MultipartUploadPart> {
+    const path = uploadPath(document, uploadId).nav("Parts");
+    return this.session.stream(Tm1Request.list(path, null, MultipartUploadPart).requires(MPU), options);
+  }
+
+  /** Completes a multipart upload by assembling `parts` in order:
+   * `POST …/Content/!uploads('uploadId')/mpu.Complete`. Returns the SHA-1 digest of the assembled
+   * document content. */
+  async completeMultipartUpload(document: ContentPath, uploadId: string, parts: readonly MultipartUploadPart[], options?: Tm1CallOptions): Promise<string> {
+    const list = required(parts, "parts");
+    if (list.length === 0) throw new RangeError("parts must not be empty");
+    const payload = list.map((part) => {
+      required(part, "part");
+      const partNumber = part.PartNumber;
+      const etag = part["@odata.etag"];
+      if (typeof partNumber !== "string" || !partNumber.trim()) throw new RangeError("part.PartNumber must not be blank");
+      if (typeof etag !== "string" || !etag.trim()) throw new RangeError("part['@odata.etag'] must not be blank");
+      return { PartNumber: partNumber, ETag: etag };
+    });
+    const path = uploadPath(document, uploadId).action("mpu.Complete");
+    const raw = await this.session.execute(Tm1Request.post(path, { Parts: payload }, Json).requires(MPU), options);
+    if (raw !== null && typeof raw === "object" && typeof (raw as { value?: unknown }).value === "string") {
+      return (raw as { value: string }).value;
+    }
+    throw new Tm1ProtocolException("mpu.Complete answered with no string value", undefined, "POST", path.toString());
+  }
+
+  /** Aborts an active multipart upload and discards its uploaded parts:
+   * `DELETE …/Content/!uploads('uploadId')`. */
+  abortMultipartUpload(document: ContentPath, uploadId: string, options?: Tm1CallOptions): Promise<void> {
+    return this.session.execute(Tm1Request.delete(uploadPath(document, uploadId)).requires(MPU), options);
+  }
+
   private relocate(
     operation: Tm1Operation,
     entry: ContentPath,
@@ -176,6 +238,12 @@ function pathOf(entry: ContentPath, name: string): ODataPath {
 function documentPath(entry: ContentPath, name: string): ODataPath {
   const path = pathOf(entry, name);
   return isDirectDocumentRoot(entry) ? path.cast("tm1.Document") : path.cast("tm1.DocumentReference").nav("Document");
+}
+
+function uploadPath(document: ContentPath, uploadId: string): ODataPath {
+  const path = documentPath(document, "document");
+  if (typeof uploadId !== "string" || !uploadId.trim()) throw new RangeError("uploadId must not be blank");
+  return path.nav("Content").custom("!uploads").key(uploadId);
 }
 
 async function gather(content: ContentSource): Promise<Uint8Array> {

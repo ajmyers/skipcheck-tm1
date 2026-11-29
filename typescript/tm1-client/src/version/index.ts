@@ -83,9 +83,9 @@ export interface Tm1Departure {
   readonly note: string;
 }
 
-/** What a {@link Tm1Capability} names: an entity set, a singleton, a bound or unbound operation, or
- * a property. */
-export type Tm1CapabilityKind = "EntitySet" | "Singleton" | "BoundOperation" | "UnboundOperation" | "Property";
+/** What a {@link Tm1Capability} names: an entity set, a singleton, a bound or unbound operation,
+ * a property, or a referenced schema namespace. */
+export type Tm1CapabilityKind = "EntitySet" | "Singleton" | "BoundOperation" | "UnboundOperation" | "Property" | "Reference";
 
 function simple(qualified: string): string {
   return qualified.slice(qualified.lastIndexOf(".") + 1);
@@ -133,6 +133,11 @@ export class Tm1Capability {
     return new Tm1Capability("Property", type, property);
   }
 
+  /** A schema namespace defined or referenced by `$metadata`, such as `ibm.odata.mpu.v1`. */
+  static reference(namespace: string): Tm1Capability {
+    return new Tm1Capability("Reference", null, namespace);
+  }
+
   /** A copy recording the schema version that added it: the version from `Core.Revisions`, such as
    * `11.8.34`. */
   since(schemaVersion: string): Tm1Capability {
@@ -154,6 +159,8 @@ export class Tm1Capability {
         return "singleton " + this.name;
       case "UnboundOperation":
         return "operation " + this.name;
+      case "Reference":
+        return "reference " + this.name;
       default:
         return simple(this.type!) + "." + simple(this.name);
     }
@@ -257,6 +264,7 @@ export class Tm1Capabilities {
     private readonly entitySets: Set<string>,
     private readonly singletons: Set<string>,
     private readonly imports: Set<string>,
+    private readonly references: Set<string>,
     private readonly aliases: Map<string, string>,
     /** Each operation's parameters, by "binding type/name" or by import name, one set per
      * overload, without the binding parameter. */
@@ -302,6 +310,11 @@ export class Tm1Capabilities {
     const sets = new Set<string>();
     const singletons = new Set<string>();
     const imports = new Set<string>();
+    const references = new Set<string>();
+    for (const include of descendants(top, "Include")) {
+      const includeNs = include.attributes["Namespace"];
+      if (includeNs) references.add(includeNs);
+    }
     const parameters = new Map<string, Set<string>[]>();
     const unbound = new Map<string, Set<string>[]>();
     const importsOf = new Map<string, string>();
@@ -312,6 +325,7 @@ export class Tm1Capabilities {
     let version: string | undefined;
     for (const schema of schemas) {
       const ns = schema.attributes["Namespace"]!;
+      if (ns) references.add(ns);
       for (const a of childrenOf(schema, "Annotation")) {
         if ((a.attributes["Term"] ?? "").endsWith("SchemaVersion")) version = a.attributes["String"] ?? textOf(a).trim();
       }
@@ -380,7 +394,7 @@ export class Tm1Capabilities {
     }
     // An import's parameters, under its own name, once every schema is read
     for (const [name, imported] of importsOf) parameters.set(name, unbound.get(imported) ?? []);
-    return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, aliases, parameters);
+    return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters);
   }
 
   /** A copy that knows the server's product version, for the message of a refusal. */
@@ -394,6 +408,7 @@ export class Tm1Capabilities {
       this.entitySets,
       this.singletons,
       this.imports,
+      this.references,
       this.aliases,
       this.parameters,
     );
@@ -408,6 +423,8 @@ export class Tm1Capabilities {
         return this.singletons.has(capability.name);
       case "UnboundOperation":
         return this.imports.has(capability.name);
+      case "Reference":
+        return this.references.has(capability.name);
       case "BoundOperation":
         return this.hierarchy(capability.type!).some((t) => this.bound.get(t)?.has(simple(capability.name)) ?? false);
       default:
