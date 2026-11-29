@@ -65,6 +65,12 @@ public sealed partial class ODataPath : IEquatable<ODataPath>
     /// <c>Views</c>.</summary>
     public ODataPath Nav(string property) => Append(Identifier(property));
 
+    /// <summary>Adds a custom OData extension segment beginning with <c>!</c>, such as
+    /// <c>!uploads</c> in <c>ibm.odata.mpu.v1</c>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="segment"/> isn't <c>!</c> followed by
+    /// an OData identifier.</exception>
+    public ODataPath Custom(string segment) => Append(CustomSegment(segment));
+
     /// <summary>Adds a type-cast segment, such as <c>tm1.NativeView</c>.</summary>
     public ODataPath Cast(string qualifiedType) => Append(Qualified(qualifiedType));
 
@@ -166,9 +172,21 @@ public sealed partial class ODataPath : IEquatable<ODataPath>
         return name;
     }
 
+    private static string CustomSegment(string segment)
+    {
+        if (segment is null || !CustomPattern().IsMatch(segment))
+        {
+            throw new ArgumentException($"Not a custom OData segment (!identifier): '{segment}'");
+        }
+        return segment;
+    }
+
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*$")]
     private static partial Regex IdentifierPattern();
 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")]
     private static partial Regex QualifiedPattern();
+
+    [GeneratedRegex(@"\A![A-Za-z_][A-Za-z0-9_]*\z")]
+    private static partial Regex CustomPattern();
 }

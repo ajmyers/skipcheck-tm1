@@ -12,6 +12,7 @@ using Skipcheck.Tm1.Client.Errors;
 using Skipcheck.Tm1.Client.Model;
 using Skipcheck.Tm1.Client.OData;
 using Skipcheck.Tm1.Client.Services;
+using Skipcheck.Tm1.Client.Version;
 
 namespace Skipcheck.Tm1.Client.Tests.Live;
 
@@ -222,6 +223,43 @@ public class ContentServiceLiveTests
                 raw.Close(cookie);
             }
             await tm1.Contents.DeleteAsync(folder);
+        }
+    }
+
+    [Tm1Fact]
+    public async Task UploadsInPartsAndAbortsOnTm1V12()
+    {
+        await using var tm1 = Live.Client();
+        if (!await ServerAssumptions.SupportsAsync(tm1, Tm1Capability.Reference("ibm.odata.mpu.v1")))
+        {
+            return; // multipart uploads (ibm.odata.mpu.v1) are TM1 v12+ (xUnit 2 can't skip once started)
+        }
+        var filename = Live.Name() + ".txt";
+        var created = await tm1.Contents.CreateAsync(ContentPath.Files(), ContentScope.Public, DocumentCreate.Builder().Name(filename).Build());
+        var doc = ContentPath.Files().Child(created);
+        try
+        {
+            var upload = await tm1.Contents.CreateMultipartUploadAsync(doc);
+            Assert.False(string.IsNullOrWhiteSpace(upload.UploadID));
+            var part1 = await tm1.Contents.UploadPartAsync(doc, upload.UploadID!, Encoding.UTF8.GetBytes("hello "));
+            var part2 = await tm1.Contents.UploadPartAsync(doc, upload.UploadID!, Encoding.UTF8.GetBytes("world!"));
+            Assert.Equal(6, part1.Size);
+            Assert.Equal(6, part2.Size);
+            var parts = await tm1.Contents.MultipartUploadPartsAsync(doc, upload.UploadID!).ToListAsync();
+            Assert.Equal(2, parts.Count);
+            var sha1 = await tm1.Contents.CompleteMultipartUploadAsync(doc, upload.UploadID!, [part1, part2]);
+            Assert.Equal("430ce34d020724ed75a196dfc2ad67c77772d169", sha1);
+            Assert.Equal("hello world!", Text(await tm1.Contents.ContentAsync(doc)));
+
+            var aborted = await tm1.Contents.CreateMultipartUploadAsync(doc);
+            Assert.False(string.IsNullOrWhiteSpace(aborted.UploadID));
+            await tm1.Contents.UploadPartAsync(doc, aborted.UploadID!, Encoding.UTF8.GetBytes("discard"));
+            await tm1.Contents.AbortMultipartUploadAsync(doc, aborted.UploadID!);
+            Assert.Equal("hello world!", Text(await tm1.Contents.ContentAsync(doc)));
+        }
+        finally
+        {
+            await LiveModel.Quietly(() => tm1.Contents.DeleteAsync(doc));
         }
     }
 }

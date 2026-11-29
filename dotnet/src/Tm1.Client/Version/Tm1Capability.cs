@@ -28,6 +28,10 @@ public sealed record Tm1Capability
         /// <summary>A structural or navigation property of a type, such as
         /// <c>tm1.Cube/Rules</c>.</summary>
         Property,
+
+        /// <summary>A schema namespace defined or referenced by <c>$metadata</c>, such as
+        /// <c>ibm.odata.mpu.v1</c>.</summary>
+        Reference,
     }
 
     /// <summary>A capability.</summary>
@@ -83,6 +87,11 @@ public sealed record Tm1Capability
     /// <param name="property">The property's name, such as <c>Rules</c>.</param>
     public static Tm1Capability Property(string type, string property) => new(CapabilityKind.Property, type, property, null);
 
+    /// <summary>A schema namespace defined or referenced by <c>$metadata</c>, such as
+    /// <c>ibm.odata.mpu.v1</c>.</summary>
+    /// <param name="namespaceName">The schema namespace.</param>
+    public static Tm1Capability Reference(string namespaceName) => new(CapabilityKind.Reference, null, namespaceName, null);
+
     /// <summary>A copy recording the schema version that added it, from <c>Core.Revisions</c>, such
     /// as <c>11.8.34</c>.</summary>
     public Tm1Capability Since(string schemaVersion) => new(Kind, Type, Name, schemaVersion ?? throw new ArgumentNullException(nameof(schemaVersion)));
@@ -98,6 +107,7 @@ public sealed record Tm1Capability
             CapabilityKind.EntitySet => "entity set " + Name,
             CapabilityKind.Singleton => "singleton " + Name,
             CapabilityKind.UnboundOperation => "operation " + Name,
+            CapabilityKind.Reference => "reference " + Name,
             _ => Simple(Type!) + "." + Simple(Name), // a bound operation or a property: the constructor checks it has a type
         };
 

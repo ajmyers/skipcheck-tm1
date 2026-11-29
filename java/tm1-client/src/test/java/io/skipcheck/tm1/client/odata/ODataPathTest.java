@@ -36,6 +36,8 @@ class ODataPathTest {
 		assertThat(ODataPath.of("Cubes").key("Sales").nav("Dimensions").ref())
 			.hasToString("Cubes('Sales')/Dimensions/$ref");
 		assertThat(ODataPath.of("Threads").key(42)).hasToString("Threads(42)");
+		assertThat(ODataPath.of("Contents").key("Files").nav("Content").custom("!uploads").key("u1").nav("Parts"))
+			.hasToString("Contents('Files')/Content/!uploads('u1')/Parts");
 	}
 
 	@Test
@@ -96,6 +98,12 @@ class ODataPathTest {
 	void refusesNamesThatArentIdentifiers(String name) {
 		assertThatIllegalArgumentException().isThrownBy(() -> ODataPath.of(name));
 		assertThatIllegalArgumentException().isThrownBy(() -> ODataPath.of("Cubes").nav(name));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "", "uploads", "!", "!1abc", "!uploads('x')", "!a/b" })
+	void refusesInvalidCustomSegments(String segment) {
+		assertThatIllegalArgumentException().isThrownBy(() -> ODataPath.of("Contents").custom(segment));
 	}
 
 	@Test

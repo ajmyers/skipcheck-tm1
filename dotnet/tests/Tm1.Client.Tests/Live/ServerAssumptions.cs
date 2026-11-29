@@ -29,6 +29,9 @@ internal static class ServerAssumptions
     public static async Task<bool> SupportsAsync(Tm1Client tm1, Tm1Operation operation) =>
         (await tm1.Session.CapabilitiesAsync()).Supports(operation.Capability());
 
+    /// <summary>Whether the server defines the capability.</summary>
+    public static async Task<bool> SupportsAsync(Tm1Client tm1, Tm1Capability capability) => (await tm1.Session.CapabilitiesAsync()).Supports(capability);
+
     /// <summary>Whether the server's operation has the parameter.</summary>
     public static async Task<bool> SupportsParameterAsync(Tm1Client tm1, Tm1Operation operation, string parameter) =>
         (await tm1.Session.CapabilitiesAsync()).SupportsParameter(operation.Capability(), parameter);

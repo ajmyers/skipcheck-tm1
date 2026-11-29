@@ -128,8 +128,9 @@ public final class Tm1Session {
 		// means
 		return connection.prepare(request)
 			.flatMap(ready -> async != null && ready.response() != Tm1Request.Response.BYTES
-					? connection.async(inSandbox(ready), async, asyncWait).next()
-					: connection.execute(inSandbox(ready)));
+					&& !(ready.body() instanceof Tm1Request.Bytes)
+							? connection.async(inSandbox(ready), async, asyncWait).next()
+							: connection.execute(inSandbox(ready)));
 	}
 
 	/**

@@ -76,4 +76,18 @@ public class Tm1CapabilitiesTests
             "entity set Bananas isn't defined by the TM1 server at http://tm1:8010/api/v1/ (the server reports schema 11.8.35, product version 11.8.03500.6)",
             Current.Check(Tm1Capability.EntitySet("Bananas"), "http://tm1:8010/api/v1/")?.Message
         );
+
+    [Fact]
+    public void ChecksReferencedSchemaNamespaces()
+    {
+        var v12 = Tm1Capabilities.Parse(File.ReadAllText(Repo.SnapshotFor("12.6.0")), Tm1Version.Parse("12.6.7"));
+        var mpu = Tm1Capability.Reference("ibm.odata.mpu.v1");
+        Assert.False(Current.Supports(mpu));
+        Assert.True(v12.Supports(mpu));
+        Assert.True(v12.Supports(Tm1Capability.Reference("ibm.tm1.api.v1")));
+        var error = Current.Check(mpu, "http://tm1:8010/api/v1/");
+        Assert.NotNull(error);
+        Assert.Equal("reference ibm.odata.mpu.v1", error.Missing);
+        Assert.Contains("reference ibm.odata.mpu.v1 isn't defined by the TM1 server", error.Message);
+    }
 }

@@ -16,12 +16,14 @@ namespace Skipcheck.Tm1.Client.Version;
 public sealed class Tm1Capabilities
 {
     private static readonly XNamespace Edm = "http://docs.oasis-open.org/odata/ns/edm";
+    private static readonly XNamespace Edmx = "http://docs.oasis-open.org/odata/ns/edmx";
 
     private readonly Dictionary<string, (string? Base, HashSet<string> Members)> _types;
     private readonly Dictionary<string, HashSet<string>> _bound;
     private readonly HashSet<string> _entitySets;
     private readonly HashSet<string> _singletons;
     private readonly HashSet<string> _imports;
+    private readonly HashSet<string> _references;
     private readonly Dictionary<string, string> _aliases;
 
     // Each operation's parameters, by "binding type/name" or by import name, one set per overload,
@@ -37,6 +39,7 @@ public sealed class Tm1Capabilities
         HashSet<string> entitySets,
         HashSet<string> singletons,
         HashSet<string> imports,
+        HashSet<string> references,
         Dictionary<string, string> aliases,
         Dictionary<string, List<HashSet<string>>> parameters
     )
@@ -50,6 +53,7 @@ public sealed class Tm1Capabilities
         _entitySets = entitySets;
         _singletons = singletons;
         _imports = imports;
+        _references = references;
         _aliases = aliases;
     }
 
@@ -124,10 +128,19 @@ public sealed class Tm1Capabilities
         var sets = new HashSet<string>();
         var singletons = new HashSet<string>();
         var imports = new HashSet<string>();
+        var references = new HashSet<string>();
+        foreach (var include in doc.Descendants(Edmx + "Include"))
+        {
+            if ((string?)include.Attribute("Namespace") is { Length: > 0 } includeNs)
+            {
+                references.Add(includeNs);
+            }
+        }
         string? version = null;
         foreach (var schema in schemas)
         {
             var ns = Required(schema, "Namespace");
+            references.Add(ns);
             foreach (
                 var a in schema
                     .Elements(Edm + "Annotation")
@@ -204,7 +217,7 @@ public sealed class Tm1Capabilities
         {
             parameters[name] = unbound.TryGetValue(imported, out var overloads) ? overloads : [];
         }
-        return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, aliases, parameters);
+        return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters);
     }
 
     private static void Add(Dictionary<string, List<HashSet<string>>> parameters, string key, IEnumerable<string> names)
@@ -218,7 +231,7 @@ public sealed class Tm1Capabilities
 
     /// <summary>A copy that knows the server's product version.</summary>
     public Tm1Capabilities WithProductVersion(Tm1Version? productVersion) =>
-        new(SchemaVersion, productVersion, Endpoints, _types, _bound, _entitySets, _singletons, _imports, _aliases, _parameters);
+        new(SchemaVersion, productVersion, Endpoints, _types, _bound, _entitySets, _singletons, _imports, _references, _aliases, _parameters);
 
     /// <summary>Whether the server's <c>$metadata</c> defines
     /// <paramref name="capability"/>.</summary>
@@ -230,6 +243,7 @@ public sealed class Tm1Capabilities
             Tm1Capability.CapabilityKind.EntitySet => _entitySets.Contains(capability.Name),
             Tm1Capability.CapabilityKind.Singleton => _singletons.Contains(capability.Name),
             Tm1Capability.CapabilityKind.UnboundOperation => _imports.Contains(capability.Name),
+            Tm1Capability.CapabilityKind.Reference => _references.Contains(capability.Name),
             Tm1Capability.CapabilityKind.BoundOperation => Hierarchy(capability.Type!) // not null for a bound operation or a property: Tm1Capability's constructor checks
                 .Any(t => _bound.TryGetValue(t, out var ops) && ops.Contains(Simple(capability.Name))),
             _ => Hierarchy(capability.Type!).Any(t => _types[t].Members.Contains(capability.Name)),

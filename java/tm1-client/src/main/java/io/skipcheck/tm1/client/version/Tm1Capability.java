@@ -52,7 +52,13 @@ public record Tm1Capability(Kind kind, @Nullable String type, String name, @Null
 		/**
 		 * A structural or navigation property of a type, such as {@code tm1.Cube/Rules}.
 		 */
-		PROPERTY
+		PROPERTY,
+
+		/**
+		 * A CSDL schema namespace defined or referenced by {@code $metadata}, such as
+		 * {@code ibm.odata.mpu.v1}.
+		 */
+		REFERENCE
 
 	}
 
@@ -117,6 +123,16 @@ public record Tm1Capability(Kind kind, @Nullable String type, String name, @Null
 	}
 
 	/**
+	 * A CSDL schema namespace defined or referenced by {@code $metadata}, such as
+	 * {@code ibm.odata.mpu.v1}.
+	 * @param namespace the schema namespace
+	 * @return the capability
+	 */
+	public static Tm1Capability reference(String namespace) {
+		return new Tm1Capability(Kind.REFERENCE, null, namespace, null);
+	}
+
+	/**
 	 * A copy recording the schema version that added it.
 	 * @param schemaVersion the version from {@code Core.Revisions}, such as
 	 * {@code 11.8.34}
@@ -145,6 +161,7 @@ public record Tm1Capability(Kind kind, @Nullable String type, String name, @Null
 			case SINGLETON -> "singleton " + name;
 			case UNBOUND_OPERATION -> "operation " + name;
 			case BOUND_OPERATION, PROPERTY -> simple(Objects.requireNonNull(type)) + "." + simple(name);
+			case REFERENCE -> "reference " + name;
 		};
 	}
 

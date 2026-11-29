@@ -2,7 +2,9 @@
 
 package io.skipcheck.tm1.client.service.content;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -12,18 +14,23 @@ import org.springframework.core.io.buffer.DataBuffer;
 
 import io.skipcheck.tm1.client.Tm1Operation;
 import io.skipcheck.tm1.client.Tm1Request;
+import io.skipcheck.tm1.client.error.Tm1ProtocolException;
 import io.skipcheck.tm1.client.model.Document;
 import io.skipcheck.tm1.client.model.Entry;
 import io.skipcheck.tm1.client.model.EntryCreate;
 import io.skipcheck.tm1.client.model.Folder;
 import io.skipcheck.tm1.client.model.LocalizedAttributes;
+import io.skipcheck.tm1.client.model.MultipartUpload;
+import io.skipcheck.tm1.client.model.MultipartUploadPart;
 import io.skipcheck.tm1.client.model.Tm1Operations;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.service.Tm1Endpoint;
 import io.skipcheck.tm1.client.session.Tm1Session;
+import io.skipcheck.tm1.client.version.Tm1Capability;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.JsonNode;
 
 /**
  * The contents tree, where Planning Analytics keeps applications: folders, documents,
@@ -61,6 +68,8 @@ import reactor.core.publisher.Mono;
  * {@snippet class = examples.ContentServiceExamples region = cubes}
  */
 public final class ContentService {
+
+	private static final Tm1Capability MPU = Tm1Capability.reference("ibm.odata.mpu.v1");
 
 	private final Tm1Session session;
 
@@ -226,10 +235,10 @@ public final class ContentService {
 	/**
 	 * Replaces a document's {@code Content}. The path is a document reference in
 	 * {@code Applications}, or a direct document under {@code Blobs}, {@code Files},
-	 * {@code Home}, or {@code Session}. TM1 (11.8) refuses a chunked upload, so the
-	 * content is gathered and sent with its length: it's held in memory whole while it's
-	 * sent. If the session has to log in again, {@code content} is subscribed again, so
-	 * it should be one that can be, such as {@code DataBufferUtils.read} of a file.
+	 * {@code Home}, or {@code Session}. TM1 (11.8) refuses a chunked upload, so on TM1 11
+	 * the content is gathered and sent with its length; on TM1 12 it's streamed directly.
+	 * If the session has to log in again, {@code content} is subscribed again, so it
+	 * should be one that can be, such as {@code DataBufferUtils.read} of a file.
 	 * @param document where it is
 	 * @param content the bytes
 	 * @return completes when they're written
@@ -237,6 +246,119 @@ public final class ContentService {
 	@Tm1Endpoint("Navigation DocumentReference/Document")
 	public Mono<Void> upload(ContentPath document, Publisher<DataBuffer> content) {
 		return session.execute(Tm1Request.put(document(document).nav("Content"), content));
+	}
+
+	/**
+	 * Initiates a multipart upload ({@code ibm.odata.mpu.v1}) on a document's
+	 * {@code Content} stream: {@code POST .../Content/mpu.CreateMultipartUpload}.
+	 * Requires TM1 12 ({@code ibm.odata.mpu.v1} in {@code $metadata}); on TM1 11, fails
+	 * with {@code Tm1UnsupportedOperationException} before sending a request.
+	 * @param document where the document or {@code DocumentReference} is
+	 * @return the initiated upload with its server-assigned {@code uploadID}
+	 */
+	@Tm1Endpoint("Navigation DocumentReference/Document")
+	public Mono<MultipartUpload> createMultipartUpload(ContentPath document) {
+		ODataPath path = document(Objects.requireNonNull(document, "document")).nav("Content")
+			.action("mpu.CreateMultipartUpload");
+		return session.execute(Tm1Request.post(path, null, MultipartUpload.class).requires(MPU));
+	}
+
+	/**
+	 * Uploads one part of an active multipart upload:
+	 * {@code POST .../Content/!uploads('uploadId')/Parts} as
+	 * {@code application/octet-stream}. TM1 assigns the part's {@code partNumber} and
+	 * returns its SHA-1 {@code etag} and {@code size}. If the session has to log in
+	 * again, {@code content} is subscribed again, so it should be re-subscribable.
+	 * @param document where the document or {@code DocumentReference} is
+	 * @param uploadId the upload ID returned by {@link #createMultipartUpload}
+	 * @param content the part's bytes
+	 * @return the uploaded part, ready to pass to {@link #completeMultipartUpload}
+	 */
+	@Tm1Endpoint("Navigation DocumentReference/Document")
+	public Mono<MultipartUploadPart> uploadPart(ContentPath document, String uploadId, Publisher<DataBuffer> content) {
+		ODataPath path = uploadPath(document, uploadId).nav("Parts");
+		return session.execute(Tm1Request
+			.post(path, new Tm1Request.Bytes(Objects.requireNonNull(content, "content")), MultipartUploadPart.class)
+			.requires(MPU));
+	}
+
+	/**
+	 * Lists the parts uploaded so far for an active multipart upload:
+	 * {@code GET .../Content/!uploads('uploadId')/Parts}.
+	 * @param document where the document or {@code DocumentReference} is
+	 * @param uploadId the upload ID
+	 * @return the uploaded parts
+	 */
+	@Tm1Endpoint("Navigation DocumentReference/Document")
+	public Flux<MultipartUploadPart> multipartUploadParts(ContentPath document, String uploadId) {
+		ODataPath path = uploadPath(document, uploadId).nav("Parts");
+		return session.stream(Tm1Request.list(path, ODataQuery.none(), MultipartUploadPart.class).requires(MPU));
+	}
+
+	/**
+	 * Completes a multipart upload by assembling the uploaded {@code parts} in order:
+	 * {@code POST .../Content/!uploads('uploadId')/mpu.Complete}.
+	 * @param document where the document or {@code DocumentReference} is
+	 * @param uploadId the upload ID
+	 * @param parts the parts to concatenate, in assembly order; must not be empty
+	 * @return the SHA-1 digest of the assembled document content
+	 */
+	@Tm1Endpoint("Navigation DocumentReference/Document")
+	public Mono<String> completeMultipartUpload(ContentPath document, String uploadId,
+			List<MultipartUploadPart> parts) {
+		Objects.requireNonNull(parts, "parts");
+		if (parts.isEmpty()) {
+			throw new IllegalArgumentException("parts must not be empty");
+		}
+		List<Map<String, String>> payload = new ArrayList<>(parts.size());
+		for (MultipartUploadPart part : parts) {
+			Objects.requireNonNull(part, "part");
+			String partNumber = part.partNumber();
+			String etag = part.etag();
+			if (partNumber == null || partNumber.isBlank()) {
+				throw new IllegalArgumentException("part.partNumber must not be blank");
+			}
+			if (etag == null || etag.isBlank()) {
+				throw new IllegalArgumentException("part.etag must not be blank");
+			}
+			Map<String, String> entry = new LinkedHashMap<>();
+			entry.put("PartNumber", partNumber);
+			entry.put("ETag", etag);
+			payload.add(entry);
+		}
+		ODataPath path = uploadPath(document, uploadId).action("mpu.Complete");
+		return session.execute(Tm1Request.post(path, Map.of("Parts", payload), JsonNode.class).requires(MPU))
+			.switchIfEmpty(Mono.error(() -> new Tm1ProtocolException("TM1's mpu.Complete response was empty", null,
+					"POST", path.toString(), null)))
+			.map(body -> {
+				JsonNode value = body.get("value");
+				if (value == null || !value.isString()) {
+					throw new Tm1ProtocolException("TM1's mpu.Complete response has no string value: " + body, null,
+							"POST", path.toString(), null);
+				}
+				return value.asString();
+			});
+	}
+
+	/**
+	 * Aborts an active multipart upload and discards its uploaded parts:
+	 * {@code DELETE .../Content/!uploads('uploadId')}.
+	 * @param document where the document or {@code DocumentReference} is
+	 * @param uploadId the upload ID
+	 * @return completes when the upload is discarded
+	 */
+	@Tm1Endpoint("Navigation DocumentReference/Document")
+	public Mono<Void> abortMultipartUpload(ContentPath document, String uploadId) {
+		return session.execute(Tm1Request.delete(uploadPath(document, uploadId)).requires(MPU));
+	}
+
+	private static ODataPath uploadPath(ContentPath document, String uploadId) {
+		Objects.requireNonNull(document, "document");
+		Objects.requireNonNull(uploadId, "uploadId");
+		if (uploadId.isBlank()) {
+			throw new IllegalArgumentException("uploadId must not be blank");
+		}
+		return document(document).nav("Content").custom("!uploads").key(uploadId);
 	}
 
 	private static ODataPath document(ContentPath entry) {

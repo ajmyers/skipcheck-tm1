@@ -25,6 +25,7 @@ import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -561,10 +562,20 @@ final class Connection {
 				ready = spec;
 			}
 			else if (body instanceof Tm1Request.Bytes bytes) {
-				// TM1 (11.8) refuses a chunked body with 400, so the bytes are gathered
-				// and sent with their length
-				ready = spec.contentType(MediaType.APPLICATION_OCTET_STREAM)
-					.body(DataBufferUtils.join(bytes.content()), DataBuffer.class);
+				if (authSessionUri != null && request.method().equals(HttpMethod.PUT)) {
+					// TM1 12 accepts chunked PUT uploads, so stream without buffering the
+					// whole content in memory
+					ready = spec.contentType(MediaType.APPLICATION_OCTET_STREAM)
+						.body(bytes.content(), DataBuffer.class);
+				}
+				else {
+					// TM1 (11.8) refuses a chunked body with 400, so the bytes are
+					// gathered and sent with their length
+					ready = spec.contentType(MediaType.APPLICATION_OCTET_STREAM)
+						.body(DataBufferUtils.join(bytes.content())
+							.defaultIfEmpty(DefaultDataBufferFactory.sharedInstance.allocateBuffer(0)),
+								DataBuffer.class);
+				}
 			}
 			else {
 				ready = spec.contentType(MediaType.APPLICATION_JSON).bodyValue(json(body));

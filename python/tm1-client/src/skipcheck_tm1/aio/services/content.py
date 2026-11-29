@@ -5,18 +5,23 @@ Java client's ``io.skipcheck.tm1.client.service.content``)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from ..._calls import endpoint
-from ..._generated.model import Document, Entry, Folder, LocalizedAttributes
+from ..._generated.model import Document, Entry, Folder, LocalizedAttributes, MultipartUpload, MultipartUploadPart
 from ..._generated.operations import Tm1Operations
+from ...errors import Tm1ProtocolError
 from ...odata import ODataPath, ODataQuery
 from ...operation import Tm1Operation
 from ...request import Tm1Request
 from ...values import ContentPath, ContentScope
+from ...version import Tm1Capability
 from ._base import Service, _require
 
 __all__ = ["ContentPath", "ContentScope", "ContentService"]
+
+_MPU = Tm1Capability.reference("ibm.odata.mpu.v1")
 
 
 class ContentService(Service):
@@ -156,6 +161,58 @@ class ContentService(Service):
         path = _document(document).nav("Content")
         await self._session.execute(Tm1Request.put(path, bytes(_require(content, "content"))))
 
+    @endpoint("Navigation DocumentReference/Document")
+    async def create_multipart_upload(self, document: ContentPath) -> MultipartUpload:
+        """Initiates a multipart upload (``ibm.odata.mpu.v1``) on a document's ``Content`` stream:
+        ``POST .../Content/mpu.CreateMultipartUpload``. Requires TM1 12; on TM1 11, fails with
+        ``Tm1UnsupportedOperationError`` before sending a request."""
+        path = _document(document).nav("Content").action("mpu.CreateMultipartUpload")
+        return await self._session.execute(Tm1Request.post(path, {}, MultipartUpload).requires(_MPU))
+
+    @endpoint("Navigation DocumentReference/Document")
+    async def upload_part(self, document: ContentPath, upload_id: str, content: bytes) -> MultipartUploadPart:
+        """Uploads one part of an active multipart upload:
+        ``POST .../Content/!uploads('upload_id')/Parts`` as ``application/octet-stream``."""
+        path = _upload_path(document, upload_id).nav("Parts")
+        return await self._session.execute(Tm1Request.post(path, bytes(_require(content, "content")), MultipartUploadPart).requires(_MPU))
+
+    @endpoint("Navigation DocumentReference/Document")
+    async def multipart_upload_parts(self, document: ContentPath, upload_id: str) -> list[MultipartUploadPart]:
+        """Lists the parts uploaded so far for an active multipart upload:
+        ``GET .../Content/!uploads('upload_id')/Parts``."""
+        path = _upload_path(document, upload_id).nav("Parts")
+        return await self._session.collect(Tm1Request.list(path, ODataQuery.none(), MultipartUploadPart).requires(_MPU))
+
+    @endpoint("Navigation DocumentReference/Document")
+    async def complete_multipart_upload(self, document: ContentPath, upload_id: str, parts: Sequence[MultipartUploadPart]) -> str:
+        """Completes a multipart upload by assembling ``parts`` in order:
+        ``POST .../Content/!uploads('upload_id')/mpu.Complete``. Returns the SHA-1 digest of the
+        assembled document content."""
+        part_list = list(_require(parts, "parts"))
+        if not part_list:
+            raise ValueError("parts must not be empty")
+        payload = []
+        for p in part_list:
+            part = _require(p, "part")
+            if not isinstance(part.part_number, str) or not part.part_number.strip():
+                raise ValueError("part.part_number must not be blank")
+            if not isinstance(part.etag, str) or not part.etag.strip():
+                raise ValueError("part.etag must not be blank")
+            payload.append({"PartNumber": part.part_number, "ETag": part.etag})
+        path = _upload_path(document, upload_id).action("mpu.Complete")
+        raw = await self._session.execute(Tm1Request.post(path, {"Parts": payload}, dict).requires(_MPU))
+        value = raw.get("value") if isinstance(raw, dict) else None
+        if not isinstance(value, str):
+            raise Tm1ProtocolError(f"TM1's mpu.Complete response has no string value: {raw!r}", None, "POST", str(path))
+        return value
+
+    @endpoint("Navigation DocumentReference/Document")
+    async def abort_multipart_upload(self, document: ContentPath, upload_id: str) -> None:
+        """Aborts an active multipart upload and discards its uploaded parts:
+        ``DELETE .../Content/!uploads('upload_id')``."""
+        path = _upload_path(document, upload_id)
+        await self._session.execute(Tm1Request.delete(path).requires(_MPU))
+
     async def _relocate(self, operation: Tm1Operation, entry: ContentPath, target: ContentPath, scope: ContentScope, name: str | None) -> Entry:
         body: dict[str, Any] = {
             "Target@odata.bind": str(_path(target)),
@@ -180,3 +237,10 @@ def _path(entry: ContentPath) -> ODataPath:
 def _document(entry: ContentPath) -> ODataPath:
     path = _path(entry)
     return path.cast("tm1.Document") if entry._is_direct_document_root() else path.cast("tm1.DocumentReference").nav("Document")
+
+
+def _upload_path(document: ContentPath, upload_id: str) -> ODataPath:
+    uid = _require(upload_id, "upload_id")
+    if not isinstance(uid, str) or not uid.strip():
+        raise ValueError("upload_id must not be blank")
+    return _document(document).nav("Content").custom("!uploads").key(uid)

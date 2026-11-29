@@ -20,6 +20,8 @@ import io.skipcheck.tm1.client.conformance.ConformanceCodec;
 import io.skipcheck.tm1.client.conformance.ConformanceTm1;
 import io.skipcheck.tm1.client.error.Tm1ConflictException;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
+import io.skipcheck.tm1.client.error.Tm1ProtocolException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.CubeReference;
 import io.skipcheck.tm1.client.model.CubeReferenceCreate;
 import io.skipcheck.tm1.client.model.Document;
@@ -31,6 +33,8 @@ import io.skipcheck.tm1.client.model.FolderCreate;
 import io.skipcheck.tm1.client.model.Link;
 import io.skipcheck.tm1.client.model.LinkCreate;
 import io.skipcheck.tm1.client.model.LocalizedAttributes;
+import io.skipcheck.tm1.client.model.MultipartUpload;
+import io.skipcheck.tm1.client.model.MultipartUploadPart;
 import io.skipcheck.tm1.client.odata.Filter;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
@@ -483,6 +487,128 @@ class ContentServiceTest {
 		tm1().json("{\"Size\":5}");
 		conformance.call("contents", "document", ContentPath.root("Custom").child("data.bin"), ODataQuery.none());
 		assertThat(tm1().last().target()).isEqualTo("Contents('Custom')/Contents('data.bin')/tm1.Document");
+	}
+
+	@Test
+	void uploadsInPartsAndCompletesOnTm1V12() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		ContentPath fileDoc = ContentPath.files().child("reports").child("big.bin");
+
+		tm1().json("{\"UploadID\":\"71cb2ee7\"}");
+		MultipartUpload upload = conformance.call("contents", "createMultipartUpload", fileDoc);
+		assertThat(upload.uploadID()).isEqualTo("71cb2ee7");
+		assertThat(tm1().last().key()).isEqualTo(
+				"POST Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/mpu.CreateMultipartUpload");
+
+		tm1().json("{\"@odata.etag\":\"e1\",\"PartNumber\":\"p1\",\"Size\":6}");
+		MultipartUploadPart part1 = conformance.call("contents", "uploadPart", fileDoc, "71cb2ee7", bytes("hello "));
+		assertThat(part1).isEqualTo(new MultipartUploadPart("e1", "p1", 6L));
+		assertThat(tm1().last().key()).isEqualTo(
+				"POST Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/!uploads('71cb2ee7')/Parts");
+		assertThat(tm1().last().text()).isEqualTo("hello ");
+
+		tm1().json("{\"@odata.etag\":\"e2\",\"PartNumber\":\"p2\",\"Size\":6}");
+		MultipartUploadPart part2 = conformance.call("contents", "uploadPart", fileDoc, "71cb2ee7", bytes("world!"));
+		assertThat(part2).isEqualTo(new MultipartUploadPart("e2", "p2", 6L));
+
+		tm1().json(
+				"{\"value\":[{\"@odata.etag\":\"e1\",\"PartNumber\":\"p1\",\"Size\":6},{\"@odata.etag\":\"e2\",\"PartNumber\":\"p2\",\"Size\":6}]}");
+		List<MultipartUploadPart> listed = conformance.call("contents", "multipartUploadParts", fileDoc, "71cb2ee7");
+		assertThat(listed).containsExactly(part1, part2);
+		assertThat(tm1().last().key()).isEqualTo(
+				"GET Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/!uploads('71cb2ee7')/Parts");
+
+		tm1().json("{\"value\":\"430ce34d020724ed75a196dfc2ad67c77772d169\"}");
+		String sha1 = conformance.call("contents", "completeMultipartUpload", fileDoc, "71cb2ee7",
+				List.of(part1, part2));
+		assertThat(sha1).isEqualTo("430ce34d020724ed75a196dfc2ad67c77772d169");
+		ConformanceTm1.Recorded complete = tm1().last();
+		assertThat(complete.key()).isEqualTo(
+				"POST Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/!uploads('71cb2ee7')/mpu.Complete");
+		assertThat(complete.json().path("Parts").size()).isEqualTo(2);
+		assertThat(complete.json().path("Parts").get(0).path("PartNumber").asString()).isEqualTo("p1");
+		assertThat(complete.json().path("Parts").get(0).path("ETag").asString()).isEqualTo("e1");
+		assertThat(complete.json().path("Parts").get(1).path("PartNumber").asString()).isEqualTo("p2");
+		assertThat(complete.json().path("Parts").get(1).path("ETag").asString()).isEqualTo("e2");
+
+		// DocumentReference under Applications routes through
+		// tm1.DocumentReference/Document/Content
+		tm1().json("{\"UploadID\":\"30f1383b\"}");
+		MultipartUpload refUpload = conformance.call("contents", "createMultipartUpload", NOTES);
+		assertThat(refUpload.uploadID()).isEqualTo("30f1383b");
+		assertThat(tm1().last().key()).isEqualTo(
+				"POST Contents('Applications')/Contents('Planning')/Contents('notes.txt.blob')/tm1.DocumentReference/Document/Content/mpu.CreateMultipartUpload");
+	}
+
+	@Test
+	void abortsAMultipartUploadOnTm1V12() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		ContentPath fileDoc = ContentPath.files().child("abort.bin");
+
+		tm1().status(204);
+		Object none = conformance.call("contents", "abortMultipartUpload", fileDoc, "758f4313");
+		assertThat(none).isNull();
+		assertThat(tm1().last().key())
+			.isEqualTo("DELETE Contents('Files')/Contents('abort.bin')/tm1.Document/Content/!uploads('758f4313')");
+	}
+
+	@Test
+	void refusesMultipartUploadsOnTm1V11() {
+		ContentPath fileDoc = ContentPath.files().child("big.bin");
+		Throwable createError = conformance.fail("contents", "createMultipartUpload", fileDoc);
+		assertThat(createError).isInstanceOf(Tm1UnsupportedOperationException.class);
+		Throwable partError = conformance.fail("contents", "uploadPart", fileDoc, "u1", bytes("x"));
+		assertThat(partError).isInstanceOf(Tm1UnsupportedOperationException.class);
+		Throwable listError = conformance.fail("contents", "multipartUploadParts", fileDoc, "u1");
+		assertThat(listError).isInstanceOf(Tm1UnsupportedOperationException.class);
+		Throwable completeError = conformance.fail("contents", "completeMultipartUpload", fileDoc, "u1",
+				List.of(new MultipartUploadPart("e1", "p1", null)));
+		assertThat(completeError).isInstanceOf(Tm1UnsupportedOperationException.class);
+		Throwable abortError = conformance.fail("contents", "abortMultipartUpload", fileDoc, "u1");
+		assertThat(abortError).isInstanceOf(Tm1UnsupportedOperationException.class);
+		assertThat(tm1().requests()).isEmpty();
+	}
+
+	@Test
+	void validatesMultipartUploadArguments() {
+		ContentPath fileDoc = ContentPath.files().child("big.bin");
+		assertThat(conformance.fail("contents", "uploadPart", fileDoc, "  ", bytes("x")))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(conformance.fail("contents", "multipartUploadParts", fileDoc, "  "))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(conformance.fail("contents", "completeMultipartUpload", fileDoc, " ",
+				List.of(new MultipartUploadPart("e1", "p1", null))))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(conformance.fail("contents", "completeMultipartUpload", fileDoc, "u1", List.of()))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(conformance.fail("contents", "completeMultipartUpload", fileDoc, "u1",
+				List.of(new MultipartUploadPart("e1", "  ", null))))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(conformance.fail("contents", "completeMultipartUpload", fileDoc, "u1",
+				List.of(new MultipartUploadPart("", "p1", null))))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(conformance.fail("contents", "abortMultipartUpload", fileDoc, ""))
+			.isInstanceOf(IllegalArgumentException.class);
+		assertThat(tm1().requests()).isEmpty();
+	}
+
+	@Test
+	void rejectsMalformedCompleteMultipartUploadResponses() {
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		ContentPath fileDoc = ContentPath.files().child("big.bin");
+		List<MultipartUploadPart> parts = List.of(new MultipartUploadPart("e1", "p1", null));
+
+		tm1().json("{}");
+		assertThat(conformance.fail("contents", "completeMultipartUpload", fileDoc, "u1", parts))
+			.isInstanceOf(Tm1ProtocolException.class);
+
+		tm1().json("{\"value\":123}");
+		assertThat(conformance.fail("contents", "completeMultipartUpload", fileDoc, "u1", parts))
+			.isInstanceOf(Tm1ProtocolException.class);
+
+		tm1().status(204);
+		assertThat(conformance.fail("contents", "completeMultipartUpload", fileDoc, "u1", parts))
+			.isInstanceOf(Tm1ProtocolException.class);
 	}
 
 }

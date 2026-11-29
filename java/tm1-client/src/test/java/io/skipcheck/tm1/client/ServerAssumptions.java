@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 
 import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
 import io.skipcheck.tm1.client.version.Tm1Capabilities;
+import io.skipcheck.tm1.client.version.Tm1Capability;
 import io.skipcheck.tm1.client.version.Tm1Version;
 import io.skipcheck.tm1.csdl.CsdlDocument;
 import io.skipcheck.tm1.csdl.CsdlParser;
@@ -113,6 +114,13 @@ public final class ServerAssumptions {
 		Tm1Capabilities capabilities = capabilities(tm1);
 		assumeTrue(capabilities.supports(operation.capability()),
 				() -> describe(capabilities) + " doesn't define " + operation.endpoint());
+	}
+
+	/** Skips the rest of the test unless the server defines the capability. */
+	public static void assumeSupports(Tm1Client tm1, Tm1Capability capability) {
+		Tm1Capabilities capabilities = capabilities(tm1);
+		assumeTrue(capabilities.supports(capability),
+				() -> describe(capabilities) + " doesn't define " + capability.describe());
 	}
 
 	/** Skips the rest of the test unless the server's operation has the parameter. */

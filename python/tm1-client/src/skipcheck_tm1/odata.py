@@ -43,6 +43,7 @@ _LINK_SAFE = _UNRESERVED | frozenset(b"'!()")
 _QUERY_SAFE = _UNRESERVED | frozenset(b"$(),;':@/!*")
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_CUSTOM_SEGMENT = re.compile(r"![A-Za-z_][A-Za-z0-9_]*\Z")
 _QUALIFIED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 
 
@@ -215,6 +216,12 @@ class ODataPath:
         """Adds a navigation property or structural property segment, such as ``Views``. Returns a
         new path."""
         return self._append(_identifier(prop))
+
+    def custom(self, segment: str) -> ODataPath:
+        """Adds a TM1 custom resource segment starting with ``!``, such as ``!uploads``."""
+        if not isinstance(segment, str) or not _CUSTOM_SEGMENT.match(segment):
+            raise ValueError(f"Not a custom OData segment (expected ! followed by an identifier): {segment!r}")
+        return self._append(segment)
 
     def cast(self, qualified_type: str) -> ODataPath:
         """Adds a type-cast segment, such as ``tm1.NativeView``: the namespace-qualified type name.

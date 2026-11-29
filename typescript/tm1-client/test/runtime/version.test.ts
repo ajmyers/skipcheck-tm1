@@ -263,6 +263,17 @@ describe("Tm1Capabilities", () => {
     );
   });
 
+  it("checks referenced schema namespaces", () => {
+    const v12 = Tm1Capabilities.parse(readFileSync(Repo.snapshotFor("12.6.0"), "utf8"), Tm1Version.parse("12.6.7"));
+    const mpu = Tm1Capability.reference("ibm.odata.mpu.v1");
+    expect(current.supports(mpu)).toBe(false);
+    expect(v12.supports(mpu)).toBe(true);
+    expect(v12.supports(Tm1Capability.reference("ibm.tm1.api.v1"))).toBe(true);
+    const error = current.check(mpu, "http://tm1:8010/api/v1/")!;
+    expect(error.missing).toBe("reference ibm.odata.mpu.v1");
+    expect(error.message).toContain("reference ibm.odata.mpu.v1 isn't defined by the TM1 server");
+  });
+
   /** A CSDL document whose one schema holds `body`. */
   const csdl = (body: string): string =>
     `<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx"><edmx:DataServices>` +

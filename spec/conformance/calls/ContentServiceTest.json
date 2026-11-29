@@ -369,6 +369,55 @@
 			}
 		},
 		{
+			"id" : "ContentServiceTest#abortsAMultipartUploadOnTm1V12#1",
+			"service" : "contents",
+			"method" : "abortMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"abort.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"758f4313"
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "DELETE",
+						"target" : "Contents('Files')/Contents('abort.bin')/tm1.Document/Content/!uploads('758f4313')",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 204,
+						"headers" : { }
+					}
+				}
+			],
+			"result" : null
+		},
+		{
 			"id" : "ContentServiceTest#anEmptyDocumentHasNoContent#1",
 			"service" : "contents",
 			"method" : "content",
@@ -2868,6 +2917,409 @@
 			}
 		},
 		{
+			"id" : "ContentServiceTest#refusesMultipartUploadsOnTm1V11#1",
+			"service" : "contents",
+			"method" : "createMultipartUpload",
+			"params" : [
+				"document"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#refusesMultipartUploadsOnTm1V11#2",
+			"service" : "contents",
+			"method" : "uploadPart",
+			"params" : [
+				"document",
+				"uploadId",
+				"content"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				{
+					"$bytes" : "eA=="
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#refusesMultipartUploadsOnTm1V11#3",
+			"service" : "contents",
+			"method" : "multipartUploadParts",
+			"params" : [
+				"document",
+				"uploadId"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1"
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#refusesMultipartUploadsOnTm1V11#4",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "p1"
+						}
+					}
+				]
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#refusesMultipartUploadsOnTm1V11#5",
+			"service" : "contents",
+			"method" : "abortMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1"
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#rejectsMalformedCompleteMultipartUploadResponses#1",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "p1"
+						}
+					}
+				]
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Files')/Contents('big.bin')/tm1.Document/Content/!uploads('u1')/mpu.Complete",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Parts" : [
+								{
+									"PartNumber" : "p1",
+									"ETag" : "e1"
+								}
+							]
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : { }
+					}
+				}
+			],
+			"error" : {
+				"exception" : "Tm1ProtocolException",
+				"category" : "protocol"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#rejectsMalformedCompleteMultipartUploadResponses#2",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "p1"
+						}
+					}
+				]
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Files')/Contents('big.bin')/tm1.Document/Content/!uploads('u1')/mpu.Complete",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Parts" : [
+								{
+									"PartNumber" : "p1",
+									"ETag" : "e1"
+								}
+							]
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : 123
+						}
+					}
+				}
+			],
+			"error" : {
+				"exception" : "Tm1ProtocolException",
+				"category" : "protocol"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#rejectsMalformedCompleteMultipartUploadResponses#3",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "p1"
+						}
+					}
+				]
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Files')/Contents('big.bin')/tm1.Document/Content/!uploads('u1')/mpu.Complete",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Parts" : [
+								{
+									"PartNumber" : "p1",
+									"ETag" : "e1"
+								}
+							]
+						}
+					},
+					"response" : {
+						"status" : 204,
+						"headers" : { }
+					}
+				}
+			],
+			"error" : {
+				"exception" : "Tm1ProtocolException",
+				"category" : "protocol"
+			}
+		},
+		{
 			"id" : "ContentServiceTest#uploadsADocumentsContent#1",
 			"service" : "contents",
 			"method" : "upload",
@@ -2980,6 +3432,776 @@
 				}
 			],
 			"result" : null
+		},
+		{
+			"id" : "ContentServiceTest#uploadsInPartsAndCompletesOnTm1V12#1",
+			"service" : "contents",
+			"method" : "createMultipartUpload",
+			"params" : [
+				"document"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "child",
+							"args" : [
+								{
+									"$type" : "ContentPath",
+									"factory" : "files",
+									"args" : [ ]
+								},
+								"reports",
+								{
+									"$enum" : "ContentScope",
+									"name" : "PUBLIC",
+									"json" : "PUBLIC"
+								}
+							]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/mpu.CreateMultipartUpload",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"UploadID" : "71cb2ee7"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "MultipartUpload",
+				"json" : {
+					"UploadID" : "71cb2ee7"
+				}
+			}
+		},
+		{
+			"id" : "ContentServiceTest#uploadsInPartsAndCompletesOnTm1V12#2",
+			"service" : "contents",
+			"method" : "uploadPart",
+			"params" : [
+				"document",
+				"uploadId",
+				"content"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "child",
+							"args" : [
+								{
+									"$type" : "ContentPath",
+									"factory" : "files",
+									"args" : [ ]
+								},
+								"reports",
+								{
+									"$enum" : "ContentScope",
+									"name" : "PUBLIC",
+									"json" : "PUBLIC"
+								}
+							]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"71cb2ee7",
+				{
+					"$bytes" : "aGVsbG8g"
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/!uploads('71cb2ee7')/Parts",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/octet-stream",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"bytes" : "aGVsbG8g"
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "p1",
+							"Size" : 6
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "MultipartUploadPart",
+				"json" : {
+					"@odata.etag" : "e1",
+					"PartNumber" : "p1",
+					"Size" : 6
+				}
+			}
+		},
+		{
+			"id" : "ContentServiceTest#uploadsInPartsAndCompletesOnTm1V12#3",
+			"service" : "contents",
+			"method" : "uploadPart",
+			"params" : [
+				"document",
+				"uploadId",
+				"content"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "child",
+							"args" : [
+								{
+									"$type" : "ContentPath",
+									"factory" : "files",
+									"args" : [ ]
+								},
+								"reports",
+								{
+									"$enum" : "ContentScope",
+									"name" : "PUBLIC",
+									"json" : "PUBLIC"
+								}
+							]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"71cb2ee7",
+				{
+					"$bytes" : "d29ybGQh"
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/!uploads('71cb2ee7')/Parts",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/octet-stream",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"bytes" : "d29ybGQh"
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"@odata.etag" : "e2",
+							"PartNumber" : "p2",
+							"Size" : 6
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "MultipartUploadPart",
+				"json" : {
+					"@odata.etag" : "e2",
+					"PartNumber" : "p2",
+					"Size" : 6
+				}
+			}
+		},
+		{
+			"id" : "ContentServiceTest#uploadsInPartsAndCompletesOnTm1V12#4",
+			"service" : "contents",
+			"method" : "multipartUploadParts",
+			"params" : [
+				"document",
+				"uploadId"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "child",
+							"args" : [
+								{
+									"$type" : "ContentPath",
+									"factory" : "files",
+									"args" : [ ]
+								},
+								"reports",
+								{
+									"$enum" : "ContentScope",
+									"name" : "PUBLIC",
+									"json" : "PUBLIC"
+								}
+							]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"71cb2ee7"
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "GET",
+						"target" : "Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/!uploads('71cb2ee7')/Parts",
+						"headers" : {
+							"accept" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : [
+								{
+									"@odata.etag" : "e1",
+									"PartNumber" : "p1",
+									"Size" : 6
+								},
+								{
+									"@odata.etag" : "e2",
+									"PartNumber" : "p2",
+									"Size" : 6
+								}
+							]
+						}
+					}
+				}
+			],
+			"result" : [
+				{
+					"$model" : "MultipartUploadPart",
+					"json" : {
+						"@odata.etag" : "e1",
+						"PartNumber" : "p1",
+						"Size" : 6
+					}
+				},
+				{
+					"$model" : "MultipartUploadPart",
+					"json" : {
+						"@odata.etag" : "e2",
+						"PartNumber" : "p2",
+						"Size" : 6
+					}
+				}
+			]
+		},
+		{
+			"id" : "ContentServiceTest#uploadsInPartsAndCompletesOnTm1V12#5",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "child",
+							"args" : [
+								{
+									"$type" : "ContentPath",
+									"factory" : "files",
+									"args" : [ ]
+								},
+								"reports",
+								{
+									"$enum" : "ContentScope",
+									"name" : "PUBLIC",
+									"json" : "PUBLIC"
+								}
+							]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"71cb2ee7",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "p1",
+							"Size" : 6
+						}
+					},
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e2",
+							"PartNumber" : "p2",
+							"Size" : 6
+						}
+					}
+				]
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Files')/Contents('reports')/Contents('big.bin')/tm1.Document/Content/!uploads('71cb2ee7')/mpu.Complete",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"Parts" : [
+								{
+									"PartNumber" : "p1",
+									"ETag" : "e1"
+								},
+								{
+									"PartNumber" : "p2",
+									"ETag" : "e2"
+								}
+							]
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"value" : "430ce34d020724ed75a196dfc2ad67c77772d169"
+						}
+					}
+				}
+			],
+			"result" : "430ce34d020724ed75a196dfc2ad67c77772d169"
+		},
+		{
+			"id" : "ContentServiceTest#uploadsInPartsAndCompletesOnTm1V12#6",
+			"service" : "contents",
+			"method" : "createMultipartUpload",
+			"params" : [
+				"document"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "child",
+							"args" : [
+								{
+									"$type" : "ContentPath",
+									"factory" : "applications",
+									"args" : [ ]
+								},
+								"Planning",
+								{
+									"$enum" : "ContentScope",
+									"name" : "PUBLIC",
+									"json" : "PUBLIC"
+								}
+							]
+						},
+						"notes.txt.blob",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "Contents('Applications')/Contents('Planning')/Contents('notes.txt.blob')/tm1.DocumentReference/Document/Content/mpu.CreateMultipartUpload",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : { }
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"UploadID" : "30f1383b"
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "MultipartUpload",
+				"json" : {
+					"UploadID" : "30f1383b"
+				}
+			}
+		},
+		{
+			"id" : "ContentServiceTest#validatesMultipartUploadArguments#1",
+			"service" : "contents",
+			"method" : "uploadPart",
+			"params" : [
+				"document",
+				"uploadId",
+				"content"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"  ",
+				{
+					"$bytes" : "eA=="
+				}
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "IllegalArgumentException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#validatesMultipartUploadArguments#2",
+			"service" : "contents",
+			"method" : "multipartUploadParts",
+			"params" : [
+				"document",
+				"uploadId"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"  "
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "IllegalArgumentException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#validatesMultipartUploadArguments#3",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				" ",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "p1"
+						}
+					}
+				]
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "IllegalArgumentException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#validatesMultipartUploadArguments#4",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				[ ]
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "IllegalArgumentException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#validatesMultipartUploadArguments#5",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "e1",
+							"PartNumber" : "  "
+						}
+					}
+				]
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "IllegalArgumentException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#validatesMultipartUploadArguments#6",
+			"service" : "contents",
+			"method" : "completeMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId",
+				"parts"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				"u1",
+				[
+					{
+						"$model" : "MultipartUploadPart",
+						"json" : {
+							"@odata.etag" : "",
+							"PartNumber" : "p1"
+						}
+					}
+				]
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "IllegalArgumentException",
+				"category" : "argument"
+			}
+		},
+		{
+			"id" : "ContentServiceTest#validatesMultipartUploadArguments#7",
+			"service" : "contents",
+			"method" : "abortMultipartUpload",
+			"params" : [
+				"document",
+				"uploadId"
+			],
+			"args" : [
+				{
+					"$type" : "ContentPath",
+					"factory" : "child",
+					"args" : [
+						{
+							"$type" : "ContentPath",
+							"factory" : "files",
+							"args" : [ ]
+						},
+						"big.bin",
+						{
+							"$enum" : "ContentScope",
+							"name" : "PUBLIC",
+							"json" : "PUBLIC"
+						}
+					]
+				},
+				""
+			],
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "IllegalArgumentException",
+				"category" : "argument"
+			}
 		}
 	]
 }

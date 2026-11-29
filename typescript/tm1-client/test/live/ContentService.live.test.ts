@@ -14,6 +14,7 @@ import {
   ODataPath,
   ODataQuery,
   Tm1BadRequestException,
+  Tm1Capability,
   Tm1NotFoundException,
   Tm1Request,
   typeOf,
@@ -21,7 +22,7 @@ import {
 } from "../../src/index.js";
 import { Live, liveReason, tm1Test } from "./live.js";
 import { RawTm1 } from "./raw-tm1.js";
-import { isV12 } from "./server-assumptions.js";
+import { isV12, lacksCapability } from "./server-assumptions.js";
 
 const utf8 = new TextEncoder();
 
@@ -217,5 +218,34 @@ describe("ContentService on TM1" + liveReason, () => {
         if (raw && cookie) await raw.close(cookie);
       }
     });
+  });
+
+  tm1Test("uploads in parts and aborts on TM1 v12", async (context) => {
+    const why = await lacksCapability(tm1, Tm1Capability.reference("ibm.odata.mpu.v1"));
+    if (why) return context.skip(why);
+    const filename = Live.name() + ".txt";
+    const created = await tm1.contents.create(ContentPath.files(), ContentScope.Public, DocumentCreate.builder().name(filename).build());
+    const doc = ContentPath.files().child(created);
+    try {
+      const upload = await tm1.contents.createMultipartUpload(doc);
+      expect(upload.UploadID?.trim().length).toBeGreaterThan(0);
+      const part1 = await tm1.contents.uploadPart(doc, upload.UploadID!, utf8.encode("hello "));
+      const part2 = await tm1.contents.uploadPart(doc, upload.UploadID!, utf8.encode("world!"));
+      expect(part1.Size).toBe(6);
+      expect(part2.Size).toBe(6);
+      const parts = await tm1.contents.multipartUploadParts(doc, upload.UploadID!).toArray();
+      expect(parts).toHaveLength(2);
+      const sha1 = await tm1.contents.completeMultipartUpload(doc, upload.UploadID!, [part1, part2]);
+      expect(sha1).toBe("430ce34d020724ed75a196dfc2ad67c77772d169");
+      expect(await text(tm1.contents.content(doc))).toBe("hello world!");
+
+      const aborted = await tm1.contents.createMultipartUpload(doc);
+      expect(aborted.UploadID?.trim().length).toBeGreaterThan(0);
+      await tm1.contents.uploadPart(doc, aborted.UploadID!, utf8.encode("discard"));
+      await tm1.contents.abortMultipartUpload(doc, aborted.UploadID!);
+      expect(await text(tm1.contents.content(doc))).toBe("hello world!");
+    } finally {
+      await tm1.contents.delete(doc).catch(() => undefined);
+    }
   });
 });
