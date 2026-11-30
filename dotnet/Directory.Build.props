@@ -54,6 +54,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The same version as the tool in dotnet-tools.json: they have to lay code out alike -->
-    <PackageReference Include="CSharpier.MsBuild" Version="1.4.1" PrivateAssets="all" />
+    <PackageReference Include="CSharpier.MsBuild" Version="1.4.2" PrivateAssets="all" />
   </ItemGroup>
 </Project>
