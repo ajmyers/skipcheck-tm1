@@ -1107,6 +1107,19 @@ public class Tm1SupportFactTest
     }
 
     [Fact]
+    public void RefusesTheSupportedStatus() =>
+        Assert.Throws<ArgumentException>(() => new Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.Supported, null, null, [], "r"));
+
+    [Fact]
+    public void IsObservedOnTheVersionsItListsComparedAsVersions()
+    {
+        var fact = new Tm1SupportFact("Patch Link/URL", Tm1SupportStatus.Rejected, null, Tm1Version.Parse("12.0"), [Tm1Version.Parse("11.8.03500.6")], "r");
+        Assert.True(fact.ObservedOn(Tm1Version.Parse("11.8.3500.6")));
+        Assert.True(fact.ObservedOn(Tm1Version.Parse("11.8.03500.6.0")));
+        Assert.False(fact.ObservedOn(Tm1Version.Parse("11.8.02900.8")));
+    }
+
+    [Fact]
     public void AnOpenEndReachesEveryVersionThatWay()
     {
         Assert.True(Fact(null, "12.0").AppliesTo(Tm1Version.Parse("11.8.02900.8")));
@@ -1153,4 +1166,53 @@ public class Tm1SupportFactTest
         Assert.NotEmpty(expected);
         Assert.Equal(expected, generated);
     }
+}
+
+/// <summary>The Java client's <c>Tm1SupportTest</c>: what it answers for each version is in
+/// spec/conformance/support.json (<c>SupportConformanceTests</c>).</summary>
+public class Tm1SupportTest
+{
+    private static readonly Tm1SupportFact Threads = new(
+        "EntitySet Threads",
+        Tm1SupportStatus.Inert,
+        Tm1Version.Parse("12.0"),
+        null,
+        [Tm1Version.Parse("12.6.7")],
+        "r",
+        "EntitySet Jobs"
+    );
+
+    [Fact]
+    public void RefusesAFactForAnotherFeatureOrASupportedAnswerWithAFact()
+    {
+        Assert.Throws<ArgumentException>(() => new Tm1Support("EntitySet Jobs", Tm1SupportStatus.Inert, Threads, true));
+        Assert.Throws<ArgumentException>(() => new Tm1Support("EntitySet Threads", Tm1SupportStatus.Supported, Threads, false));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Threads")]
+    [InlineData("EntitySet")]
+    [InlineData("EntitySet Threads extra")]
+    [InlineData("Action Unload")]
+    [InlineData("Patch User")]
+    [InlineData("Delete User/Name")]
+    [InlineData("entityset Threads")]
+    public void RefusesWhatIsntAFeature(string notOne) => Assert.Throws<ArgumentException>(() => Tm1Support.Of(notOne, Tm1Version.Parse("12.6.7"), []));
+
+    [Fact]
+    public void TheGeneratedFactsAreAllFeatures()
+    {
+        foreach (var fact in Skipcheck.Tm1.Client.Model.Tm1SupportFacts.All)
+        {
+            Assert.Equal(Tm1SupportStatus.Supported, Tm1Support.Of(fact.Feature, null, Skipcheck.Tm1.Client.Model.Tm1SupportFacts.All).Status);
+        }
+    }
+
+    [Fact]
+    public void ComparesByValue() =>
+        Assert.Equal(
+            new Tm1Support("EntitySet Threads", Tm1SupportStatus.Inert, Threads, true),
+            Tm1Support.Of("EntitySet Threads", Tm1Version.Parse("12.6.7"), [Threads])
+        );
 }

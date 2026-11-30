@@ -42,6 +42,7 @@ import httpx2
 from .. import _protocol as p
 from .._compat import AsyncIO as runtime
 from .._compat import Expired
+from .._generated.support import Tm1SupportFacts
 from .._views import CAPABILITIES, Queue, as_call, async_wait_seconds, capability_of, poll_interval, settle
 from ..auth import Authenticator, basic
 from ..base import to_odata
@@ -453,7 +454,7 @@ class _AsyncConnection:
         if cached is None:
             url = self.base_url + p.METADATA
             reply = self.check("GET", url, await self.send("GET", url, None, {}, "application/xml"))
-            cached = Tm1Capabilities.parse(reply.content, version)
+            cached = Tm1Capabilities.parse(reply.content, version, Tm1SupportFacts.ALL)
             CAPABILITIES[key] = cached
         return cached
 

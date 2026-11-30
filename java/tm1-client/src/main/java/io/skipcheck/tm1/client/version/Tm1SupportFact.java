@@ -31,11 +31,20 @@ public record Tm1SupportFact(String feature, Tm1SupportStatus status, @Nullable 
 		@Nullable Tm1Version before, List<Tm1Version> observed, String reason, @Nullable String replacement,
 		@Nullable String condition) {
 
-	/** Checks the components, and copies {@code observed}. */
+	/**
+	 * Checks the components, and copies {@code observed}.
+	 * @throws IllegalArgumentException if the status is
+	 * {@link Tm1SupportStatus#SUPPORTED}, which no fact says: a supported feature has no
+	 * fact
+	 */
 	public Tm1SupportFact {
 		Objects.requireNonNull(feature, "feature");
 		Objects.requireNonNull(status, "status");
 		Objects.requireNonNull(reason, "reason");
+		if (status == Tm1SupportStatus.SUPPORTED) {
+			throw new IllegalArgumentException(
+					feature + ": a fact's status isn't SUPPORTED; a supported feature has no fact");
+		}
 		observed = List.copyOf(observed);
 	}
 
@@ -47,6 +56,17 @@ public record Tm1SupportFact(String feature, Tm1SupportStatus status, @Nullable 
 	public boolean appliesTo(Tm1Version version) {
 		Objects.requireNonNull(version, "version");
 		return (from == null || version.isAtLeast(from)) && (before == null || version.isBefore(before));
+	}
+
+	/**
+	 * Whether the fact was seen on this very version, compared as versions are (so
+	 * {@code 11.8.3500.6} is {@code 11.8.03500.6}), rather than extrapolated to it.
+	 * @param version the server's product version
+	 * @return whether it's one of {@link #observed()}
+	 */
+	public boolean observedOn(Tm1Version version) {
+		Objects.requireNonNull(version, "version");
+		return observed.contains(version);
 	}
 
 }

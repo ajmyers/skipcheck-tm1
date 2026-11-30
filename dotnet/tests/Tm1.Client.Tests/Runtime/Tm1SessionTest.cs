@@ -1481,6 +1481,9 @@ public class Tm1SessionCapabilitiesTest
     }
 
     [Fact]
+    public async Task KnowsWhatItsServerDoesBeyondItsMetadata() => Assert.Equal(Model.Tm1SupportFacts.All, (await _tm1.Session().CapabilitiesAsync()).Facts);
+
+    [Fact]
     public async Task FetchesMetadataOncePerServerVersionForEverySessionWithTheSameSettings()
     {
         var settings = _tm1.Builder().BasicAuth("admin", "apple");

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Java client's version/Tm1SupportFactTest."""
+"""The Java client's version/Tm1SupportFactTest and version/Tm1SupportTest."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from skipcheck_tm1 import Tm1SupportFact, Tm1SupportStatus, Tm1Version
+from skipcheck_tm1 import Tm1Support, Tm1SupportFact, Tm1SupportStatus, Tm1Version
 from skipcheck_tm1.model import Tm1SupportFacts
 
 SPEC = Path(__file__).resolve().parents[4] / "spec" / "tm1-api.json"
@@ -43,7 +43,20 @@ def test_refuses_a_fact_without_its_feature_or_reason() -> None:
         Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.INERT, None, None, observed, None)  # type: ignore[arg-type]
 
 
+def test_refuses_the_supported_status() -> None:
+    with pytest.raises(ValueError):
+        Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.SUPPORTED, None, None, (), "r")
+
+
+def test_is_observed_on_the_versions_it_lists_compared_as_versions() -> None:
+    fact = Tm1SupportFact("Patch Link/URL", Tm1SupportStatus.REJECTED, None, Tm1Version.parse("12.0"), (Tm1Version.parse("11.8.03500.6"),), "r")
+    assert fact.observed_on(Tm1Version.parse("11.8.3500.6"))
+    assert fact.observed_on("11.8.03500.6.0")
+    assert not fact.observed_on("11.8.02900.8")
+
+
 def test_compares_by_value() -> None:
+    assert Tm1Support.of("EntitySet Threads", "12.6.7", [_THREADS]) == Tm1Support("EntitySet Threads", Tm1SupportStatus.INERT, _THREADS, True)
     assert _fact("12.0", None) == _fact("12.0", None)
     assert hash(_fact("12.0", None)) == hash(_fact("12.0", None))
     assert _fact("12.0", None) != _fact("12.1", None)
@@ -88,3 +101,29 @@ def test_the_generated_facts_are_the_specs() -> None:
     ]
     assert expected
     assert generated == expected
+
+
+# Tm1SupportTest: what it answers for each version is in spec/conformance/support.json
+# (conformance/test_support.py)
+
+_THREADS = Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.INERT, Tm1Version.parse("12.0"), None, (Tm1Version.parse("12.6.7"),), "r", "EntitySet Jobs")
+
+
+def test_refuses_a_fact_for_another_feature_or_a_supported_answer_with_a_fact() -> None:
+    with pytest.raises(ValueError):
+        Tm1Support("EntitySet Jobs", Tm1SupportStatus.INERT, _THREADS, True)
+    with pytest.raises(ValueError):
+        Tm1Support("EntitySet Threads", Tm1SupportStatus.SUPPORTED, _THREADS, False)
+
+
+@pytest.mark.parametrize(
+    "not_one", ["", "Threads", "EntitySet", "EntitySet Threads extra", "Action Unload", "Patch User", "Delete User/Name", "entityset Threads"]
+)
+def test_refuses_what_isnt_a_feature(not_one: str) -> None:
+    with pytest.raises(ValueError):
+        Tm1Support.of(not_one, "12.6.7", [])
+
+
+def test_the_generated_facts_are_all_features() -> None:
+    for fact in Tm1SupportFacts.ALL:
+        assert Tm1Support.of(fact.feature, None, Tm1SupportFacts.ALL).status is Tm1SupportStatus.SUPPORTED, fact.feature

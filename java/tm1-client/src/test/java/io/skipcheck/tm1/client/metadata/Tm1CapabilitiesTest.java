@@ -6,9 +6,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 
+import io.skipcheck.tm1.client.model.Tm1SupportFacts;
 import io.skipcheck.tm1.client.version.Tm1Capabilities;
 import io.skipcheck.tm1.client.version.Tm1Capability;
+import io.skipcheck.tm1.client.version.Tm1Support;
+import io.skipcheck.tm1.client.version.Tm1SupportFact;
+import io.skipcheck.tm1.client.version.Tm1SupportStatus;
 import io.skipcheck.tm1.client.version.Tm1Version;
+import io.skipcheck.tm1.csdl.CsdlDocument;
 
 /**
  * Capability checks against the committed snapshot, and against approximate older schemas
@@ -75,6 +80,45 @@ class Tm1CapabilitiesTest {
 		assertThat(current.check(Tm1Capability.entitySet("Bananas"), "http://tm1:8010/api/v1/")).hasValueSatisfying(
 				e -> assertThat(e.getMessage()).isEqualTo("entity set Bananas isn't defined by the TM1 server at "
 						+ "http://tm1:8010/api/v1/ (the server reports schema 11.8.35, product version 11.8.03500.6)"));
+	}
+
+	@Test
+	void answersWhatTheServerDoesWithAFeature() {
+		Tm1Capabilities v12 = Tm1Capabilities.of(MetadataSnapshot.load("12.6.0"), Tm1Version.parse("12.6.7"),
+				Tm1SupportFacts.ALL);
+		assertThat(v12.status("EntitySet Threads").status()).isEqualTo(Tm1SupportStatus.INERT);
+		assertThat(v12.status("EntitySet Threads").certified()).isTrue();
+		assertThat(v12.status("EntitySet Cubes").status()).isEqualTo(Tm1SupportStatus.SUPPORTED);
+		assertThat(v12.status("EntitySet Bananas").status()).isEqualTo(Tm1SupportStatus.UNSUPPORTED);
+		assertThat(v12.facts()).isEqualTo(Tm1SupportFacts.ALL);
+		assertThat(current.status("EntitySet Threads").status()).as("without facts")
+			.isEqualTo(Tm1SupportStatus.SUPPORTED);
+		assertThat(current.facts()).isEmpty();
+	}
+
+	@Test
+	void answersEveryEndpointItsMetadataDefinesAsSupported() {
+		for (String schema : MetadataSnapshot.MODEL_VERSIONS) {
+			CsdlDocument doc = MetadataSnapshot.load(schema);
+			Tm1Capabilities capabilities = Tm1Capabilities.of(doc, null);
+			for (String endpoint : Endpoints.of(doc)) {
+				assertThat(capabilities.status(endpoint).status()).as(schema + ": " + endpoint)
+					.isEqualTo(Tm1SupportStatus.SUPPORTED);
+			}
+		}
+	}
+
+	@Test
+	void answersEveryGeneratedFactOnAVersionItWasObservedOn() {
+		for (Tm1SupportFact fact : Tm1SupportFacts.ALL) {
+			for (Tm1Version version : fact.observed()) {
+				String schema = version.isBefore(Tm1Version.parse("12")) ? "11.8.35" : "12.6.0";
+				Tm1Support support = Tm1Capabilities.of(MetadataSnapshot.load(schema), version, Tm1SupportFacts.ALL)
+					.status(fact.feature());
+				assertThat(support).as(fact.feature() + " on " + version)
+					.isEqualTo(new Tm1Support(fact.feature(), fact.status(), fact, true));
+			}
+		}
 	}
 
 	@Test

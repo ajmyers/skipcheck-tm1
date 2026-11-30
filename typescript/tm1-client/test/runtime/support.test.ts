@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Tm1SupportFacts } from "../../src/generated/index.js";
-import { Tm1SupportFact, Tm1Version } from "../../src/index.js";
+import { Tm1Support, Tm1SupportFact, Tm1Version } from "../../src/index.js";
 import { Repo } from "../support/repo.js";
 
 function fact(from: string | null, before: string | null): Tm1SupportFact {
@@ -30,6 +30,17 @@ interface SpecFact {
 
 /** The Java client's `Tm1SupportFactTest`. */
 describe("Tm1SupportFact", () => {
+  it("refuses the supported status", () => {
+    expect(() => new Tm1SupportFact("EntitySet Threads", "SUPPORTED", null, null, [], "r")).toThrow(RangeError);
+  });
+
+  it("is observed on the versions it lists compared as versions", () => {
+    const f = new Tm1SupportFact("Patch Link/URL", "REJECTED", null, Tm1Version.parse("12.0"), [Tm1Version.parse("11.8.03500.6")], "r");
+    expect(f.observedOn(Tm1Version.parse("11.8.3500.6"))).toBe(true);
+    expect(f.observedOn("11.8.03500.6.0")).toBe(true);
+    expect(f.observedOn("11.8.02900.8")).toBe(false);
+  });
+
   it("applies from its first version up to not including its last", () => {
     const f = fact("12.0", "12.7");
     expect(f.appliesTo(Tm1Version.parse("11.8.03500.6"))).toBe(false);
@@ -74,5 +85,32 @@ describe("Tm1SupportFact", () => {
     );
     expect(expected.length).toBeGreaterThan(0);
     expect(generated).toEqual(expected);
+  });
+});
+
+const THREADS = new Tm1SupportFact("EntitySet Threads", "INERT", Tm1Version.parse("12.0"), null, [Tm1Version.parse("12.6.7")], "r", "EntitySet Jobs");
+
+/** The Java client's `Tm1SupportTest`: what it answers for each version is in
+ * spec/conformance/support.json (test/conformance/support.test.ts). */
+describe("Tm1Support", () => {
+  it("refuses a fact for another feature or a supported answer with a fact", () => {
+    expect(() => new Tm1Support("EntitySet Jobs", "INERT", THREADS, true)).toThrow(RangeError);
+    expect(() => new Tm1Support("EntitySet Threads", "SUPPORTED", THREADS, false)).toThrow(RangeError);
+  });
+
+  it.each(["", "Threads", "EntitySet", "EntitySet Threads extra", "Action Unload", "Patch User", "Delete User/Name", "entityset Threads"])(
+    "refuses what isn't a feature: '%s'",
+    (notOne) => {
+      expect(() => Tm1Support.of(notOne, "12.6.7", [])).toThrow(RangeError);
+    },
+  );
+
+  it("the generated facts are all features", () => {
+    for (const f of Tm1SupportFacts.ALL) expect(Tm1Support.of(f.feature, null, Tm1SupportFacts.ALL).status, f.feature).toBe("SUPPORTED");
+  });
+
+  it("compares by value", () => {
+    expect(Tm1Support.of("EntitySet Threads", "12.6.7", [THREADS]).equals(new Tm1Support("EntitySet Threads", "INERT", THREADS, true))).toBe(true);
+    expect(Tm1Support.of("EntitySet Threads", "12.0", [THREADS]).equals(new Tm1Support("EntitySet Threads", "INERT", THREADS, true))).toBe(false);
   });
 });

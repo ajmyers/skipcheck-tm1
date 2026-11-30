@@ -50,6 +50,22 @@ class Tm1SupportFactTest {
 	}
 
 	@Test
+	void refusesTheSupportedStatus() {
+		assertThatThrownBy(() -> new Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.SUPPORTED, null, null,
+				List.of(), "r", null, null))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
+	void isObservedOnTheVersionsItListsComparedAsVersions() {
+		Tm1SupportFact fact = new Tm1SupportFact("Patch Link/URL", Tm1SupportStatus.REJECTED, null,
+				Tm1Version.parse("12.0"), List.of(Tm1Version.parse("11.8.03500.6")), "r", null, null);
+		assertThat(fact.observedOn(Tm1Version.parse("11.8.3500.6"))).isTrue();
+		assertThat(fact.observedOn(Tm1Version.parse("11.8.03500.6.0"))).isTrue();
+		assertThat(fact.observedOn(Tm1Version.parse("11.8.02900.8"))).isFalse();
+	}
+
+	@Test
 	void comparesByValue() {
 		assertThat(fact("12.0", null)).isEqualTo(fact("12.0", null)).hasSameHashCodeAs(fact("12.0", null));
 		assertThat(fact("12.0", null)).isNotEqualTo(fact("12.1", null));

@@ -11,6 +11,7 @@ import enum
 import functools
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
@@ -99,9 +100,12 @@ def _simple(qualified: str) -> str:
 
 class Tm1SupportStatus(enum.Enum):
     """What a TM1 version does with a feature that its ``$metadata`` can't say, as the Java
-    client's ``Tm1SupportStatus``. A feature no fact covers is supported, as far as this client
-    knows."""
+    client's ``Tm1SupportStatus``: one of :class:`Tm1SupportFact`'s statuses, or ``SUPPORTED`` for
+    a feature no fact covers."""
 
+    SUPPORTED = "SUPPORTED"
+    """No fact covers it: as far as this client knows, the version does what the ``$metadata``
+    says. Only :class:`Tm1Support` has it; a fact never does."""
     UNSUPPORTED = "UNSUPPORTED"
     """The version refuses it: the request fails."""
     INERT = "INERT"
@@ -149,12 +153,102 @@ class Tm1SupportFact:
             raise TypeError("feature is required")
         if not isinstance(self.reason, str):
             raise TypeError("reason is required")
+        if self.status is Tm1SupportStatus.SUPPORTED:
+            raise ValueError(f"{self.feature}: a fact's status isn't SUPPORTED; a supported feature has no fact")
         object.__setattr__(self, "observed", tuple(self.observed))
 
     def applies_to(self, version: Tm1Version | str) -> bool:
         """Whether the fact holds for a version: it's in ``[from_, before)``."""
         v = _version(version)
         return (self.from_ is None or v.is_at_least(self.from_)) and (self.before is None or v.is_before(self.before))
+
+    def observed_on(self, version: Tm1Version | str) -> bool:
+        """Whether the fact was seen on this very version, compared as versions are (so
+        ``11.8.3500.6`` is ``11.8.03500.6``), rather than extrapolated to it."""
+        return _version(version) in self.observed
+
+
+_NAME = r"[A-Za-z_][A-Za-z0-9_.]*"
+_ENDPOINT = re.compile(rf"(EntitySet|Singleton|ActionImport|FunctionImport) ({_NAME})|(Action|Function|Navigation) ({_NAME}|Collection\({_NAME}\))/({_NAME})")
+"""An endpoint ID: its kind, then a name, or a type and a name."""
+_WRITE = re.compile(rf"(Create|Patch) {_NAME}(/{_NAME})+")
+"""A write: its verb, a type, and a property path."""
+
+
+def _require_feature(feature: str) -> str:
+    if not isinstance(feature, str):
+        raise TypeError("feature is required")
+    if not _ENDPOINT.fullmatch(feature) and not _WRITE.fullmatch(feature):
+        raise ValueError(
+            f"Not a feature: '{feature}' (expected an endpoint ID such as 'EntitySet Threads' or 'Action Cube/Unload', or a write such as 'Patch User/Enabled')"
+        )
+    return feature
+
+
+def _feature_capability(feature: str) -> Tm1Capability | None:
+    """What a feature that's an endpoint needs the server's ``$metadata`` to define, qualified with
+    TM1's ``tm1`` alias where it's a type's; None for a write, which only the facts say anything about."""
+    match = _ENDPOINT.fullmatch(_require_feature(feature))
+    if match is None:
+        return None
+    if match.group(1) is not None:
+        name = match.group(2)
+        if match.group(1) == "EntitySet":
+            return Tm1Capability.entity_set(name)
+        if match.group(1) == "Singleton":
+            return Tm1Capability.singleton(name)
+        return Tm1Capability.unbound_operation(name)
+    # An operation bound to a collection is found on its element type
+    type_name = "tm1." + re.sub(r"^Collection\((.*)\)$", r"\1", match.group(4))
+    if match.group(3) == "Navigation":
+        return Tm1Capability.property(type_name, match.group(5))
+    return Tm1Capability.bound_operation(type_name, "tm1." + match.group(5))
+
+
+@dataclass(frozen=True)
+class Tm1Support:
+    """What a TM1 server does with one feature: the answer to :meth:`Tm1Capabilities.status`, as
+    the Java client's ``Tm1Support``. A feature is a coverage-gate endpoint ID, such as
+    ``EntitySet Threads`` or ``Action Cube/Unload``, or a write, by verb, type and property path,
+    such as ``Patch User/Enabled``."""
+
+    feature: str
+    """The feature."""
+    status: Tm1SupportStatus
+    """What the server does with it: ``SUPPORTED`` if nothing says otherwise."""
+    fact: Tm1SupportFact | None
+    """The fact the status comes from, or None if it comes from the server's ``$metadata`` or no
+    fact covers the feature."""
+    certified: bool
+    """Whether the status was seen on this very version: the server's own ``$metadata`` says so,
+    or the fact was observed on it. A status extrapolated from other versions isn't, nor is
+    ``SUPPORTED`` for want of a fact."""
+
+    def __post_init__(self) -> None:
+        _require_feature(self.feature)
+        if not isinstance(self.status, Tm1SupportStatus):
+            raise TypeError("status is required")
+        if self.fact is not None and (self.status is Tm1SupportStatus.SUPPORTED or self.fact.feature != self.feature):
+            raise ValueError(f"A {self.status.value} answer for {self.feature} can't come from the fact for {self.fact.feature} ({self.fact.status.value})")
+
+    @staticmethod
+    def of(feature: str, product_version: Tm1Version | str | None, facts: Iterable[Tm1SupportFact]) -> Tm1Support:
+        """What the facts say a version does with a feature, without its ``$metadata``: the status of
+        the fact whose range holds the version, or ``SUPPORTED`` if none does. Certified if the fact
+        was observed on that very version. With no version, no fact applies. ValueError for a
+        feature that isn't an endpoint ID or a write, or for two facts for it that hold the version."""
+        _require_feature(feature)
+        facts = tuple(facts)
+        if product_version is None:
+            return Tm1Support(feature, Tm1SupportStatus.SUPPORTED, None, False)
+        version = _version(product_version)
+        applying = [f for f in facts if f.feature == feature and f.applies_to(version)]
+        if len(applying) > 1:
+            raise ValueError(f"Two facts for {feature} hold version {version}: {applying}")
+        if not applying:
+            return Tm1Support(feature, Tm1SupportStatus.SUPPORTED, None, False)
+        fact = applying[0]
+        return Tm1Support(feature, fact.status, fact, fact.observed_on(version))
 
 
 @dataclass(frozen=True)
@@ -308,7 +402,10 @@ class Tm1Capabilities:
         aliases: dict[str, str],
         parameters: dict[tuple[str | None, str], list[set[str]]] | None = None,
         references: frozenset[str] = frozenset(),
+        facts: Iterable[Tm1SupportFact] = (),
     ):
+        self._facts = tuple(facts)
+        """What TM1 versions do beyond their ``$metadata``, for :meth:`status`."""
         self._parameters = parameters or {}
         """Each operation's parameters, by (qualified binding type, name) or (None, import name),
         one set per overload, without the binding parameter."""
@@ -322,16 +419,17 @@ class Tm1Capabilities:
         self._references = references
 
     @staticmethod
-    def parse(metadata: bytes, product_version: Tm1Version | None = None) -> Tm1Capabilities:
+    def parse(metadata: bytes, product_version: Tm1Version | None = None, facts: Iterable[Tm1SupportFact] = ()) -> Tm1Capabilities:
         """Reads a ``$metadata`` document; its endpoints are made the way the spec's inventory
         is (``Endpoints`` in the Java client). Whatever stops it being read is a
         :class:`~skipcheck_tm1.errors.Tm1ProtocolError`, never the parser's own error, so a caller
         of a session has one error to catch for a server that answers ``$metadata`` with
         something else. That includes a document with an operation marked bound that has no
         binding parameter, which is refused whole, as the other clients refuse it, and one with a
-        DOCTYPE, so that no entity is ever fetched or expanded."""
+        DOCTYPE, so that no entity is ever fetched or expanded. ``facts`` are what TM1 versions do
+        beyond their ``$metadata``, for :meth:`status`: the session gives ``Tm1SupportFacts.ALL``."""
         try:
-            return Tm1Capabilities._parse(metadata, product_version)
+            return Tm1Capabilities._parse(metadata, product_version).with_facts(facts)
         except Tm1ProtocolError:
             raise
         except Exception as e:  # noqa: BLE001 (whatever it is, it's a document this client can't read)
@@ -425,10 +523,51 @@ class Tm1Capabilities:
         return Tm1Capabilities(version, product_version, frozenset(endpoints), types, bound, container, aliases, operation_parameters, frozenset(references))
 
     def with_product_version(self, product_version: Tm1Version | None) -> Tm1Capabilities:
-        """A copy with the server's product version, which ``$metadata`` doesn't say, for messages."""
+        """A copy with the server's product version, which ``$metadata`` doesn't say, for messages
+        and for which facts hold."""
         return Tm1Capabilities(
-            self._schema_version, product_version, self.endpoints, self._types, self._bound, self._container, self._aliases, self._parameters, self._references
+            self._schema_version,
+            product_version,
+            self.endpoints,
+            self._types,
+            self._bound,
+            self._container,
+            self._aliases,
+            self._parameters,
+            self._references,
+            self._facts,
         )
+
+    def with_facts(self, facts: Iterable[Tm1SupportFact]) -> Tm1Capabilities:
+        """A copy that knows what TM1 versions do beyond their ``$metadata``, for :meth:`status`."""
+        return Tm1Capabilities(
+            self._schema_version,
+            self._product_version,
+            self.endpoints,
+            self._types,
+            self._bound,
+            self._container,
+            self._aliases,
+            self._parameters,
+            self._references,
+            facts,
+        )
+
+    @property
+    def facts(self) -> tuple[Tm1SupportFact, ...]:
+        """What TM1 versions do beyond their ``$metadata``, as given; possibly empty."""
+        return self._facts
+
+    def status(self, feature: str) -> Tm1Support:
+        """What the server does with a feature. Its ``$metadata`` comes first: an endpoint it doesn't
+        define is ``UNSUPPORTED``, and certified. Otherwise the facts for its product version say, as
+        :meth:`Tm1Support.of`: a write is checked against the facts only. Nothing is sent: a
+        ``CONDITIONAL`` feature is answered as that, whatever the server's setting. ValueError for a
+        feature that isn't an endpoint ID or a write."""
+        needed = _feature_capability(feature)
+        if needed is not None and not self.supports(needed):
+            return Tm1Support(feature, Tm1SupportStatus.UNSUPPORTED, None, True)
+        return Tm1Support.of(feature, self._product_version, self._facts)
 
     @property
     def schema_version(self) -> str | None:

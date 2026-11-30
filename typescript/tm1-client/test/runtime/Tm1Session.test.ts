@@ -32,7 +32,7 @@ import {
   Tm1Version,
   type Tm1Exception,
 } from "../../src/index.js";
-import { CheckFeedersSelection, Tm1Operations } from "../../src/generated/index.js";
+import { CheckFeedersSelection, Tm1Operations, Tm1SupportFacts } from "../../src/generated/index.js";
 import { CubeService } from "../../src/services/cube/CubeService.js";
 import { asyncResult } from "../../src/session/connection.js";
 import { Repo } from "../support/repo.js";
@@ -1416,6 +1416,11 @@ describe("Tm1Session capabilities", () => {
     await session.version();
     expect(tm1.requests(VERSION)).toHaveLength(1);
     expect(tm1.requests(VERSION)[0]!.cookie, "never an anonymous read").toBeDefined();
+  });
+
+  it("knows what its server does beyond its metadata", async () => {
+    const tm1 = scripted();
+    expect((await tm1.session().capabilities()).facts).toEqual(Tm1SupportFacts.ALL);
   });
 
   it("fetches $metadata once per server version for every session with the same settings", async () => {

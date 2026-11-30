@@ -14,8 +14,10 @@ import {
   Tm1ProtocolException,
   Tm1Request,
   Tm1Session,
+  Tm1Support,
   Tm1Version,
 } from "../../src/index.js";
+import { Tm1SupportFacts } from "../../src/generated/index.js";
 import { Repo } from "../support/repo.js";
 
 const SNAPSHOT = readFileSync(Repo.snapshot, "utf8");
@@ -261,6 +263,34 @@ describe("Tm1Capabilities", () => {
     expect(current.check(Tm1Capability.entitySet("Bananas"), "http://tm1:8010/api/v1/")!.message).toBe(
       "entity set Bananas isn't defined by the TM1 server at http://tm1:8010/api/v1/ (the server reports schema 11.8.35, product version 11.8.03500.6)",
     );
+  });
+
+  it("answers what the server does with a feature", () => {
+    const v12 = Tm1Capabilities.parse(readFileSync(Repo.snapshotFor("12.6.0"), "utf8"), Tm1Version.parse("12.6.7"), Tm1SupportFacts.ALL);
+    expect(v12.status("EntitySet Threads").status).toBe("INERT");
+    expect(v12.status("EntitySet Threads").certified).toBe(true);
+    expect(v12.status("EntitySet Cubes").status).toBe("SUPPORTED");
+    expect(v12.status("EntitySet Bananas").status).toBe("UNSUPPORTED");
+    expect(v12.facts).toEqual(Tm1SupportFacts.ALL);
+    expect(current.status("EntitySet Threads").status, "without facts").toBe("SUPPORTED");
+    expect(current.facts).toEqual([]);
+  });
+
+  it("answers every endpoint its metadata defines as supported", () => {
+    for (const schema of ["11.8.35", "12.6.0"]) {
+      const capabilities = Tm1Capabilities.parse(readFileSync(Repo.snapshotFor(schema), "utf8"));
+      for (const endpoint of [...capabilities.endpoints].sort()) expect(capabilities.status(endpoint).status, `${schema}: ${endpoint}`).toBe("SUPPORTED");
+    }
+  });
+
+  it("answers every generated fact on a version it was observed on", () => {
+    for (const f of Tm1SupportFacts.ALL) {
+      for (const version of f.observed) {
+        const schema = version.isBefore(Tm1Version.parse("12")) ? "11.8.35" : "12.6.0";
+        const support = Tm1Capabilities.parse(readFileSync(Repo.snapshotFor(schema), "utf8"), version, Tm1SupportFacts.ALL).status(f.feature);
+        expect(support.equals(new Tm1Support(f.feature, f.status, f, true)), `${f.feature} on ${version.toString()}`).toBe(true);
+      }
+    }
   });
 
   it("checks referenced schema namespaces", () => {

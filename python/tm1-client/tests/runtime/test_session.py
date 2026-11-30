@@ -49,6 +49,7 @@ from skipcheck_tm1 import (
 )
 from skipcheck_tm1._generated.model import CheckFeedersSelection
 from skipcheck_tm1._generated.operations import Tm1Operations
+from skipcheck_tm1._generated.support import Tm1SupportFacts
 from skipcheck_tm1._protocol import Call, async_result, has_wait_applied
 from skipcheck_tm1.aio import AsyncTm1Client
 from skipcheck_tm1.aio import cognos as aio_cognos
@@ -840,6 +841,10 @@ def test_fetches_metadata_once_per_server_version_for_every_session_with_the_sam
     rt.run(second.capabilities())
     assert rt.fake.metadata_reads == 1
     assert [r.headers["accept"] for r in seen] == ["application/xml"]
+
+
+def test_knows_what_its_server_does_beyond_its_metadata(rt: Runtime) -> None:
+    assert rt.run(rt.session().capabilities()).facts == Tm1SupportFacts.ALL
 
 
 def test_sends_a_request_whose_requirement_the_server_meets(rt: Runtime) -> None:
