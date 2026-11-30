@@ -37,6 +37,9 @@ public sealed class Spec
 
     public int Version => _root.GetProperty("specVersion").GetInt32();
 
+    /// <summary>The <c>support</c> section's facts, by feature then range; none when the spec has none.</summary>
+    public List<JsonElement> Support => _root.TryGetProperty("support", out var s) ? s.EnumerateArray().ToList() : [];
+
     public string SchemaVersion => _root.GetProperty("source").GetProperty("schemaVersion").GetString()!;
 
     public JsonElement Container => _root.GetProperty("container");

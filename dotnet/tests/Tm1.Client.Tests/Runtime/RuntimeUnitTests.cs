@@ -1065,3 +1065,92 @@ public class Tm1OperationTest
         Assert.Throws<ArgumentException>(() => new Tm1Operation(Tm1Operation.OperationKind.Function, "tm1.F", "tm1.Cube", "F", [], null, null, null));
     }
 }
+
+/// <summary>The Java client's <c>Tm1SupportFactTest</c>.</summary>
+public class Tm1SupportFactTest
+{
+    private static Tm1SupportFact Fact(string? from, string? before) =>
+        new(
+            "EntitySet Threads",
+            Tm1SupportStatus.Inert,
+            from is null ? null : Tm1Version.Parse(from),
+            before is null ? null : Tm1Version.Parse(before),
+            [Tm1Version.Parse("12.6.7")],
+            "r"
+        );
+
+    [Fact]
+    public void AppliesFromItsFirstVersionUpToNotIncludingItsLast()
+    {
+        var fact = Fact("12.0", "12.7");
+        Assert.False(fact.AppliesTo(Tm1Version.Parse("11.8.03500.6")));
+        Assert.True(fact.AppliesTo(Tm1Version.Parse("12")));
+        Assert.True(fact.AppliesTo(Tm1Version.Parse("12.6.7")));
+        Assert.False(fact.AppliesTo(Tm1Version.Parse("12.7.0")));
+        Assert.False(fact.AppliesTo(Tm1Version.Parse("12.10")));
+    }
+
+    [Fact]
+    public void RefusesAFactWithoutItsFeatureOrReason()
+    {
+        Tm1Version[] observed = [Tm1Version.Parse("12.6.7")];
+        Assert.Throws<ArgumentNullException>(() => new Tm1SupportFact(null!, Tm1SupportStatus.Inert, null, null, observed, "r"));
+        Assert.Throws<ArgumentNullException>(() => new Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.Inert, null, null, observed, null!));
+    }
+
+    [Fact]
+    public void ComparesByValue()
+    {
+        Assert.Equal(Fact("12.0", null), Fact("12.0", null));
+        Assert.Equal(Fact("12.0", null).GetHashCode(), Fact("12.0", null).GetHashCode());
+        Assert.NotEqual(Fact("12.0", null), Fact("12.1", null));
+    }
+
+    [Fact]
+    public void AnOpenEndReachesEveryVersionThatWay()
+    {
+        Assert.True(Fact(null, "12.0").AppliesTo(Tm1Version.Parse("11.8.02900.8")));
+        Assert.True(Fact("12.0", null).AppliesTo(Tm1Version.Parse("99")));
+    }
+
+    [Fact]
+    public void TheGeneratedFactsAreTheSpecs()
+    {
+        using var spec = JsonDocument.Parse(System.IO.File.ReadAllBytes(Repo.Spec));
+        static string Str(JsonElement e, string name) => e.GetProperty(name).ValueKind == JsonValueKind.String ? e.GetProperty(name).GetString()! : "-";
+        var expected = spec
+            .RootElement.GetProperty("support")
+            .EnumerateArray()
+            .Select(f =>
+                string.Join(
+                    "|",
+                    Str(f, "feature"),
+                    Str(f, "status").ToUpperInvariant(),
+                    Str(f, "from"),
+                    Str(f, "before"),
+                    string.Join(",", f.GetProperty("observed").EnumerateArray().Select(v => v.GetString())),
+                    Str(f, "reason"),
+                    Str(f, "replacement"),
+                    Str(f, "condition")
+                )
+            )
+            .ToList();
+        var generated = Skipcheck
+            .Tm1.Client.Model.Tm1SupportFacts.All.Select(f =>
+                string.Join(
+                    "|",
+                    f.Feature,
+                    f.Status.ToString().ToUpperInvariant(),
+                    f.From?.ToString() ?? "-",
+                    f.Before?.ToString() ?? "-",
+                    string.Join(",", f.Observed.Select(v => v.ToString())),
+                    f.Reason,
+                    f.Replacement ?? "-",
+                    f.Condition ?? "-"
+                )
+            )
+            .ToList();
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, generated);
+    }
+}

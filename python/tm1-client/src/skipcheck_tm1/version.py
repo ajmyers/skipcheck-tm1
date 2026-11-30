@@ -18,7 +18,15 @@ from urllib.parse import urlsplit
 from .errors import Tm1ProtocolError, Tm1UnsupportedOperationError
 from .odata import ODataPath
 
-__all__ = ["Tm1Capabilities", "Tm1Capability", "Tm1Departure", "Tm1Dialect", "Tm1Version"]
+__all__ = [
+    "Tm1Capabilities",
+    "Tm1Capability",
+    "Tm1Departure",
+    "Tm1Dialect",
+    "Tm1SupportFact",
+    "Tm1SupportStatus",
+    "Tm1Version",
+]
 
 _FORMAT = re.compile(r"\d+(\.\d+)*\Z")
 
@@ -87,6 +95,66 @@ def _version(v: Tm1Version | str) -> Tm1Version:
 
 def _simple(qualified: str) -> str:
     return qualified[qualified.rfind(".") + 1 :]
+
+
+class Tm1SupportStatus(enum.Enum):
+    """What a TM1 version does with a feature that its ``$metadata`` can't say, as the Java
+    client's ``Tm1SupportStatus``. A feature no fact covers is supported, as far as this client
+    knows."""
+
+    UNSUPPORTED = "UNSUPPORTED"
+    """The version refuses it: the request fails."""
+    INERT = "INERT"
+    """The version answers, but with nothing: a read gives no rows, whatever there is."""
+    IGNORED = "IGNORED"
+    """The version accepts the write, and leaves the property as it was."""
+    REJECTED = "REJECTED"
+    """The version refuses the write: the whole request fails."""
+    CONDITIONAL = "CONDITIONAL"
+    """It depends on a server setting (``condition``): with it set, the feature is supported;
+    without it, it's inert."""
+    PARTIAL = "PARTIAL"
+    """It depends on the arguments: some work, some fail (``reason``)."""
+
+
+@dataclass(frozen=True)
+class Tm1SupportFact:
+    """What a range of TM1 versions does with a feature, beyond what their ``$metadata`` says: a
+    declared endpoint that answers with nothing, a write a version drops or refuses; the Java
+    client's ``Tm1SupportFact``. The generated ``Tm1SupportFacts.ALL`` holds every fact, from
+    ``spec/tm1-api.json``'s ``support`` section, which is checked against real servers; every
+    client has the same facts."""
+
+    feature: str
+    """A coverage-gate endpoint ID such as ``EntitySet Threads``, or a write, by verb, type and
+    property path, such as ``Patch User/Enabled``."""
+    status: Tm1SupportStatus
+    """What the versions do with it."""
+    from_: Tm1Version | None
+    """The first version it holds for, or None for every earlier one (Java's ``from``)."""
+    before: Tm1Version | None
+    """The version it no longer holds from, or None for every later one."""
+    observed: tuple[Tm1Version, ...]
+    """The versions it was seen on: the range extrapolates from them."""
+    reason: str
+    """What TM1 does, in words."""
+    replacement: str | None = None
+    """The feature to use instead, or None."""
+    condition: str | None = None
+    """For ``CONDITIONAL``: the server setting it depends on, as a path in
+    ``ActiveConfiguration``, such as ``Administration/LegacyTransactionLog``; otherwise None."""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.feature, str):
+            raise TypeError("feature is required")
+        if not isinstance(self.reason, str):
+            raise TypeError("reason is required")
+        object.__setattr__(self, "observed", tuple(self.observed))
+
+    def applies_to(self, version: Tm1Version | str) -> bool:
+        """Whether the fact holds for a version: it's in ``[from_, before)``."""
+        v = _version(version)
+        return (self.from_ is None or v.is_at_least(self.from_)) and (self.before is None or v.is_before(self.before))
 
 
 @dataclass(frozen=True)

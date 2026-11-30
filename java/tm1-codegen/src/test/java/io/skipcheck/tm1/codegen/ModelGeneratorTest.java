@@ -142,7 +142,7 @@ class ModelGeneratorTest {
 	void generatesASealedInterfacePerHierarchyReadByOdataType() {
 		assertThat(sample().generate()).extracting(f -> f.typeSpec().name())
 			.containsExactly("CubeKind", "Box", "Cube", "NativeView", "View", "BoxPatch", "CubePatch",
-					"NativeViewPatch", "ViewPatch", "Tm1Operations", "ReadBindings");
+					"NativeViewPatch", "ViewPatch", "Tm1Operations", "Tm1SupportFacts", "ReadBindings");
 		String view = source(sample(), "View");
 		assertThat(view).contains("public sealed interface View permits NativeView, View.Unknown")
 			.contains(
@@ -174,8 +174,8 @@ class ModelGeneratorTest {
 			sources = walk.filter(p -> p.toString().endsWith(".java")).toList();
 		}
 		assertThat(sources)
-			.as("34 enums, 130 records, 7 hierarchies, 102 write types, the catalog, the read bindings, package-info")
-			.hasSize(276);
+			.as("34 enums, 130 records, 7 hierarchies, 102 write types, the catalog, the read bindings, the support facts, package-info")
+			.hasSize(277);
 
 		JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
 		DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();

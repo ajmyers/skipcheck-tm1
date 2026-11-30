@@ -36,4 +36,14 @@ public class GeneratorTests
             dir.Delete(true);
         }
     }
+
+    /// <summary>A fact's text, emitted into Support.g.cs, stays one C# string literal whatever it
+    /// holds: a newline in a reason would otherwise end the literal, and the build.</summary>
+    [Fact]
+    public void EscapesAFactsTextIntoOneStringLiteral()
+    {
+        Assert.Equal("\"a\\nb\\tc\\\"d\\\\e\"", SupportEmitter.Literal("a\nb\tc\"d\\e"));
+        Assert.Equal("\"" + "\\" + "u0001\"", SupportEmitter.Literal(((char)1).ToString()));
+        Assert.Equal("null", SupportEmitter.Literal(null));
+    }
 }

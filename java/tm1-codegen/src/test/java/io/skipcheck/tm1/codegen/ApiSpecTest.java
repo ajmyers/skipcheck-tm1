@@ -101,6 +101,82 @@ class ApiSpecTest {
 		assertThat(builders.path("ViewPatch").path("dispatch").size()).isEqualTo(2);
 	}
 
+	@Test
+	void exportsWhatEachVersionSupports() throws IOException {
+		JsonNode support = JsonMapper.builder().build().readTree(exportWithProbe()).path("support");
+		JsonNode enabled = fact(support, "Patch User/Enabled");
+		assertThat(enabled.path("status").asString()).isEqualTo("rejected");
+		assertThat(enabled.path("from").asString()).isEqualTo("12.0");
+		assertThat(enabled.path("before").isNull()).isTrue();
+		assertThat(enabled.path("observed").get(0).asString()).isEqualTo("12.6.7");
+		assertThat(enabled.path("evidence").get(0).asString())
+			.isEqualTo("probe:tm1-probe-12.6.0.json#User.patch.Enabled");
+		assertThat(enabled.path("source").asString()).isEqualTo("probe");
+		// Applied on 12, ignored on 11: a fact about 11
+		JsonNode minTime = fact(support, "Patch Cube/ViewStorageMinTime");
+		assertThat(minTime.path("status").asString()).isEqualTo("ignored");
+		assertThat(minTime.path("from").isNull()).isTrue();
+		assertThat(minTime.path("before").asString()).isEqualTo("12.0");
+		// A nested setting, by its path
+		assertThat(fact(support, "Patch ServerSettings/Administration/StartupChores").path("status").asString())
+			.isEqualTo("ignored");
+		JsonNode threads = fact(support, "EntitySet Threads");
+		assertThat(threads.path("status").asString()).isEqualTo("inert");
+		assertThat(threads.path("replacement").asString()).isEqualTo("EntitySet Jobs");
+		assertThat(threads.path("source").asString()).isEqualTo("hand");
+		assertThat(fact(support, "EntitySet TransactionLogEntries").path("condition").asString())
+			.isEqualTo("Administration/LegacyTransactionLog");
+	}
+
+	@Test
+	void refusesSupportFactsThatNameWhatMetadataDoesntHave() throws IOException {
+		Tm1Codegen.Model model = Tm1Codegen.Model.of(SNAPSHOTS);
+		for (String feature : List.of("EntitySet Nonsense", "Patch User/Nonsense", "Patch Nonsense/Name",
+				"Patch ServerSettings/Administration/Nonsense")) {
+			Support support = Support.of(List.of(), hand(feature, "inert", null));
+			assertThatThrownBy(() -> new ApiSpecExporter(model.metadata(), model.overlay(), model.snapshots(),
+					model.undeclared(), model.writes(), model.offers(), model.probes(), support)
+				.export()).as(feature).isInstanceOf(IllegalArgumentException.class).hasMessageContaining(feature);
+		}
+		Support badCondition = Support.of(List.of(),
+				hand("EntitySet Threads", "conditional", "Administration/Nonsense"));
+		assertThatThrownBy(() -> new ApiSpecExporter(model.metadata(), model.overlay(), model.snapshots(),
+				model.undeclared(), model.writes(), model.offers(), model.probes(), badCondition)
+			.export()).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Administration/Nonsense");
+	}
+
+	@Test
+	void acceptsAFactAboutABindingsWrite() throws IOException {
+		Tm1Codegen.Model model = Tm1Codegen.Model.of(SNAPSHOTS);
+		// The probe records NativeView's Columns/Subset@odata.bind: a navigation property
+		// of
+		// a complex value
+		Support support = Support.of(List.of(), hand("Patch NativeView/Columns/Subset", "ignored", null));
+		JsonNode exported = JsonMapper.builder()
+			.build()
+			.readTree(new ApiSpecExporter(model.metadata(), model.overlay(), model.snapshots(), model.undeclared(),
+					model.writes(), model.offers(), model.probes(), support)
+				.export());
+		assertThat(fact(exported.path("support"), "Patch NativeView/Columns/Subset").path("status").asString())
+			.isEqualTo("ignored");
+	}
+
+	private static String hand(String feature, String status, String condition) {
+		return """
+				{"facts": [{"feature": "%s", "status": "%s", "from": "12.0", "observed": ["12.6.7"],
+				  "reason": "r", "evidence": ["observed:x"]%s}]}""".formatted(feature, status,
+				condition == null ? "" : ", \"condition\": \"" + condition + "\"");
+	}
+
+	private static JsonNode fact(JsonNode support, String feature) {
+		for (JsonNode f : support) {
+			if (f.path("feature").asString().equals(feature)) {
+				return f;
+			}
+		}
+		return MissingNode.getInstance();
+	}
+
 	private static JsonNode property(JsonNode spec, String type, String name) {
 		for (JsonNode t : spec.path("types")) {
 			if (t.path("name").asString().equals(type)) {
@@ -126,7 +202,7 @@ class ApiSpecTest {
 	private static String exportWithProbe() throws IOException {
 		Tm1Codegen.Model model = Tm1Codegen.Model.of(SNAPSHOTS);
 		return new ApiSpecExporter(model.metadata(), model.overlay(), model.snapshots(), model.undeclared(),
-				model.writes(), model.offers(), model.probes())
+				model.writes(), model.offers(), model.probes(), model.support())
 			.export();
 	}
 

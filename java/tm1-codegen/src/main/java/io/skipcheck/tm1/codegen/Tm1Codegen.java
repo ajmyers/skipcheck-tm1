@@ -52,7 +52,7 @@ public final class Tm1Codegen {
 			List<Path> snapshots = Arrays.stream(args, 1, args.length - 1).map(Path::of).toList();
 			Model model = Model.of(snapshots);
 			String spec = new ApiSpecExporter(model.metadata(), model.overlay(), model.snapshots(), model.undeclared(),
-					model.writes(), model.offers(), model.probes())
+					model.writes(), model.offers(), model.probes(), model.support())
 				.export();
 			Path out = Path.of(args[args.length - 1]);
 			if (out.getParent() != null) {
@@ -67,7 +67,8 @@ public final class Tm1Codegen {
 		}
 		List<Path> snapshots = Arrays.stream(args, 0, args.length - 1).map(Path::of).toList();
 		Model model = Model.of(snapshots);
-		new ModelGenerator(model.metadata(), model.overlay(), model.undeclared(), model.writes(), model.offers())
+		new ModelGenerator(model.metadata(), model.overlay(), model.undeclared(), model.writes(), model.offers(),
+				model.support())
 			.writeTo(Path.of(args[args.length - 1]));
 	}
 
@@ -78,7 +79,7 @@ public final class Tm1Codegen {
 	 * the bundled overlay.
 	 */
 	record Model(CsdlDocument metadata, Overlay overlay, Undeclared undeclared, Writes writes, Offers offers,
-			List<String> snapshots, List<String> probes) {
+			List<String> snapshots, List<String> probes, Support support) {
 
 		static Model of(List<Path> snapshots) throws IOException {
 			if (snapshots.isEmpty()) {
@@ -108,12 +109,14 @@ public final class Tm1Codegen {
 			CsdlDocument merged = CsdlMerger.resolveReferences(CsdlMerger.merge(docs), uri -> resolveFile(refDir, uri));
 			Overlay overlay = Overlay.bundled();
 			if (probeJsons.isEmpty()) {
-				return new Model(merged, overlay, Undeclared.NONE, Writes.NONE, Offers.NONE, snapshotNames, List.of());
+				return new Model(merged, overlay, Undeclared.NONE, Writes.NONE, Offers.NONE, snapshotNames, List.of(),
+						Support.bundled(List.of()));
 			}
 			Undeclared undeclared = Undeclared.read(undeclaredProbes, overlay, merged);
 			CsdlDocument withUndeclared = undeclared.applyTo(merged);
 			return new Model(withUndeclared, undeclared.applyTo(overlay), undeclared, Writes.read(probeJsons, overlay),
-					Offers.of(probeJsons, withUndeclared, overlay), snapshotNames, probeNames);
+					Offers.of(probeJsons, withUndeclared, overlay), snapshotNames, probeNames,
+					Support.bundled(probeJsons));
 		}
 
 		private static Optional<CsdlDocument> resolveFile(@Nullable Path dir, String uri) {

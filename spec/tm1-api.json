@@ -14528,6 +14528,396 @@
 			"type" : "ibm.tm1.api.v1.ServerSettings"
 		}
 	],
+	"support" : [
+		{
+			"feature" : "Action Cube/Unload",
+			"status" : "unsupported",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "TM1 12 no longer loads cubes on demand: unloading one answers 501.",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"observed:2026-11-30 12.6.7: POST Cubes('…')/tm1.Unload answered 501, code 278, \"Demand load, loading and unloading of cubes is no longer supported.\""
+			],
+			"source" : "hand"
+		},
+		{
+			"feature" : "ActionImport ExecuteMDXStatement",
+			"status" : "partial",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "TM1 12 runs only CREATE and DROP statements; anything else answers 501.",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"live:cellsets.json#6",
+				"observed:2026-11-30 12.6.7: POST ExecuteMDXStatement with a SELECT answered 501, \"ExecuteMDXStatement only supports CREATE and DROP statements.\""
+			],
+			"source" : "hand"
+		},
+		{
+			"feature" : "Create Cube/ViewStorageMinTime",
+			"status" : "ignored",
+			"from" : null,
+			"before" : "12.0",
+			"observed" : [
+				"11.8.03500.6"
+			],
+			"reason" : "Accepted and left unchanged on TM1 11.8.03500.6; applied on TM1 12.6.7 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-11.8.35.json#Cube.post.ViewStorageMinTime"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Create Dimension/AllLeavesHierarchyName",
+			"status" : "ignored",
+			"from" : null,
+			"before" : "12.0",
+			"observed" : [
+				"11.8.03500.6"
+			],
+			"reason" : "Accepted and left unchanged on TM1 11.8.03500.6; applied on TM1 12.6.7 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-11.8.35.json#Dimension.post.AllLeavesHierarchyName"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Create User/Password",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#User.post.Password"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "EntitySet MessageLogEntries",
+			"status" : "inert",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "TM1 12 sends its message log to an external log collector, not to the REST API.",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"live:server.json#6",
+				"observed:2026-11-30 12.6.7: GET MessageLogEntries answered 200 with no rows after a process wrote LogOutput"
+			],
+			"source" : "hand"
+		},
+		{
+			"feature" : "EntitySet Threads",
+			"status" : "inert",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "TM1 12 lists running work as jobs: Threads answers with no rows, not even the caller's own thread.",
+			"replacement" : "EntitySet Jobs",
+			"condition" : null,
+			"evidence" : [
+				"live:sessions.json#2",
+				"observed:2026-11-30 12.6.7: GET Threads answered 200 with no rows from a signed-in session, where TM1 11 lists at least the caller's own thread"
+			],
+			"source" : "hand"
+		},
+		{
+			"feature" : "EntitySet TransactionLogEntries",
+			"status" : "conditional",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "TM1 12 keeps the transaction log only while Administration.LegacyTransactionLog is set; it answers 503 for about 10 seconds after it's set, while the log starts.",
+			"replacement" : null,
+			"condition" : "Administration/LegacyTransactionLog",
+			"evidence" : [
+				"observed:2026-11-30 12.6.7: with LegacyTransactionLog unset, GET TransactionLogEntries answered 200 with no rows after cell writes; with it set to PT1H, 503 for 10 seconds, then the writes' entries"
+			],
+			"source" : "hand"
+		},
+		{
+			"feature" : "FunctionImport MessageLog",
+			"status" : "inert",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "TM1 12 sends its message log to an external log collector, not to the REST API.",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"live:server.json#7",
+				"observed:2026-11-30 12.6.7: GET MessageLog(Reverse=true) answered 200 with no rows after a process wrote LogOutput"
+			],
+			"source" : "hand"
+		},
+		{
+			"feature" : "FunctionImport TransactionLog",
+			"status" : "inert",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "TM1 12 answers TransactionLog() with no rows, even while Administration.LegacyTransactionLog is set and TransactionLogEntries has entries.",
+			"replacement" : "EntitySet TransactionLogEntries",
+			"condition" : null,
+			"evidence" : [
+				"observed:2026-11-30 12.6.7: with LegacyTransactionLog set to PT1H, GET TransactionLog(Reverse=true,IgnoreStatusMessages=false) answered 200 with no rows while GET TransactionLogEntries listed the same session's cell writes"
+			],
+			"source" : "hand"
+		},
+		{
+			"feature" : "Patch Cube/ViewStorageMinTime",
+			"status" : "ignored",
+			"from" : null,
+			"before" : "12.0",
+			"observed" : [
+				"11.8.03500.6"
+			],
+			"reason" : "Accepted and left unchanged on TM1 11.8.03500.6; applied on TM1 12.6.7 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-11.8.35.json#Cube.patch.ViewStorageMinTime"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch Dimension/AllLeavesHierarchyName",
+			"status" : "ignored",
+			"from" : null,
+			"before" : "12.0",
+			"observed" : [
+				"11.8.03500.6"
+			],
+			"reason" : "Accepted and left unchanged on TM1 11.8.03500.6; applied on TM1 12.6.7 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-11.8.35.json#Dimension.patch.AllLeavesHierarchyName"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch Link/URL",
+			"status" : "rejected",
+			"from" : null,
+			"before" : "12.0",
+			"observed" : [
+				"11.8.03500.6"
+			],
+			"reason" : "Refused: the whole request fails on TM1 11.8.03500.6; applied on TM1 12.6.7 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-11.8.35.json#Link.patch.URL"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Administration/DisableSandboxing",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Administration/DisableSandboxing"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Administration/StartupChores",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Administration/StartupChores"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Modelling/MDXSelectCalculatedMemberInputs",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Modelling/MDXSelectCalculatedMemberInputs"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Modelling/Startup/LoadPrivateSubsetsOnStartup",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Modelling/Startup/LoadPrivateSubsetsOnStartup"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Modelling/UserDefinedCalculations",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Modelling/UserDefinedCalculations"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Performance/Memory/CacheFriendlyMalloc",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Performance/Memory/CacheFriendlyMalloc"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Performance/Memory/DisableMemoryCache",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Performance/Memory/DisableMemoryCache"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Performance/Memory/LockPagesInMemory",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Performance/Memory/LockPagesInMemory"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch ServerSettings/Performance/Memory/MaximumViewSizeMB",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#ServerSettings.patch.Performance/Memory/MaximumViewSizeMB"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch User/Enabled",
+			"status" : "rejected",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Refused: the whole request fails on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#User.patch.Enabled"
+			],
+			"source" : "probe"
+		},
+		{
+			"feature" : "Patch User/Password",
+			"status" : "ignored",
+			"from" : "12.0",
+			"before" : null,
+			"observed" : [
+				"12.6.7"
+			],
+			"reason" : "Accepted and left unchanged on TM1 12.6.7; applied on TM1 11.8.03500.6 (probed).",
+			"replacement" : null,
+			"condition" : null,
+			"evidence" : [
+				"probe:tm1-probe-12.6.0.json#User.patch.Password"
+			],
+			"source" : "probe"
+		}
+	],
 	"offers" : {
 		"AccessSettingsPatch" : {
 			"Authentication" : {

@@ -183,6 +183,9 @@ public final class ModelGenerator {
 
 	private final Overlay overlay;
 
+	/** What each TM1 version supports beyond {@code $metadata}. */
+	private final Support support;
+
 	/** The write plan, once worked out: see {@link #plan()}. */
 	private @Nullable Builders plan;
 
@@ -210,6 +213,25 @@ public final class ModelGenerator {
 	 * @throws IllegalArgumentException if a type derives from a derived type
 	 */
 	public ModelGenerator(CsdlDocument metadata, Overlay overlay, Undeclared undeclared, Writes writes, Offers offers) {
+		this(metadata, overlay, undeclared, writes, offers, Support.NONE);
+	}
+
+	/**
+	 * A generator for {@code metadata}, with what a probe found, the write types to
+	 * generate, and what each TM1 version supports beyond {@code metadata}.
+	 * @param metadata the {@code $metadata} document, with the undeclared properties
+	 * added
+	 * @param overlay what TM1 does differently from {@code metadata}, with the undeclared
+	 * properties' departures
+	 * @param undeclared the undeclared properties, to tag
+	 * @param writes what writes do, for what a create needs and {@code from}
+	 * @param offers the write types and their setters; with none, there are none
+	 * @param support the facts {@code Tm1SupportFacts} holds
+	 * @throws IllegalArgumentException if a type derives from a derived type
+	 */
+	public ModelGenerator(CsdlDocument metadata, Overlay overlay, Undeclared undeclared, Writes writes, Offers offers,
+			Support support) {
+		this.support = Objects.requireNonNull(support, "support");
 		this.metadata = metadata;
 		this.writes = writes;
 		this.offers = offers;
@@ -268,6 +290,7 @@ public final class ModelGenerator {
 			.sorted(Comparator.comparing(CsdlStructuredType::name))
 			.forEach(t -> files.add(file(revised(create(t), t.annotations()))));
 		files.add(file(catalog()));
+		files.add(file(supportFacts()));
 		files.add(file(readBindings()));
 		return files;
 	}
@@ -1416,6 +1439,46 @@ public final class ModelGenerator {
 			.addJavadoc("Every operation above, bound ones first.\n")
 			.build());
 		return spec;
+	}
+
+	/**
+	 * {@code Tm1SupportFacts}: every fact of {@code spec/tm1-api.json}'s {@code support}
+	 * section, as {@code ALL}, in the spec's order.
+	 */
+	private TypeSpec.Builder supportFacts() {
+		ClassName fact = ClassName.get("io.skipcheck.tm1.client.version", "Tm1SupportFact");
+		ClassName status = ClassName.get("io.skipcheck.tm1.client.version", "Tm1SupportStatus");
+		ClassName version = ClassName.get("io.skipcheck.tm1.client.version", "Tm1Version");
+		CodeBlock.Builder all = CodeBlock.builder().add("$T.of(", List.class);
+		for (int i = 0; i < support.facts().size(); i++) {
+			Support.Fact f = support.facts().get(i);
+			CodeBlock.Builder observed = CodeBlock.builder().add("$T.of(", List.class);
+			for (int j = 0; j < f.observed().size(); j++) {
+				observed.add(j == 0 ? "$T.parse($S)" : ", $T.parse($S)", version, f.observed().get(j));
+			}
+			all.add(i == 0 ? "\n" : ",\n")
+				.add("new $T($S, $T.$L, $L, $L, $L, $S, $S, $S)", fact, f.feature(), status,
+						f.status().toUpperCase(Locale.ROOT), versionOrNull(version, f.from()),
+						versionOrNull(version, f.before()), observed.add(")").build(), f.reason(), f.replacement(),
+						f.condition());
+		}
+		all.add(")");
+		return TypeSpec.classBuilder(ClassName.get(PACKAGE, "Tm1SupportFacts"))
+			.addModifiers(Modifier.PUBLIC, Modifier.FINAL)
+			.addAnnotation(GENERATED)
+			.addJavadoc("$L",
+					"What each TM1 version does with a feature beyond what its {@code $metadata} says: endpoints a version declares but answers with nothing, writes it drops or refuses. Each fact is checked against real servers (#494).\n\n<p>\nGenerated from {@code spec/tm1-api.json}'s {@code support} section: the probe files, and {@code spec/tm1-support.json}.\n")
+			.addMethod(MethodSpec.constructorBuilder().addModifiers(Modifier.PRIVATE).build())
+			.addField(FieldSpec
+				.builder(ParameterizedTypeName.get(ClassName.get(List.class), fact), "ALL", Modifier.PUBLIC,
+						Modifier.STATIC, Modifier.FINAL)
+				.initializer(all.build())
+				.addJavadoc("Every fact, by feature, then range.\n")
+				.build());
+	}
+
+	private static CodeBlock versionOrNull(ClassName version, @Nullable String text) {
+		return text == null ? CodeBlock.of("null") : CodeBlock.of("$T.parse($S)", version, text);
 	}
 
 	private static FieldSpec operation(String constant, CsdlOperation op, String name, @Nullable String binding,

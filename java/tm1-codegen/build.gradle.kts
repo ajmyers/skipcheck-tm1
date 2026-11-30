@@ -22,7 +22,7 @@ dependencies {
 // it lives in spec/, and the Java generator reads it from the classpath
 sourceSets.main {
 	resources.srcDir(rootDir.resolve("spec"))
-	resources.include("tm1-overlay.json")
+	resources.include("tm1-overlay.json", "tm1-support.json")
 }
 
 val metadataDir = rootDir.resolve("java/tm1-client/src/model/metadata")
@@ -40,6 +40,8 @@ tasks.test {
 	inputs.files(fileTree(metadataDir) { include("ibm.*.xml", "tm1-probe-*.json") })
 		.withPathSensitivity(PathSensitivity.RELATIVE)
 	inputs.file(spec).withPathSensitivity(PathSensitivity.RELATIVE)
+	// The live scenarios SupportTest checks the support facts' evidence against
+	inputs.dir(rootDir.resolve("spec/conformance/live")).withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // spec/tm1-api.json is committed, so clients in other languages build without a JVM;

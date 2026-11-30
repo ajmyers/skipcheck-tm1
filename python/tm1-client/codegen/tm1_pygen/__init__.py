@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import emit_api, emit_model, emit_operations, unasync
+from . import emit_api, emit_model, emit_operations, emit_support, unasync
 from .spec import Spec
 
 __all__ = ["generate"]
@@ -40,6 +40,7 @@ def generate(spec_path: str | Path, package_dir: str | Path) -> list[Path]:
         "aio_api.py": aio_api,
         "index.py": index,
         "operations.py": emit_operations.emit(spec),
+        "support.py": emit_support.emit(spec),
         "patches.py": emit_model.emit_patches(spec),
     }
     written = []
