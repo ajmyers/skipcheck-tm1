@@ -39,6 +39,10 @@ public sealed record Tm1SupportFact
         ArgumentNullException.ThrowIfNull(feature);
         ArgumentNullException.ThrowIfNull(observed);
         ArgumentNullException.ThrowIfNull(reason);
+        if (status == Tm1SupportStatus.Supported)
+        {
+            throw new ArgumentException(feature + ": a fact's status isn't Supported; a supported feature has no fact", nameof(status));
+        }
         Feature = feature;
         Status = status;
         From = from;
@@ -111,5 +115,13 @@ public sealed record Tm1SupportFact
     {
         ArgumentNullException.ThrowIfNull(version);
         return (From is null || version.IsAtLeast(From)) && (Before is null || version.IsBefore(Before));
+    }
+
+    /// <summary>Whether the fact was seen on this very version, compared as versions are (so
+    /// <c>11.8.3500.6</c> is <c>11.8.03500.6</c>), rather than extrapolated to it.</summary>
+    public bool ObservedOn(Tm1Version version)
+    {
+        ArgumentNullException.ThrowIfNull(version);
+        return Observed.Contains(version);
     }
 }

@@ -41,9 +41,11 @@ public sealed class Tm1Capabilities
         HashSet<string> imports,
         HashSet<string> references,
         Dictionary<string, string> aliases,
-        Dictionary<string, List<HashSet<string>>> parameters
+        Dictionary<string, List<HashSet<string>>> parameters,
+        IReadOnlyList<Tm1SupportFact> facts
     )
     {
+        Facts = facts;
         _parameters = parameters;
         SchemaVersion = schemaVersion;
         ProductVersion = productVersion;
@@ -69,12 +71,20 @@ public sealed class Tm1Capabilities
     /// <summary>The endpoints, as coverage-gate IDs.</summary>
     public IReadOnlySet<string> Endpoints { get; }
 
+    /// <summary>What TM1 versions do beyond their <c>$metadata</c>, for <see cref="Status"/>; possibly
+    /// empty.</summary>
+    public IReadOnlyList<Tm1SupportFact> Facts { get; }
+
     /// <summary>Reads a <c>$metadata</c> document. One with a DOCTYPE is refused, which rules out
     /// external entities and entity expansion entirely.</summary>
     /// <exception cref="Tm1ProtocolException">The document isn't XML, isn't CSDL, or is CSDL this
     /// client can't make a model of, such as a bound operation with no parameter to bind. Every
     /// failure to read it is this exception, never one of .NET's own.</exception>
-    public static Tm1Capabilities Parse(string metadata, Tm1Version? productVersion = null)
+    /// <param name="metadata">The document.</param>
+    /// <param name="productVersion">The server's product version, or null if not known.</param>
+    /// <param name="facts">What TM1 versions do beyond their <c>$metadata</c>, for
+    /// <see cref="Status"/>: the session gives <c>Tm1SupportFacts.All</c>.</param>
+    public static Tm1Capabilities Parse(string metadata, Tm1Version? productVersion = null, IEnumerable<Tm1SupportFact>? facts = null)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         XDocument doc;
@@ -92,7 +102,7 @@ public sealed class Tm1Capabilities
         }
         try
         {
-            return Read(doc, productVersion);
+            return Read(doc, productVersion).WithFacts(facts ?? []);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or FormatException)
         {
@@ -217,7 +227,7 @@ public sealed class Tm1Capabilities
         {
             parameters[name] = unbound.TryGetValue(imported, out var overloads) ? overloads : [];
         }
-        return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters);
+        return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters, []);
     }
 
     private static void Add(Dictionary<string, List<HashSet<string>>> parameters, string key, IEnumerable<string> names)
@@ -229,9 +239,47 @@ public sealed class Tm1Capabilities
         overloads.Add([.. names]);
     }
 
-    /// <summary>A copy that knows the server's product version.</summary>
+    /// <summary>A copy that knows the server's product version, for messages and for which facts
+    /// hold.</summary>
     public Tm1Capabilities WithProductVersion(Tm1Version? productVersion) =>
-        new(SchemaVersion, productVersion, Endpoints, _types, _bound, _entitySets, _singletons, _imports, _references, _aliases, _parameters);
+        new(SchemaVersion, productVersion, Endpoints, _types, _bound, _entitySets, _singletons, _imports, _references, _aliases, _parameters, Facts);
+
+    /// <summary>A copy that knows what TM1 versions do beyond their <c>$metadata</c>, for
+    /// <see cref="Status"/>.</summary>
+    public Tm1Capabilities WithFacts(IEnumerable<Tm1SupportFact> facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        return new(
+            SchemaVersion,
+            ProductVersion,
+            Endpoints,
+            _types,
+            _bound,
+            _entitySets,
+            _singletons,
+            _imports,
+            _references,
+            _aliases,
+            _parameters,
+            facts.ToList().AsReadOnly()
+        );
+    }
+
+    /// <summary>What the server does with a feature. Its <c>$metadata</c> comes first: an endpoint it
+    /// doesn't define is <see cref="Tm1SupportStatus.Unsupported"/>, and certified. Otherwise the facts
+    /// for its product version say, as <see cref="Tm1Support.Of"/>: a write is checked against the facts
+    /// only. Nothing is sent: a <see cref="Tm1SupportStatus.Conditional"/> feature is answered as that,
+    /// whatever the server's setting.</summary>
+    /// <exception cref="ArgumentException">The feature isn't an endpoint ID or a write.</exception>
+    public Tm1Support Status(string feature)
+    {
+        var needed = Tm1Support.CapabilityOf(feature);
+        if (needed is not null && !Supports(needed))
+        {
+            return new Tm1Support(feature, Tm1SupportStatus.Unsupported, null, true);
+        }
+        return Tm1Support.Of(feature, ProductVersion, Facts);
+    }
 
     /// <summary>Whether the server's <c>$metadata</c> defines
     /// <paramref name="capability"/>.</summary>

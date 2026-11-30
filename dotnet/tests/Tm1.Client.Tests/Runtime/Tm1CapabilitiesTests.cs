@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System;
 using System.IO;
+using System.Linq;
 using Skipcheck.Tm1.Client.Version;
 
 namespace Skipcheck.Tm1.Client.Tests.Runtime;
@@ -76,6 +78,46 @@ public class Tm1CapabilitiesTests
             "entity set Bananas isn't defined by the TM1 server at http://tm1:8010/api/v1/ (the server reports schema 11.8.35, product version 11.8.03500.6)",
             Current.Check(Tm1Capability.EntitySet("Bananas"), "http://tm1:8010/api/v1/")?.Message
         );
+
+    [Fact]
+    public void AnswersWhatTheServerDoesWithAFeature()
+    {
+        var v12 = Tm1Capabilities.Parse(File.ReadAllText(Repo.SnapshotFor("12.6.0")), Tm1Version.Parse("12.6.7"), Model.Tm1SupportFacts.All);
+        Assert.Equal(Tm1SupportStatus.Inert, v12.Status("EntitySet Threads").Status);
+        Assert.True(v12.Status("EntitySet Threads").Certified);
+        Assert.Equal(Tm1SupportStatus.Supported, v12.Status("EntitySet Cubes").Status);
+        Assert.Equal(Tm1SupportStatus.Unsupported, v12.Status("EntitySet Bananas").Status);
+        Assert.Equal(Model.Tm1SupportFacts.All, v12.Facts);
+        Assert.Equal(Tm1SupportStatus.Supported, Current.Status("EntitySet Threads").Status); // without facts
+        Assert.Empty(Current.Facts);
+    }
+
+    [Fact]
+    public void AnswersEveryEndpointItsMetadataDefinesAsSupported()
+    {
+        foreach (var schema in new[] { "11.8.35", "12.6.0" })
+        {
+            var capabilities = Tm1Capabilities.Parse(File.ReadAllText(Repo.SnapshotFor(schema)));
+            foreach (var endpoint in capabilities.Endpoints.Order(StringComparer.Ordinal))
+            {
+                Assert.True(capabilities.Status(endpoint).Status == Tm1SupportStatus.Supported, schema + ": " + endpoint);
+            }
+        }
+    }
+
+    [Fact]
+    public void AnswersEveryGeneratedFactOnAVersionItWasObservedOn()
+    {
+        foreach (var fact in Model.Tm1SupportFacts.All)
+        {
+            foreach (var version in fact.Observed)
+            {
+                var schema = version.IsBefore(Tm1Version.Parse("12")) ? "11.8.35" : "12.6.0";
+                var support = Tm1Capabilities.Parse(File.ReadAllText(Repo.SnapshotFor(schema)), version, Model.Tm1SupportFacts.All).Status(fact.Feature);
+                Assert.Equal(new Tm1Support(fact.Feature, fact.Status, fact, true), support);
+            }
+        }
+    }
 
     [Fact]
     public void ChecksReferencedSchemaNamespaces()

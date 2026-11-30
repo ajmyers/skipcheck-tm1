@@ -3,10 +3,14 @@
 namespace Skipcheck.Tm1.Client.Version;
 
 /// <summary>What a TM1 version does with a feature that its <c>$metadata</c> can't say, as the Java
-/// client's <c>Tm1SupportStatus</c>. A feature no fact covers is supported, as far as this client
-/// knows.</summary>
+/// client's <c>Tm1SupportStatus</c>: one of <see cref="Tm1SupportFact"/>'s statuses, or
+/// <see cref="Supported"/> for a feature no fact covers.</summary>
 public enum Tm1SupportStatus
 {
+    /// <summary>No fact covers it: as far as this client knows, the version does what the
+    /// <c>$metadata</c> says. Only <see cref="Tm1Support"/> has it; a fact never does.</summary>
+    Supported,
+
     /// <summary>The version refuses it: the request fails.</summary>
     Unsupported,
 

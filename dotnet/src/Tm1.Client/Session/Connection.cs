@@ -672,7 +672,7 @@ internal sealed class Connection
                 );
                 try
                 {
-                    return Tm1Capabilities.Parse(Encoding.UTF8.GetString(reply.Body), version);
+                    return Tm1Capabilities.Parse(Encoding.UTF8.GetString(reply.Body), version, Model.Tm1SupportFacts.All);
                 }
                 catch (Tm1ProtocolException e)
                 {
