@@ -15,7 +15,8 @@ import pytest
 from skipcheck_tm1 import Tm1Client, Tm1NotFoundError, Tm1Session, Tm1UnsupportedOperationError, auth
 from skipcheck_tm1 import _protocol as p
 from skipcheck_tm1._generated import model as m
-from skipcheck_tm1.version import Tm1Capabilities, Tm1Capability, Tm1Version
+from skipcheck_tm1._generated.support import Tm1SupportFacts
+from skipcheck_tm1.version import Tm1Capabilities, Tm1Capability, Tm1Support, Tm1SupportStatus, Tm1Version
 
 from .conftest import BASE, SNAPSHOT, SNAPSHOTS, Api, FakeTm1, snapshot, target
 
@@ -254,6 +255,32 @@ def test_says_what_it_knows_when_the_added_version_isnt_recorded() -> None:
     assert str(error) == (
         "entity set Bananas isn't defined by the TM1 server at http://tm1:8010/api/v1/ (the server reports schema 11.8.35, product version 11.8.03500.6)"
     )
+
+
+def test_answers_what_the_server_does_with_a_feature() -> None:
+    v12 = Tm1Capabilities.parse(snapshot("12.6.0").read_bytes(), Tm1Version.parse("12.6.7"), Tm1SupportFacts.ALL)
+    assert v12.status("EntitySet Threads").status is Tm1SupportStatus.INERT
+    assert v12.status("EntitySet Threads").certified
+    assert v12.status("EntitySet Cubes").status is Tm1SupportStatus.SUPPORTED
+    assert v12.status("EntitySet Bananas").status is Tm1SupportStatus.UNSUPPORTED
+    assert v12.facts == Tm1SupportFacts.ALL
+    assert _current().status("EntitySet Threads").status is Tm1SupportStatus.SUPPORTED, "without facts"
+    assert _current().facts == ()
+
+
+def test_answers_every_endpoint_its_metadata_defines_as_supported() -> None:
+    for schema in ("11.8.35", "12.6.0"):
+        capabilities = Tm1Capabilities.parse(snapshot(schema).read_bytes())
+        for endpoint in sorted(capabilities.endpoints):
+            assert capabilities.status(endpoint).status is Tm1SupportStatus.SUPPORTED, f"{schema}: {endpoint}"
+
+
+def test_answers_every_generated_fact_on_a_version_it_was_observed_on() -> None:
+    for fact in Tm1SupportFacts.ALL:
+        for version in fact.observed:
+            schema = "11.8.35" if version.is_before(Tm1Version.parse("12")) else "12.6.0"
+            support = Tm1Capabilities.parse(snapshot(schema).read_bytes(), version, Tm1SupportFacts.ALL).status(fact.feature)
+            assert support == Tm1Support(fact.feature, fact.status, fact, True), f"{fact.feature} on {version}"
 
 
 def test_checks_referenced_schema_namespaces() -> None:
