@@ -43,6 +43,7 @@ import io.skipcheck.tm1.client.error.Tm1ErrorKind;
 import io.skipcheck.tm1.client.error.Tm1ProtocolException;
 import io.skipcheck.tm1.client.error.Tm1TransportException;
 import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
+import io.skipcheck.tm1.client.model.Tm1SupportFacts;
 import io.skipcheck.tm1.client.odata.ODataCollectionDecoder;
 import io.skipcheck.tm1.client.odata.ODataJson;
 import io.skipcheck.tm1.client.odata.ODataPath;
@@ -247,8 +248,8 @@ final class Connection {
 	 * version and shared with every session built from the same settings.
 	 */
 	Mono<Tm1Capabilities> capabilities() {
-		return version()
-			.flatMap(v -> capabilitiesCache.get(root, v, () -> metadata().map(doc -> Tm1Capabilities.of(doc, v))));
+		return version().flatMap(v -> capabilitiesCache.get(root, v,
+				() -> metadata().map(doc -> Tm1Capabilities.of(doc, v, Tm1SupportFacts.ALL))));
 	}
 
 	/**

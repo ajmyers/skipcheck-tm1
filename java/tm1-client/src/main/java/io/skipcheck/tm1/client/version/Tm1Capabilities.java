@@ -30,9 +30,12 @@ public final class Tm1Capabilities {
 
 	private final @Nullable Tm1Version productVersion;
 
-	private Tm1Capabilities(CsdlDocument metadata, @Nullable Tm1Version productVersion) {
+	private final List<Tm1SupportFact> facts;
+
+	private Tm1Capabilities(CsdlDocument metadata, @Nullable Tm1Version productVersion, List<Tm1SupportFact> facts) {
 		this.metadata = metadata;
 		this.productVersion = productVersion;
+		this.facts = List.copyOf(facts);
 	}
 
 	/**
@@ -43,7 +46,23 @@ public final class Tm1Capabilities {
 	 * @return the capabilities
 	 */
 	public static Tm1Capabilities of(CsdlDocument metadata, @Nullable Tm1Version productVersion) {
-		return new Tm1Capabilities(Objects.requireNonNull(metadata, "metadata"), productVersion);
+		return of(metadata, productVersion, List.of());
+	}
+
+	/**
+	 * The capabilities a {@code $metadata} document describes, and what the facts say the
+	 * server's version does beyond it, for {@link #status(String)}. The session gives
+	 * {@code Tm1SupportFacts.ALL}.
+	 * @param metadata the server's {@code $metadata}, parsed
+	 * @param productVersion the server's version ({@code Server.ProductVersion}), or
+	 * {@code null} if not known
+	 * @param facts what TM1 versions do beyond their {@code $metadata}
+	 * @return the capabilities
+	 */
+	public static Tm1Capabilities of(CsdlDocument metadata, @Nullable Tm1Version productVersion,
+			List<Tm1SupportFact> facts) {
+		return new Tm1Capabilities(Objects.requireNonNull(metadata, "metadata"), productVersion,
+				Objects.requireNonNull(facts, "facts"));
 	}
 
 	/**
@@ -107,6 +126,34 @@ public final class Tm1Capabilities {
 				.anyMatch(i -> i.namespace().equals(name))
 					|| metadata.schemas().stream().anyMatch(s -> s.namespace().equals(name));
 		};
+	}
+
+	/**
+	 * What the server does with a feature. Its {@code $metadata} comes first: an endpoint
+	 * it doesn't define is {@link Tm1SupportStatus#UNSUPPORTED}, and certified. Otherwise
+	 * the facts for its product version say, as {@link Tm1Support#of}: a write is checked
+	 * against the facts only. Nothing is sent: a {@link Tm1SupportStatus#CONDITIONAL}
+	 * feature is answered as that, whatever the server's setting.
+	 * @param feature an endpoint ID such as {@code EntitySet Threads}, or a write such as
+	 * {@code Patch User/Enabled}
+	 * @return the answer
+	 * @throws IllegalArgumentException if the feature isn't an endpoint ID or a write
+	 */
+	public Tm1Support status(String feature) {
+		Optional<Tm1Capability> needed = Tm1Support.capability(feature);
+		if (needed.isPresent() && !supports(needed.get())) {
+			return new Tm1Support(feature, Tm1SupportStatus.UNSUPPORTED, null, true);
+		}
+		return Tm1Support.of(feature, productVersion, facts);
+	}
+
+	/**
+	 * What TM1 versions do beyond their {@code $metadata}, as given to
+	 * {@link #of(CsdlDocument, Tm1Version, List)}.
+	 * @return the facts, possibly empty
+	 */
+	public List<Tm1SupportFact> facts() {
+		return facts;
 	}
 
 	/**

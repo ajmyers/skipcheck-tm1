@@ -6,6 +6,7 @@ The Java client is the definition of how a call behaves. Its unit tests record e
 |---|---|---|
 | `odata-encoding.json` | Paths and literals every client must encode identically | Hand |
 | `writes.json` | Writes made from what was read (`builder(read)` on the create and patch types) that every client must produce identically | Hand |
+| `support.json` | What every client's support status gives for a feature on a version (`Tm1Support.of`, and `Tm1Capabilities.status` where a case names a `$metadata` schema): its status, the fact it comes from, and whether it's certified. Each case brings its own facts, so re-probing the spec doesn't change it. `SupportConformanceTest` in every client evaluates every case (#499) | Hand |
 | `builders.json` | What every generated create and patch builder offers: each `XPatch` and `XCreate`, its `@odata.type`, the JSON names its setters write, what its `build()` requires, and whether it takes undeclared properties (`property`). Every client's `BuilderManifestTest` drives its own builders to find these, and must match | `./gradlew :tm1-client:test -PrecordConformance` (the Java builders) |
 | `calls/<JavaTestClass>.json` | The service calls one Java unit-test class records | `./gradlew :tm1-client:test -PrecordConformance` |
 | `live/<scenario>.json` | Steps every client runs against a real TM1 | Hand |

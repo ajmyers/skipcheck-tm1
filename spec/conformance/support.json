@@ -1,0 +1,590 @@
+{
+	"$comment": "What every client's support status gives (Tm1Support.of, and Tm1Capabilities.status where a case has a schema), edited by hand (#499). Each case brings its own facts, in spec/tm1-api.json's support shape, so re-probing the spec doesn't change them. schema, when given, is the $metadata snapshot (tm1-schema-<schema>.xml) the server serves; without it the facts alone answer. expect is status (lower case, supported included), fact (the index of the case's fact the answer comes from, or null) and certified, or error: argument for a call every client refuses.",
+	"specVersion": 1,
+	"cases": [
+		{
+			"id": "aFactObservedOnTheVersionIsCertified",
+			"feature": "EntitySet Threads",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "inert",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "trailingZerosNameTheSameVersion",
+			"feature": "EntitySet Threads",
+			"productVersion": "12.6.7.0",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "inert",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "leadingZerosNameTheSameVersion",
+			"feature": "Patch Link/URL",
+			"productVersion": "11.8.3500.6",
+			"facts": [
+				{
+					"feature": "Patch Link/URL",
+					"status": "rejected",
+					"from": null,
+					"before": "12.0",
+					"observed": [
+						"11.8.03500.6"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "rejected",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "anotherVersionInTheRangeIsntCertified",
+			"feature": "Patch Link/URL",
+			"productVersion": "11.8.02900.8",
+			"facts": [
+				{
+					"feature": "Patch Link/URL",
+					"status": "rejected",
+					"from": null,
+					"before": "12.0",
+					"observed": [
+						"11.8.03500.6"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "rejected",
+				"fact": 0,
+				"certified": false
+			}
+		},
+		{
+			"id": "aVersionPastEveryObservedOneIsntCertified",
+			"feature": "EntitySet Threads",
+			"productVersion": "13.0",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "inert",
+				"fact": 0,
+				"certified": false
+			}
+		},
+		{
+			"id": "partsCompareAsNumbersNotText",
+			"feature": "EntitySet Threads",
+			"productVersion": "12.10",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.6.7",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "inert",
+				"fact": 0,
+				"certified": false
+			}
+		},
+		{
+			"id": "theUpperBoundIsExclusiveAndNumeric",
+			"feature": "EntitySet Threads",
+			"productVersion": "12.10",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": "12.7",
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "supported",
+				"fact": null,
+				"certified": false
+			}
+		},
+		{
+			"id": "theLowerBoundIsInclusive",
+			"feature": "EntitySet Threads",
+			"productVersion": "12",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "inert",
+				"fact": 0,
+				"certified": false
+			}
+		},
+		{
+			"id": "aVersionBelowTheRangeIsSupported",
+			"feature": "EntitySet Threads",
+			"productVersion": "11.8.03500.6",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "supported",
+				"fact": null,
+				"certified": false
+			}
+		},
+		{
+			"id": "withoutAVersionNoFactApplies",
+			"feature": "EntitySet Threads",
+			"productVersion": null,
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "supported",
+				"fact": null,
+				"certified": false
+			}
+		},
+		{
+			"id": "onlyTheFeaturesOwnFactsApply",
+			"feature": "EntitySet Jobs",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "supported",
+				"fact": null,
+				"certified": false
+			}
+		},
+		{
+			"id": "theFactThatHoldsTheVersionIsTheOne",
+			"feature": "Patch Cube/ViewStorageMinTime",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "Patch Cube/ViewStorageMinTime",
+					"status": "ignored",
+					"from": null,
+					"before": "12.0",
+					"observed": [
+						"11.8.03500.6"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				},
+				{
+					"feature": "Patch Cube/ViewStorageMinTime",
+					"status": "rejected",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "rejected",
+				"fact": 1,
+				"certified": true
+			}
+		},
+		{
+			"id": "aConditionalFeatureIsAnsweredAsThat",
+			"feature": "EntitySet TransactionLogEntries",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "EntitySet TransactionLogEntries",
+					"status": "conditional",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": "Administration/LegacyTransactionLog"
+				}
+			],
+			"expect": {
+				"status": "conditional",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "twoFactsHoldingTheVersionAreRefused",
+			"feature": "EntitySet Threads",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				},
+				{
+					"feature": "EntitySet Threads",
+					"status": "unsupported",
+					"from": "12.6",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"error": "argument"
+			}
+		},
+		{
+			"id": "aFeatureThatIsntOneIsRefused",
+			"feature": "Threads",
+			"productVersion": "12.6.7",
+			"facts": [],
+			"expect": {
+				"error": "argument"
+			}
+		},
+		{
+			"id": "aWriteWithoutAPropertyIsRefused",
+			"feature": "Patch User",
+			"productVersion": "12.6.7",
+			"facts": [],
+			"expect": {
+				"error": "argument"
+			}
+		},
+		{
+			"id": "anEndpointTheMetadataLacksIsUnsupportedAndCertified",
+			"feature": "EntitySet Bananas",
+			"schema": "11.8.35",
+			"productVersion": "11.8.03500.6",
+			"facts": [
+				{
+					"feature": "EntitySet Bananas",
+					"status": "inert",
+					"from": null,
+					"before": null,
+					"observed": [
+						"11.8.03500.6"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "unsupported",
+				"fact": null,
+				"certified": true
+			}
+		},
+		{
+			"id": "anOperationTheMetadataLacksIsUnsupported",
+			"feature": "Action Cube/Reserve",
+			"schema": "11.8.20",
+			"productVersion": "11.8.02900.8",
+			"facts": [],
+			"expect": {
+				"status": "unsupported",
+				"fact": null,
+				"certified": true
+			}
+		},
+		{
+			"id": "aNavigationTheMetadataLacksIsUnsupported",
+			"feature": "Navigation Cube/Bananas",
+			"schema": "11.8.35",
+			"productVersion": "11.8.03500.6",
+			"facts": [],
+			"expect": {
+				"status": "unsupported",
+				"fact": null,
+				"certified": true
+			}
+		},
+		{
+			"id": "anImportTheMetadataLacksIsUnsupported",
+			"feature": "FunctionImport Bananas",
+			"schema": "12.6.0",
+			"productVersion": "12.6.7",
+			"facts": [],
+			"expect": {
+				"status": "unsupported",
+				"fact": null,
+				"certified": true
+			}
+		},
+		{
+			"id": "aDeclaredEndpointGoesToTheFacts",
+			"feature": "EntitySet Threads",
+			"schema": "12.6.0",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "EntitySet Threads",
+					"status": "inert",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 lists running work as jobs.",
+					"replacement": "EntitySet Jobs",
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "inert",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "aDeclaredBoundOperationGoesToTheFacts",
+			"feature": "Action Cube/Unload",
+			"schema": "12.6.0",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "Action Cube/Unload",
+					"status": "unsupported",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "unsupported",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "aDeclaredEndpointWithoutAFactIsSupported",
+			"feature": "ActionImport ExecuteMDX",
+			"schema": "11.8.35",
+			"productVersion": "11.8.03500.6",
+			"facts": [],
+			"expect": {
+				"status": "supported",
+				"fact": null,
+				"certified": false
+			}
+		},
+		{
+			"id": "aWriteGoesToTheFactsOnly",
+			"feature": "Patch User/Enabled",
+			"schema": "12.6.0",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "Patch User/Enabled",
+					"status": "rejected",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "rejected",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "aNestedWriteIsAFeature",
+			"feature": "Patch ServerSettings/Administration/StartupChores",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "Patch ServerSettings/Administration/StartupChores",
+					"status": "ignored",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "ignored",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "anOperationBoundToACollectionIsAFeature",
+			"feature": "Action Collection(Cube)/Unload",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "Action Collection(Cube)/Unload",
+					"status": "unsupported",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "unsupported",
+				"fact": 0,
+				"certified": true
+			}
+		},
+		{
+			"id": "anOperationBoundToACollectionIsLookedForOnItsElementType",
+			"feature": "Action Collection(Cube)/Bananas",
+			"schema": "11.8.35",
+			"productVersion": "11.8.03500.6",
+			"facts": [],
+			"expect": {
+				"status": "unsupported",
+				"fact": null,
+				"certified": true
+			}
+		}
+	]
+}

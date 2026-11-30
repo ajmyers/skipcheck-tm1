@@ -24,6 +24,7 @@ import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
 import io.skipcheck.tm1.client.model.CheckFeedersSelection;
 import io.skipcheck.tm1.client.model.Tm1Operations;
+import io.skipcheck.tm1.client.model.Tm1SupportFacts;
 import io.skipcheck.tm1.client.odata.ODataLiterals;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
@@ -296,6 +297,13 @@ class Tm1SessionCapabilitiesTest {
 		tm1.on(withStart, r -> Mono.just(FakeTm1.json(200, "{}")));
 		StepVerifier.create(tm1.session().execute(unsupported)).expectNextCount(1).verifyComplete();
 		assertThat(tm1.requests(withStart)).hasSize(1);
+	}
+
+	@Test
+	void knowsWhatItsServerDoesBeyondItsMetadata() {
+		StepVerifier.create(tm1.session().capabilities())
+			.assertNext(c -> assertThat(c.facts()).isEqualTo(Tm1SupportFacts.ALL))
+			.verifyComplete();
 	}
 
 	@Test
