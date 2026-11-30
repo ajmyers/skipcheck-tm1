@@ -61,7 +61,16 @@ from ..odata import ODataPath, ODataQuery
 from ..operation import Tm1Operation
 from ..request import Tm1Request
 from ..timeouts import Tm1Timeouts
-from ..version import Tm1Capabilities, Tm1Dialect, Tm1Version
+from ..version import (
+    Tm1Capabilities,
+    Tm1Dialect,
+    Tm1Support,
+    Tm1SupportMode,
+    Tm1SupportOutcome,
+    Tm1SupportStatus,
+    Tm1SupportWarning,
+    Tm1Version,
+)
 
 if TYPE_CHECKING:
     # For the checker only: a builder's methods return the builder they're called on
@@ -122,6 +131,15 @@ def _resolve_application_user(authenticator: Authenticator) -> str | None:
     if any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in resolved):
         raise ValueError("application user must not contain control characters")
     return resolved
+
+
+def _is_on(value: Any) -> bool:
+    """Whether a setting's value means on: not unset, null, false, 0 or empty."""
+    if value is None or isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, (int, float)):
+        return value != 0
+    return not isinstance(value, str) or value != ""
 
 
 class _AsyncConnection:
@@ -188,6 +206,13 @@ class _AsyncConnection:
         """Requests running now: see :meth:`busy`."""
         self._counting = threading.Lock()
         self._logged_ignored_async_wait = False
+        self._logged_features: set[str] = set()
+        """The features whose warning was logged: once per feature per session."""
+        self._logged_uncertified = False
+        self._settings: dict[str, bool | None] = {}
+        """Each server setting a conditional feature depends on, read once per session: on, off,
+        or None if it couldn't be read."""
+        self._settings_lock = runtime.Lock()
 
     def note_ignored_async_wait(self, wait: int, applied: str | None) -> None:
         """Logs once per connection when TM1 answers 202 without applying ``wait=``."""
@@ -458,6 +483,90 @@ class _AsyncConnection:
             CAPABILITIES[key] = cached
         return cached
 
+    async def check_support(self, features: list[str], mode: Tm1SupportMode, listener: Callable[[Tm1SupportWarning], None] | None) -> list[Tm1SupportWarning]:
+        """Checks calls to features against what the server's version does with them, as ``mode``
+        says, as the Java client's ``Connection.checkSupport``: raises the
+        :class:`~skipcheck_tm1.errors.Tm1UnsupportedOperationError` of the first feature it
+        refuses, or gives the warnings for the call, which the listener has heard, each once, and
+        the log, once per feature per session. A conditional feature's setting is read the first
+        time it's needed. A session that doesn't check capabilities doesn't read ``$metadata`` for
+        this either: the facts alone answer. Nothing calls this before a request yet: requests
+        don't carry their features (#494)."""
+        if not features:
+            return []
+        # A session that doesn't check $metadata doesn't read it for this either: the facts alone answer
+        capabilities = await self.capabilities() if self.check_capabilities else None
+        version = capabilities.product_version if capabilities is not None else await self.product_version()
+        self._note_uncertified(version)
+        checked: list[tuple[Tm1Support, Tm1SupportOutcome]] = []
+        for feature in features:
+            support = capabilities.status(feature) if capabilities is not None else Tm1Support.of(feature, version, Tm1SupportFacts.ALL)
+            condition = None if support.fact is None else support.fact.condition
+            setting = None
+            if support.status is Tm1SupportStatus.CONDITIONAL and condition is not None and mode is not Tm1SupportMode.OFF:
+                setting = await self.setting(condition)
+            checked.append((support, mode.outcome(support, setting)))
+        for support, outcome in checked:
+            if outcome is Tm1SupportOutcome.REFUSE:
+                raise Tm1SupportWarning.of(support, version).refusal()
+        warnings = [Tm1SupportWarning.of(support, version) for support, outcome in checked if outcome is Tm1SupportOutcome.WARN]
+        for warning in warnings:
+            self._warn(warning, listener)
+        return warnings
+
+    def _warn(self, warning: Tm1SupportWarning, listener: Callable[[Tm1SupportWarning], None] | None) -> None:
+        with self._counting:
+            first = warning.feature not in self._logged_features
+            self._logged_features.add(warning.feature)
+        if first:
+            log.warning("%s", warning.message())
+        if listener is not None:
+            try:
+                listener(warning)
+            except Exception:
+                # The caller's listener can't fail the call: the warning is about the call
+                log.warning("The support warning listener failed on %s", warning.feature, exc_info=True)
+
+    def _note_uncertified(self, version: Tm1Version | None) -> None:
+        """Logs once if the server's version is newer than every one a fact was seen on."""
+        if version is None or self._logged_uncertified:
+            return
+        observed = [v for fact in Tm1SupportFacts.ALL for v in fact.observed]
+        if not observed:
+            return
+        newest = max(observed)
+        with self._counting:
+            if self._logged_uncertified or not newest.is_before(version):
+                return
+            self._logged_uncertified = True
+        log.warning(
+            "No support fact was seen on TM1 %s at %s: the newest seen is %s. Refusals the facts extrapolate to it are only warnings.",
+            version,
+            self.base_url,
+            newest,
+        )
+
+    async def setting(self, path: str) -> bool | None:
+        """Whether a server setting is on, read from ``ActiveConfiguration`` once per session, with
+        concurrent callers sharing the read: None if it couldn't be read, which isn't tried again.
+        A setting is off when it's unset (TM1 answers 204), null, false, 0 or empty, and on
+        otherwise: TM1 12's ``Administration/LegacyTransactionLog`` is a duration, such as ``PT1H``."""
+        if path in self._settings:
+            return self._settings[path]
+        async with self._settings_lock:
+            if path in self._settings:
+                return self._settings[path]
+            url = self.base_url + "ActiveConfiguration/" + path
+            on: bool | None
+            try:
+                doc = self.check("GET", url, await self.send("GET", url, None, {}, p.JSON)).json()
+                on = _is_on(doc["value"] if isinstance(doc, dict) and "value" in doc else doc)
+            except Exception as e:
+                log.warning("Couldn't read TM1's setting ActiveConfiguration/%s at %s: %s", path, self.base_url, e)
+                on = None
+            self._settings[path] = on
+            return on
+
     async def close(self) -> None:
         """Waits for a login in progress, then sends ``tm1.Close``; nothing if no login ever
         succeeded. Afterwards the connection refuses requests. A 401 means the session was
@@ -519,6 +628,8 @@ class AsyncTm1Session:
         verify: bool | str | ssl.SSLContext = True,
         client: httpx2.AsyncClient | None = None,
         clock: Callable[[], float] | None = None,
+        support_mode: Tm1SupportMode = Tm1SupportMode.WARN,
+        on_warning: Callable[[Tm1SupportWarning], None] | None = None,
     ):
         """The server is ``base_url`` (the service root), or ``address`` read by ``dialect``
         (``http://tm1:8010`` → ``http://tm1:8010/api/v1/``). The login is ``authenticator``,
@@ -566,6 +677,10 @@ class AsyncTm1Session:
         self._async_every: float | None = None
         self._async_wait: int | None = None
         self._queue: Queue | None = None
+        if not isinstance(support_mode, Tm1SupportMode):
+            raise TypeError("support_mode is a Tm1SupportMode")
+        self._support_mode = support_mode
+        self._on_warning = on_warning
 
     def _view(self, context: p.Context, async_every: float | None, async_wait: int | None, queue: Queue | None) -> AsyncTm1Session:
         view = object.__new__(type(self))
@@ -574,7 +689,39 @@ class AsyncTm1Session:
         view._async_every = async_every
         view._async_wait = async_wait
         view._queue = queue
+        view._support_mode = self._support_mode
+        view._on_warning = self._on_warning
         return view
+
+    def with_support_mode(self, mode: Tm1SupportMode) -> AsyncTm1Session:
+        """A view of this session that holds calls to what the server's version does as ``mode``
+        says, rather than as the builder's :meth:`AsyncTm1SessionBuilder.support_mode`. Like
+        :meth:`with_sandbox`, the view shares this session's login and connections."""
+        if not isinstance(mode, Tm1SupportMode):
+            raise TypeError("mode is a Tm1SupportMode")
+        view = self._view(self._context, self._async_every, self._async_wait, self._queue)
+        view._support_mode = mode
+        return view
+
+    def with_on_warning(self, listener: Callable[[Tm1SupportWarning], None]) -> AsyncTm1Session:
+        """A view of this session whose support warnings go to ``listener``, instead of the
+        builder's :meth:`AsyncTm1SessionBuilder.on_warning`. Like :meth:`with_sandbox`, the view
+        shares this session's login and connections."""
+        if not callable(listener):
+            raise TypeError("listener is a callable")
+        view = self._view(self._context, self._async_every, self._async_wait, self._queue)
+        view._on_warning = listener
+        return view
+
+    @property
+    def support_mode(self) -> Tm1SupportMode:
+        """How this view holds calls to what the server's version does."""
+        return self._support_mode
+
+    async def _check_support(self, features: list[str]) -> list[Tm1SupportWarning]:
+        """Checks calls to features as this view's mode says, before sending: the warnings, which
+        its listener has heard, or the refusal."""
+        return await self._connection.check_support(features, self._support_mode, self._on_warning)
 
     def with_sandbox(self, name: str) -> AsyncTm1Session:
         """A view of this session whose requests run in sandbox ``name``: each gets TM1's
@@ -1120,6 +1267,20 @@ class AsyncTm1SessionBuilder:
         refused with a :class:`~skipcheck_tm1.errors.Tm1UnsupportedOperationError` if the server
         doesn't define what it needs. On unless set."""
         return self._set(check_capabilities=check)
+
+    def support_mode(self, mode: Tm1SupportMode) -> Self:
+        """How the session holds calls to what the server's version does: a call the server would
+        refuse anyway is refused before it's sent, and one it would accept and then drop or answer
+        with nothing is sent with a warning. See :class:`~skipcheck_tm1.version.Tm1SupportMode`;
+        ``WARN`` unless set. :meth:`AsyncTm1Session.with_support_mode` changes it for a view."""
+        return self._set(support_mode=mode)
+
+    def on_warning(self, listener: Callable[[Tm1SupportWarning], None]) -> Self:
+        """Who hears the session's support warnings, beyond the log, which gets one line per
+        feature per session: ``listener`` hears each warning of each call, before it's sent. A
+        listener that raises is logged, and the call goes on.
+        :meth:`AsyncTm1Session.with_on_warning` changes it for a view."""
+        return self._set(on_warning=listener)
 
     def clock(self, clock: Callable[[], float]) -> Self:
         """The clock refused logins are timed by, in seconds (Java's ``nanoTime``): tests pass

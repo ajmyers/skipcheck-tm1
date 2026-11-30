@@ -21,9 +21,11 @@ it (``tm1_pygen.unasync``).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 
 from .._generated.aio_api import Tm1Api
+from ..version import Tm1SupportMode, Tm1SupportWarning
 from .services import (
     AnnotationService,
     AttributeService,
@@ -322,6 +324,16 @@ class AsyncTm1Client:
         """A client on a view of this client's session whose requests run outside any sandbox, in
         base data (:meth:`AsyncTm1Session.without_sandbox`)."""
         return AsyncTm1Client(self._session.without_sandbox())
+
+    def with_support_mode(self, mode: Tm1SupportMode) -> AsyncTm1Client:
+        """A client on a view of this client's session that holds calls to what the server's
+        version does as ``mode`` says (:meth:`AsyncTm1Session.with_support_mode`)."""
+        return AsyncTm1Client(self._session.with_support_mode(mode))
+
+    def with_on_warning(self, listener: Callable[[Tm1SupportWarning], None]) -> AsyncTm1Client:
+        """A client on a view of this client's session whose support warnings go to ``listener``
+        (:meth:`AsyncTm1Session.with_on_warning`)."""
+        return AsyncTm1Client(self._session.with_on_warning(listener))
 
     def with_change_set(self, change_set_id: str) -> AsyncTm1Client:
         """A client whose writes are recorded in change set ``change_set_id``."""

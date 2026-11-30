@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
-"""The Java client's version/Tm1SupportFactTest and version/Tm1SupportTest."""
+"""The Java client's version/Tm1SupportFactTest, version/Tm1SupportTest, version/Tm1SupportModeTest
+and version/Tm1SupportWarningTest."""
 
 from __future__ import annotations
 
@@ -9,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from skipcheck_tm1 import Tm1Support, Tm1SupportFact, Tm1SupportStatus, Tm1Version
+from skipcheck_tm1 import Tm1Support, Tm1SupportFact, Tm1SupportMode, Tm1SupportOutcome, Tm1SupportStatus, Tm1SupportWarning, Tm1Version
+from skipcheck_tm1.errors import Tm1UnsupportedOperationError
 from skipcheck_tm1.model import Tm1SupportFacts
 
 SPEC = Path(__file__).resolve().parents[4] / "spec" / "tm1-api.json"
@@ -127,3 +129,108 @@ def test_refuses_what_isnt_a_feature(not_one: str) -> None:
 def test_the_generated_facts_are_all_features() -> None:
     for fact in Tm1SupportFacts.ALL:
         assert Tm1Support.of(fact.feature, None, Tm1SupportFacts.ALL).status is Tm1SupportStatus.SUPPORTED, fact.feature
+
+
+# Tm1SupportModeTest
+
+_V12 = Tm1Version.parse("12.6.7")
+_V13 = Tm1Version.parse("13.0")
+_SEND, _WARN, _REFUSE = Tm1SupportOutcome.SEND, Tm1SupportOutcome.WARN, Tm1SupportOutcome.REFUSE
+
+
+def _mode_fact(feature: str, status: Tm1SupportStatus) -> Tm1SupportFact:
+    return Tm1SupportFact(feature, status, Tm1Version.parse("12.0"), None, (_V12,), "Because.")
+
+
+def _outcomes(support: Tm1Support, setting: bool | None) -> list[Tm1SupportOutcome]:
+    return [Tm1SupportMode.WARN.outcome(support, setting), Tm1SupportMode.STRICT.outcome(support, setting), Tm1SupportMode.OFF.outcome(support, setting)]
+
+
+def _fact_outcomes(fact: Tm1SupportFact, version: Tm1Version, setting: bool | None) -> list[Tm1SupportOutcome]:
+    return _outcomes(Tm1Support.of(fact.feature, version, [fact]), setting)
+
+
+def test_warns_about_what_is_lost_and_refuses_what_would_fail() -> None:
+    assert _fact_outcomes(_mode_fact("EntitySet Threads", Tm1SupportStatus.INERT), _V12, None) == [_WARN, _REFUSE, _SEND]
+    assert _fact_outcomes(_mode_fact("Patch Cube/Rules", Tm1SupportStatus.IGNORED), _V12, None) == [_WARN, _REFUSE, _SEND]
+    assert _fact_outcomes(_mode_fact("Patch User/Enabled", Tm1SupportStatus.REJECTED), _V12, None) == [_REFUSE, _REFUSE, _SEND]
+    assert _fact_outcomes(_mode_fact("Action Cube/Unload", Tm1SupportStatus.UNSUPPORTED), _V12, None) == [_REFUSE, _REFUSE, _SEND]
+
+
+def test_only_warns_of_a_refusal_not_seen_on_the_version() -> None:
+    assert _fact_outcomes(_mode_fact("Patch User/Enabled", Tm1SupportStatus.REJECTED), _V13, None) == [_WARN, _REFUSE, _SEND]
+
+
+def test_refuses_what_the_metadata_lacks_in_every_mode() -> None:
+    missing = Tm1Support("EntitySet Jobs", Tm1SupportStatus.UNSUPPORTED, None, True)
+    assert all(mode.outcome(missing, None) is _REFUSE for mode in Tm1SupportMode)
+
+
+def test_sends_what_is_supported_or_partial_in_every_mode() -> None:
+    assert set(_outcomes(Tm1Support.of("EntitySet Cubes", _V12, []), None)) == {_SEND}
+    assert set(_fact_outcomes(_mode_fact("ActionImport ExecuteMDXStatement", Tm1SupportStatus.PARTIAL), _V12, None)) == {_SEND}
+
+
+def test_holds_a_conditional_feature_by_its_setting() -> None:
+    conditional = Tm1SupportFact(
+        "EntitySet TransactionLogEntries",
+        Tm1SupportStatus.CONDITIONAL,
+        Tm1Version.parse("12.0"),
+        None,
+        (_V12,),
+        "Needs the setting.",
+        None,
+        "Administration/LegacyTransactionLog",
+    )
+    support = Tm1Support.of(conditional.feature, _V12, [conditional])
+    assert set(_outcomes(support, True)) == {_SEND}
+    assert _outcomes(support, False) == [_WARN, _REFUSE, _SEND]
+    # A setting that can't be read is never a refusal
+    assert _outcomes(support, None) == [_WARN, _WARN, _SEND]
+
+
+# Tm1SupportWarningTest
+
+_THREADS_FACT = Tm1SupportFact(
+    "EntitySet Threads", Tm1SupportStatus.INERT, Tm1Version.parse("12.0"), None, (_V12,), "TM1 12 lists running work as jobs.", "EntitySet Jobs"
+)
+
+
+def test_carries_the_facts_reason_replacement_and_certification() -> None:
+    warning = Tm1SupportWarning.of(Tm1Support.of("EntitySet Threads", _V12, [_THREADS_FACT]), _V12)
+    assert warning == Tm1SupportWarning("EntitySet Threads", Tm1SupportStatus.INERT, _V12, "TM1 12 lists running work as jobs.", "EntitySet Jobs", None, True)
+    assert warning.message() == "EntitySet Threads answers with nothing on TM1 12.6.7: TM1 12 lists running work as jobs. Use EntitySet Jobs instead."
+
+
+def test_says_when_it_wasnt_seen_on_the_version() -> None:
+    warning = Tm1SupportWarning.of(Tm1Support.of("EntitySet Threads", _V13, [_THREADS_FACT]), _V13)
+    assert not warning.certified
+    assert warning.message() == (
+        "EntitySet Threads answers with nothing on TM1 13.0 (seen on other versions, not this one): TM1 12 lists running work as jobs. Use EntitySet Jobs instead."
+    )
+
+
+def test_refuses_with_the_feature_as_what_is_missing() -> None:
+    enabled = Tm1SupportFact("Patch User/Enabled", Tm1SupportStatus.REJECTED, Tm1Version.parse("12.0"), None, (_V12,), "TM1 12 refuses it as deprecated.")
+    refusal = Tm1SupportWarning.of(Tm1Support.of("Patch User/Enabled", _V12, [enabled]), _V12).refusal()
+    assert isinstance(refusal, Tm1UnsupportedOperationError)
+    assert refusal.missing == "Patch User/Enabled"
+    assert str(refusal) == "Patch User/Enabled fails the request on TM1 12.6.7: TM1 12 refuses it as deprecated."
+
+
+def test_names_the_setting_a_conditional_feature_depends_on() -> None:
+    log = Tm1SupportFact(
+        "EntitySet TransactionLogEntries",
+        Tm1SupportStatus.CONDITIONAL,
+        Tm1Version.parse("12.0"),
+        None,
+        (_V12,),
+        "Needs the setting.",
+        None,
+        "Administration/LegacyTransactionLog",
+    )
+    warning = Tm1SupportWarning.of(Tm1Support.of(log.feature, _V12, [log]), _V12)
+    assert warning.condition == "Administration/LegacyTransactionLog"
+    assert warning.message() == (
+        "EntitySet TransactionLogEntries depends on the setting ActiveConfiguration/Administration/LegacyTransactionLog on TM1 12.6.7: Needs the setting."
+    )

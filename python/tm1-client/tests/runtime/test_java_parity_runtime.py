@@ -86,6 +86,8 @@ CLASSES: list[tuple[str, str | None, Any]] = [
     ("version/Tm1Dialect.java", None, version.Tm1Dialect),
     ("version/Tm1SupportFact.java", None, version.Tm1SupportFact),
     ("version/Tm1Support.java", None, version.Tm1Support),
+    ("version/Tm1SupportMode.java", None, version.Tm1SupportMode),
+    ("version/Tm1SupportWarning.java", None, version.Tm1SupportWarning),
     ("error/Tm1ErrorClassifier.java", None, errors.Tm1ErrorClassifier),
     ("error/Tm1ErrorClassifier.java", "Rule", errors.Rule),
     ("error/ODataError.java", None, errors.ODataError),
