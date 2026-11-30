@@ -17,7 +17,44 @@ public sealed class SupportEmitter
 
     public SupportEmitter(Spec spec) => _spec = spec;
 
-    private static string Literal(string? s) => s is null ? "null" : "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+    /// <summary>A C# string literal: backslashes, quotes and control characters (a newline in a
+    /// reason) escaped, as JavaPoet's <c>$S</c>, Python's <c>repr</c> and <c>JSON.stringify</c> do.</summary>
+    public static string Literal(string? s)
+    {
+        if (s is null)
+        {
+            return "null";
+        }
+        var o = new StringBuilder("\"");
+        foreach (var c in s)
+        {
+            if (c == '\\' || c == '"')
+            {
+                o.Append('\\').Append(c);
+            }
+            else if (c == '\n')
+            {
+                o.Append("\\n");
+            }
+            else if (c == '\r')
+            {
+                o.Append("\\r");
+            }
+            else if (c == '\t')
+            {
+                o.Append("\\t");
+            }
+            else if (char.IsControl(c) || c == (char)0x2028 || c == (char)0x2029)
+            {
+                o.Append('\\').Append('u').Append(((int)c).ToString("x4"));
+            }
+            else
+            {
+                o.Append(c);
+            }
+        }
+        return o.Append('"').ToString();
+    }
 
     private static string Version(string? s) => s is null ? "null" : $"Tm1Version.Parse({Literal(s)})";
 

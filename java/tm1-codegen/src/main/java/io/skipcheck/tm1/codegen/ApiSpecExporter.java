@@ -334,18 +334,25 @@ public final class ApiSpecExporter {
 	private boolean resolves(String qualifiedType, String path) {
 		String type = qualifiedType;
 		for (String segment : path.split("/", -1)) {
-			CsdlProperty found = null;
+			CsdlTypeRef found = null;
 			for (CsdlStructuredType level : metadata.typeHierarchy(type)) {
 				for (CsdlProperty p : level.properties()) {
 					if (p.name().equals(segment)) {
-						found = p;
+						found = p.type();
+					}
+				}
+				// A binding's write (Columns/Subset@odata.bind) names a navigation
+				// property
+				for (CsdlNavigationProperty n : level.navigationProperties()) {
+					if (n.name().equals(segment)) {
+						found = n.type();
 					}
 				}
 			}
 			if (found == null) {
 				return false;
 			}
-			type = found.type().name().startsWith("Edm.") ? found.type().name() : metadata.qualify(found.type().name());
+			type = found.name().startsWith("Edm.") ? found.name() : metadata.qualify(found.name());
 		}
 		return true;
 	}

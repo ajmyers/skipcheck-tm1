@@ -145,6 +145,22 @@ class ApiSpecTest {
 			.export()).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Administration/Nonsense");
 	}
 
+	@Test
+	void acceptsAFactAboutABindingsWrite() throws IOException {
+		Tm1Codegen.Model model = Tm1Codegen.Model.of(SNAPSHOTS);
+		// The probe records NativeView's Columns/Subset@odata.bind: a navigation property
+		// of
+		// a complex value
+		Support support = Support.of(List.of(), hand("Patch NativeView/Columns/Subset", "ignored", null));
+		JsonNode exported = JsonMapper.builder()
+			.build()
+			.readTree(new ApiSpecExporter(model.metadata(), model.overlay(), model.snapshots(), model.undeclared(),
+					model.writes(), model.offers(), model.probes(), support)
+				.export());
+		assertThat(fact(exported.path("support"), "Patch NativeView/Columns/Subset").path("status").asString())
+			.isEqualTo("ignored");
+	}
+
 	private static String hand(String feature, String status, String condition) {
 		return """
 				{"facts": [{"feature": "%s", "status": "%s", "from": "12.0", "observed": ["12.6.7"],

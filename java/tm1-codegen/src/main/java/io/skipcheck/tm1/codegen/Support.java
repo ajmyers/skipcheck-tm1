@@ -126,18 +126,21 @@ public record Support(List<Fact> facts) {
 			if (observed.isEmpty()) {
 				throw new IllegalArgumentException(feature + ": a fact lists the versions it was observed on");
 			}
+			// The range first: within() compares by parsing, which a malformed version
+			// would
+			// fail without naming the fact
+			if (from != null) {
+				version(feature, from);
+			}
+			if (before != null) {
+				version(feature, before);
+			}
 			for (String v : observed) {
 				version(feature, v);
 				if (!within(v, from, before)) {
 					throw new IllegalArgumentException(
 							feature + ": observed on " + v + ", outside its range " + range(from, before));
 				}
-			}
-			if (from != null) {
-				version(feature, from);
-			}
-			if (before != null) {
-				version(feature, before);
 			}
 			if (from != null && before != null && compare(from, before) >= 0) {
 				throw new IllegalArgumentException(feature + ": an empty range " + range(from, before));
@@ -234,12 +237,20 @@ public record Support(List<Fact> facts) {
 			if (version.isEmpty()) {
 				continue;
 			}
-			files.put(version, "tm1-probe-" + schema + ".json");
+			// Two probes of one version would merge, and a fact could cite the wrong file
+			String other = files.put(version, "tm1-probe-" + schema + ".json");
+			if (other != null) {
+				throw new IllegalArgumentException("Two probe files are of TM1 " + version
+						+ " (or versions that compare equal): " + other + " and tm1-probe-" + schema + ".json");
+			}
 			for (Map.Entry<String, JsonNode> c : root.path("writes").properties()) {
 				String type = c.getValue().path("type").asString(c.getKey().split("/", -1)[0]);
 				for (String verb : List.of("post", "patch")) {
 					for (Map.Entry<String, JsonNode> p : c.getValue().path(verb).properties()) {
-						String feature = (verb.equals("post") ? "Create " : "Patch ") + type + "/" + p.getKey();
+						// A binding's write (Cube@odata.bind) is a write of its
+						// navigation property
+						String feature = (verb.equals("post") ? "Create " : "Patch ") + type + "/"
+								+ p.getKey().replace("@odata.bind", "");
 						String outcome = p.getValue().path("outcome").asString("untested");
 						Map<String, String> byVersion = outcomes.computeIfAbsent(feature,
 								k -> new TreeMap<>(Support::compare));
@@ -247,7 +258,7 @@ public record Support(List<Fact> facts) {
 						String merged = before == null ? outcome : Writes.most(before, outcome);
 						byVersion.put(version, merged);
 						if (merged.equals(outcome)) {
-							cases.computeIfAbsent(feature, k -> new TreeMap<>())
+							cases.computeIfAbsent(feature, k -> new TreeMap<>(Support::compare))
 								.put(version, c.getKey() + "." + verb + "." + p.getKey());
 						}
 					}
@@ -277,7 +288,11 @@ public record Support(List<Fact> facts) {
 				for (int k = i; k <= last; k++) {
 					String v = known.get(k).getKey();
 					observed.add(v);
-					evidence.add("probe:" + files.get(v) + "#" + cases.getOrDefault(feature, Map.of()).get(v));
+					String probeCase = cases.getOrDefault(feature, Map.of()).get(v);
+					if (probeCase == null) {
+						throw new IllegalStateException(feature + ": no probe case for TM1 " + v);
+					}
+					evidence.add("probe:" + files.get(v) + "#" + probeCase);
 				}
 				String first = known.get(i).getKey();
 				String end = known.get(last).getKey();

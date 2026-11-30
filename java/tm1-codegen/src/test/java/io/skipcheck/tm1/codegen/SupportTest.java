@@ -86,6 +86,36 @@ class SupportTest {
 	}
 
 	@Test
+	void aBindingsWriteIsAFactAboutItsNavigationProperty() {
+		List<Support.Fact> facts = Support
+			.fromProbes(List.of(probe("11.8.03500.6", "11.8.35", "\"Groups@odata.bind\": {\"outcome\": \"applied\"}"),
+					probe("12.6.7", "12.6.0", "\"Groups@odata.bind\": {\"outcome\": \"ignored\"}")));
+		assertThat(facts).singleElement().satisfies(f -> {
+			assertThat(f.feature()).isEqualTo("Patch User/Groups");
+			assertThat(f.evidence()).containsExactly("probe:tm1-probe-12.6.0.json#User.patch.Groups@odata.bind");
+		});
+	}
+
+	@Test
+	void refusesTwoProbesOfOneVersion() {
+		assertThatThrownBy(
+				() -> Support.fromProbes(List.of(probe("12.6.7", "12.6.0", ""), probe("12.6.7.0", "12.6.1", ""))))
+			.hasMessageContaining("Two probe files")
+			.hasMessageContaining("tm1-probe-12.6.0.json")
+			.hasMessageContaining("tm1-probe-12.6.1.json");
+	}
+
+	@Test
+	void namesTheFactWhoseRangeIsMalformed() {
+		assertThatThrownBy(() -> Support.of(List.of(),
+				"{\"facts\": [{\"feature\": \"EntitySet Threads\", \"status\": \"inert\", \"from\": \"12.x\", "
+						+ "\"observed\": [\"12.6.7\"], \"reason\": \"r\", \"evidence\": [\"observed:x\"]}]}"))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("EntitySet Threads")
+			.hasMessageContaining("12.x");
+	}
+
+	@Test
 	void comparesProductVersionsByTheirNumbers() {
 		assertThat(Support.compare("11.8.03500.6", "12.0")).isNegative();
 		assertThat(Support.compare("12.10", "12.6.7")).isPositive();

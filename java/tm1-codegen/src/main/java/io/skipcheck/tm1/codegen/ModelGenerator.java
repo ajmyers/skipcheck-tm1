@@ -231,7 +231,7 @@ public final class ModelGenerator {
 	 */
 	public ModelGenerator(CsdlDocument metadata, Overlay overlay, Undeclared undeclared, Writes writes, Offers offers,
 			Support support) {
-		this.support = support;
+		this.support = Objects.requireNonNull(support, "support");
 		this.metadata = metadata;
 		this.writes = writes;
 		this.offers = offers;
