@@ -67,7 +67,8 @@ public final class Tm1Codegen {
 		}
 		List<Path> snapshots = Arrays.stream(args, 0, args.length - 1).map(Path::of).toList();
 		Model model = Model.of(snapshots);
-		new ModelGenerator(model.metadata(), model.overlay(), model.undeclared(), model.writes(), model.offers())
+		new ModelGenerator(model.metadata(), model.overlay(), model.undeclared(), model.writes(), model.offers(),
+				model.support())
 			.writeTo(Path.of(args[args.length - 1]));
 	}
 
