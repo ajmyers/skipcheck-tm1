@@ -43,6 +43,7 @@ RENAMED = {
     "Tm1Client.Builder.webClient": "http_client",
     "Tm1Client.Builder.connector": "http_client",
     "Tm1Version.isAtLeast": "is_at_least",
+    "Tm1SupportFact.from": "from_",  # `from` is a keyword
 }
 
 # Java members with no Python counterpart, and why
@@ -83,6 +84,7 @@ CLASSES: list[tuple[str, str | None, Any]] = [
     ("version/Tm1Capability.java", None, version.Tm1Capability),
     ("version/Tm1Capabilities.java", None, version.Tm1Capabilities),
     ("version/Tm1Dialect.java", None, version.Tm1Dialect),
+    ("version/Tm1SupportFact.java", None, version.Tm1SupportFact),
     ("error/Tm1ErrorClassifier.java", None, errors.Tm1ErrorClassifier),
     ("error/Tm1ErrorClassifier.java", "Rule", errors.Rule),
     ("error/ODataError.java", None, errors.ODataError),
