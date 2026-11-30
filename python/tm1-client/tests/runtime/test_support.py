@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from skipcheck_tm1 import Tm1SupportFact, Tm1SupportStatus, Tm1Version
-from skipcheck_tm1._generated.support import Tm1SupportFacts
+from skipcheck_tm1.model import Tm1SupportFacts
 
 SPEC = Path(__file__).resolve().parents[4] / "spec" / "tm1-api.json"
 
