@@ -62,7 +62,7 @@ public sealed class ThreadService : Tm1Service
     {
         var operation = Tm1Operations.ThreadCancelOperation;
         return Session.ExecuteAsync(
-            Tm1Request.Post(Threads.Key(id).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation.Capability()),
+            Tm1Request.Post(Threads.Key(id).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation),
             cancellationToken
         );
     }

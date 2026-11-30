@@ -284,7 +284,7 @@ public sealed class ContentService : Tm1Service
         {
             body["Name"] = name;
         }
-        var request = Tm1Request.Post<Entry>(Require(entry, nameof(entry)).Path().Action(operation.Name), body).Requires(operation.Capability());
+        var request = Tm1Request.Post<Entry>(Require(entry, nameof(entry)).Path().Action(operation.Name), body).Requires(operation);
         return Session.ExecuteAsync(request, cancellationToken);
     }
 }

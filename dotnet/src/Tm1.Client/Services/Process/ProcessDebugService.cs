@@ -70,7 +70,7 @@ public sealed class ProcessDebugService : Tm1Service
             Tm1Request
                 .Post<ProcessDebugContext>(ODataPath.Of("Processes").Key(Require(process, nameof(process))).Action(operation.Name), body)
                 .WithQuery(query)
-                .Requires(operation.Capability()),
+                .Requires(operation),
             cancellationToken
         );
     }
@@ -276,10 +276,7 @@ public sealed class ProcessDebugService : Tm1Service
     }
 
     private static Tm1Request<ProcessDebugContext> Step(Tm1Operation operation, string id, ODataQuery? query) =>
-        Tm1Request
-            .Post<ProcessDebugContext>(ContextPath(id).Action(operation.Name), new Dictionary<string, object?>())
-            .WithQuery(query)
-            .Requires(operation.Capability());
+        Tm1Request.Post<ProcessDebugContext>(ContextPath(id).Action(operation.Name), new Dictionary<string, object?>()).WithQuery(query).Requires(operation);
 
     private static ODataPath ContextPath(string id) => Contexts.Key(Require(id, nameof(id)));
 

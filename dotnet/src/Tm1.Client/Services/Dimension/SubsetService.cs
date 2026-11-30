@@ -281,7 +281,7 @@ public sealed class SubsetService : Tm1Service
         }
         var operation = Tm1Operations.SubsetSetElement;
         return Session.ExecuteAsync(
-            Tm1Request.Post(SubsetPath(dimension, hierarchy, scope, subset).Action(operation.Name), body).Requires(operation.Capability()),
+            Tm1Request.Post(SubsetPath(dimension, hierarchy, scope, subset).Action(operation.Name), body).Requires(operation),
             cancellationToken
         );
     }
@@ -295,5 +295,5 @@ public sealed class SubsetService : Tm1Service
     private static ODataPath ElementPath(string dimension, string hierarchy, string element) => HierarchyService.ElementPath(dimension, hierarchy, element);
 
     private static Tm1Request<T> Action<T>(Tm1Operation operation, ODataPath target, Dictionary<string, object?> body) =>
-        Tm1Request.Post<T>(target.Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post<T>(target.Action(operation.Name), body).Requires(operation);
 }

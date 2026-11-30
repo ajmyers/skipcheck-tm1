@@ -177,7 +177,7 @@ public sealed class AnnotationService : Tm1Service
     public Task DeleteAnnotationArtifactsAsync(CancellationToken cancellationToken = default)
     {
         var operation = Tm1Operations.DeleteAnnotationArtifacts;
-        return Session.ExecuteAsync(Tm1Request.Post(ODataPath.Of(operation.Import), null).Requires(operation.Capability()), cancellationToken);
+        return Session.ExecuteAsync(Tm1Request.Post(ODataPath.Of(operation.Import), null).Requires(operation), cancellationToken);
     }
 
     private static ODataPath AnnotationPath(string id) => Annotations.Key(Require(id, nameof(id)));

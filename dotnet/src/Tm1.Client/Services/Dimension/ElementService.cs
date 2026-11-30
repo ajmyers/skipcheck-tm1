@@ -193,5 +193,5 @@ public sealed class ElementService : Tm1Service
         ElementsPath(dimension, hierarchy).Key(Require(element, nameof(element)));
 
     private static Tm1Request<NoContent> Action(Tm1Operation operation, string dimension, string hierarchy, string element, Dictionary<string, object?> body) =>
-        Tm1Request.Post(ElementPath(dimension, hierarchy, element).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post(ElementPath(dimension, hierarchy, element).Action(operation.Name), body).Requires(operation);
 }

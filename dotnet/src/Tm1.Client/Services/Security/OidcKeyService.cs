@@ -27,10 +27,7 @@ public sealed class OidcKeyService : Tm1Service
     public IAsyncEnumerable<string> KeysAsync(CancellationToken cancellationToken = default)
     {
         var operation = Tm1Operations.GetOidcKeys;
-        return Session.StreamAsync(
-            Tm1Request.List<string>(ODataPath.FunctionImport(operation.Import), null).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.StreamAsync(Tm1Request.List<string>(ODataPath.FunctionImport(operation.Import), null).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>RemoveOIDCKeyFromCache</c>: drops keys from the cache. A key TM1 hasn't cached fails
@@ -41,6 +38,6 @@ public sealed class OidcKeyService : Tm1Service
     {
         var operation = Tm1Operations.RemoveOidcKeyFromCache;
         var body = new Dictionary<string, object?> { ["KeyId"] = Require(keyIds, nameof(keyIds)).Select(key => Require(key, nameof(keyIds))).ToList() };
-        return Session.ExecuteAsync(Tm1Request.Post(ODataPath.Of(operation.Import), body).Requires(operation.Capability()), cancellationToken);
+        return Session.ExecuteAsync(Tm1Request.Post(ODataPath.Of(operation.Import), body).Requires(operation), cancellationToken);
     }
 }

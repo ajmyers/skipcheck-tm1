@@ -103,7 +103,7 @@ public sealed class UserService : Tm1Service
     {
         var operation = Tm1Operations.UserDisconnect;
         return Session.ExecuteAsync(
-            Tm1Request.Post(UserPath(name).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation.Capability()),
+            Tm1Request.Post(UserPath(name).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation),
             cancellationToken
         );
     }

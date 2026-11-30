@@ -39,7 +39,7 @@ public sealed class MemberSetService : Tm1Service
         var request = Tm1Request
             .Post<CellsetAxis>(ODataPath.Of(operation.Import), new Dictionary<string, object?> { ["MDX"] = Require(mdx, nameof(mdx)) })
             .WithQuery(query)
-            .Requires(operation.Capability());
+            .Requires(operation);
         return Session.ExecuteAsync(request, cancellationToken);
     }
 

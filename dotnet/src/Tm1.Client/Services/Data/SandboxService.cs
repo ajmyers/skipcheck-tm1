@@ -118,5 +118,5 @@ public sealed class SandboxService : Tm1Service
     private static ODataPath SandboxPath(string name) => Sandboxes.Key(Require(name, nameof(name)));
 
     private static Tm1Request<NoContent> Action(Tm1Operation operation, string name, Dictionary<string, object?> body) =>
-        Tm1Request.Post(SandboxPath(name).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post(SandboxPath(name).Action(operation.Name), body).Requires(operation);
 }

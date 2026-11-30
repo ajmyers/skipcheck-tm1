@@ -72,7 +72,7 @@ public sealed class SessionService : Tm1Service
     {
         var operation = Tm1Operations.SessionClose;
         return Session.ExecuteAsync(
-            Tm1Request.Post(Sessions.Key(id).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation.Capability()),
+            Tm1Request.Post(Sessions.Key(id).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation),
             cancellationToken
         );
     }

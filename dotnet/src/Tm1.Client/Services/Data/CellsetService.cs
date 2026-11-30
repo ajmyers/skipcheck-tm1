@@ -67,7 +67,7 @@ public sealed class CellsetService : Tm1Service
         var request = Tm1Request
             .Post<Cellset>(ODataPath.Of(operation.Import), new Dictionary<string, object?> { ["MDX"] = Require(mdx, nameof(mdx)) })
             .WithQuery(query)
-            .Requires(operation.Capability());
+            .Requires(operation);
         return Session.ExecuteAsync(request, cancellationToken);
     }
 
@@ -97,7 +97,7 @@ public sealed class CellsetService : Tm1Service
         var operation = Tm1Operations.ExecuteMdxStatement;
         var request = Tm1Request
             .Post(ODataPath.Of(operation.Import), new Dictionary<string, object?> { ["MDX"] = Require(mdx, nameof(mdx)) })
-            .Requires(operation.Capability());
+            .Requires(operation);
         return Session.ExecuteAsync(request, cancellationToken);
     }
 
@@ -215,10 +215,7 @@ public sealed class CellsetService : Tm1Service
     {
         var operation = Tm1Operations.CellsetGetPartition;
         var range = new Dictionary<string, object?> { ["Begin"] = begin, ["End"] = end };
-        return Session.StreamAsync(
-            Tm1Request.List<CellsetCell>(CellsetPath(id).Function(operation.Name, range), query).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.StreamAsync(Tm1Request.List<CellsetCell>(CellsetPath(id).Function(operation.Name, range), query).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>tm1.Update</c>: writes one value to a cell of the cellset, by ordinal. The action
@@ -452,10 +449,10 @@ public sealed class CellsetService : Tm1Service
     private static long Cardinality(CellsetAxis axis) => axis.Cardinality ?? 1;
 
     private static Tm1Request<NoContent> CellsetAction(Tm1Operation operation, string id, object body) =>
-        Tm1Request.Post(CellsetPath(id).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post(CellsetPath(id).Action(operation.Name), body).Requires(operation);
 
     private static Tm1Request<T> CellsetAction<T>(Tm1Operation operation, string id, object body) =>
-        Tm1Request.Post<T>(CellsetPath(id).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post<T>(CellsetPath(id).Action(operation.Name), body).Requires(operation);
 
     private static ODataPath CellsetPath(string id) => Cellsets.Key(Require(id, nameof(id)));
 
