@@ -221,7 +221,7 @@ public final class HierarchyService {
 		Tm1Operation operation = Tm1Operations.HIERARCHY_ROOT_MEMBERS;
 		return session.stream(Tm1Request
 			.list(hierarchy(dimension, hierarchy).function(operation.name(), Map.of()), query, Member.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -309,7 +309,7 @@ public final class HierarchyService {
 	private static <T> Tm1Request<T> action(Tm1Operation operation, String dimension, String hierarchy,
 			Map<String, ?> body, Class<T> type) {
 		return Tm1Request.post(hierarchy(dimension, hierarchy).action(operation.name()), body, type)
-			.requires(operation.capability());
+			.requires(operation);
 	}
 
 }

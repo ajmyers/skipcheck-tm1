@@ -122,7 +122,7 @@ public final class CellService {
 		return Tm1Request
 			.post(ODataPath.of("Cubes").key(Objects.requireNonNull(cube, "cube")).action(operation.name()), body,
 					Void.class)
-			.requires(operation.capability());
+			.requires(operation);
 	}
 
 }

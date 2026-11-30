@@ -170,8 +170,8 @@ public final class UserService {
 	@Tm1Endpoint("Action User/Disconnect")
 	public Mono<Void> disconnect(String name) {
 		Tm1Operation operation = Tm1Operations.USER_DISCONNECT;
-		return session.execute(Tm1Request.post(user(name).action(operation.name()), Map.of(), Void.class)
-			.requires(operation.capability()));
+		return session
+			.execute(Tm1Request.post(user(name).action(operation.name()), Map.of(), Void.class).requires(operation));
 	}
 
 	private static ODataPath user(String name) {

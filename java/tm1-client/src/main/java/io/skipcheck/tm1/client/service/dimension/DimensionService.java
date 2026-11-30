@@ -251,7 +251,7 @@ public final class DimensionService {
 	}
 
 	private static <T> Tm1Request<T> action(Tm1Operation operation, String name, Map<String, ?> body, Class<T> type) {
-		return Tm1Request.post(dimension(name).action(operation.name()), body, type).requires(operation.capability());
+		return Tm1Request.post(dimension(name).action(operation.name()), body, type).requires(operation);
 	}
 
 }

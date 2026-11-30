@@ -81,10 +81,11 @@ public final class ChangeSetService {
 	@Tm1Endpoint("ActionImport UndoChangeSet")
 	public Mono<Void> undo(String id) {
 		Tm1Operation operation = Tm1Operations.UNDO_CHANGE_SET;
-		return session.execute(Tm1Request
-			.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
-					Map.of("ChangeSetID", Objects.requireNonNull(id, "id")), Void.class)
-			.requires(operation.capability()));
+		return session.execute(
+				Tm1Request
+					.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
+							Map.of("ChangeSetID", Objects.requireNonNull(id, "id")), Void.class)
+					.requires(operation));
 	}
 
 	/**
@@ -106,7 +107,7 @@ public final class ChangeSetService {
 
 	private static Tm1Request<JsonNode> request(Tm1Operation operation, Map<String, ?> body) {
 		return Tm1Request.post(ODataPath.of(Objects.requireNonNull(operation.importName())), body, JsonNode.class)
-			.requires(operation.capability());
+			.requires(operation);
 	}
 
 }

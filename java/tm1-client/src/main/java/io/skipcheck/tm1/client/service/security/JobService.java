@@ -122,8 +122,8 @@ public final class JobService {
 	@Tm1Endpoint("Action Job/Cancel")
 	public Mono<Void> cancel(String id) {
 		Tm1Operation operation = Tm1Operations.JOB_CANCEL;
-		return session.execute(Tm1Request.post(job(id).action(operation.name()), Map.of(), Void.class)
-			.requires(operation.capability()));
+		return session
+			.execute(Tm1Request.post(job(id).action(operation.name()), Map.of(), Void.class).requires(operation));
 	}
 
 	private static ODataPath job(String id) {

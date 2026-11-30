@@ -391,7 +391,7 @@ public final class SubsetService {
 
 	private static <T> Tm1Request<T> action(Tm1Operation operation, ODataPath target, Map<String, ?> body,
 			Class<T> type) {
-		return Tm1Request.post(target.action(operation.name()), body, type).requires(operation.capability());
+		return Tm1Request.post(target.action(operation.name()), body, type).requires(operation);
 	}
 
 }

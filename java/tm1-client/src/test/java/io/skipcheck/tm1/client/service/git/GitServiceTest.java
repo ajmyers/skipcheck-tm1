@@ -15,6 +15,7 @@ import io.skipcheck.tm1.client.conformance.ConformanceCodec;
 import io.skipcheck.tm1.client.conformance.ConformanceTm1;
 import io.skipcheck.tm1.client.error.Tm1BadRequestException;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.Git;
 import io.skipcheck.tm1.client.model.GitConfigurationPatch;
 import io.skipcheck.tm1.client.model.GitPlan;
@@ -219,6 +220,36 @@ class GitServiceTest {
 
 		tm1().status(204);
 		conformance.call("git", "deploy", URL, "main", null, GitCredentials.none(), false, null);
+		assertThat(tm1().last().text())
+			.isEqualTo("{\"URL\":\"git://git.example.com/model.git\",\"Branch\":\"main\",\"Force\":false}");
+	}
+
+	@Test
+	void aGitConfigurationIsRefusedOnTm1V12() {
+		// TM1 12's GitInit and GitDeploy have no Config: 12.6.7 answers one with 400
+		// "Invalid parameter in payload", so it's refused before sending
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		Throwable init = conformance.fail("git", "init", URL, null, GitCredentials.none(), false,
+				GitConfigurationPatch.builder().property("core.autocrlf", "false").build());
+		assertThat(init).isInstanceOf(Tm1UnsupportedOperationException.class).hasMessageContaining("Config");
+		Throwable deploy = conformance.fail("git", "deploy", URL, "main", null, GitCredentials.none(), false,
+				GitConfigurationPatch.builder().property("core.autocrlf", "false").build());
+		assertThat(deploy).isInstanceOf(Tm1UnsupportedOperationException.class).hasMessageContaining("Config");
+		assertThat(tm1().requests()).isEmpty();
+	}
+
+	@Test
+	void anEmptyGitConfigurationIsLeftOutOnTm1V12() {
+		// Asks for TM1's own configuration, as leaving it out does
+		tm1().schema("12.6.0").productVersion("12.6.7");
+		tm1().json(GIT);
+		conformance.call("git", "init", URL, null, GitCredentials.none(), false,
+				GitConfigurationPatch.builder().build());
+		assertThat(tm1().last().text()).isEqualTo("{\"URL\":\"git://git.example.com/model.git\",\"Force\":false}");
+
+		tm1().status(204);
+		conformance.call("git", "deploy", URL, "main", null, GitCredentials.none(), false,
+				GitConfigurationPatch.builder().build());
 		assertThat(tm1().last().text())
 			.isEqualTo("{\"URL\":\"git://git.example.com/model.git\",\"Branch\":\"main\",\"Force\":false}");
 	}

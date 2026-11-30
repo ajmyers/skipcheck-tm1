@@ -103,7 +103,7 @@ public final class LogService {
 				Tm1Request
 					.list(ODataPath.functionImport(importName(operation), Map.of("Reverse", reverse)), query,
 							MessageLogEntry.class)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 	/**
@@ -144,7 +144,7 @@ public final class LogService {
 		parameters.put("IgnoreStatusMessages", ignoreStatusMessages);
 		return session.stream(Tm1Request
 			.list(ODataPath.functionImport(importName(operation), parameters), query, TransactionLogEntry.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -269,8 +269,7 @@ public final class LogService {
 		Objects.requireNonNull(every, "every");
 		Tm1Request<JsonNode> start = Tm1Request.get(ODataPath.functionImport(importName(operation), parameters),
 				ODataQuery.none(), JsonNode.class);
-		return session
-			.execute(parameters.isEmpty() ? start.requires(operation.capability()) : start.requires(operation))
+		return session.execute(start.requires(operation))
 			.map(link -> link.path("value").asString())
 			.flatMapMany(link -> {
 				AtomicLong seen = new AtomicLong();

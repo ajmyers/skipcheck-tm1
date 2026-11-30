@@ -216,7 +216,7 @@ public final class CubeService {
 	public Flux<Dimension> dimensionsStorageOrder(String name, ODataQuery query) {
 		Tm1Operation operation = Tm1Operations.CUBE_DIMENSIONS_STORAGE_ORDER;
 		return session.stream(Tm1Request.list(cube(name).function(operation.name(), Map.of()), query, Dimension.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -351,7 +351,7 @@ public final class CubeService {
 	public Flux<RuleSyntaxError> checkRules(String name) {
 		Tm1Operation operation = Tm1Operations.CUBE_CHECK_RULES;
 		return session.stream(Tm1Request.postList(cube(name).action(operation.name()), Map.of(), RuleSyntaxError.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -369,7 +369,7 @@ public final class CubeService {
 				Tm1Request
 					.postList(cube(name).action(operation.name()),
 							Map.of("Rules", Objects.requireNonNull(rules, "rules")), RuleSyntaxError.class)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 	/**
@@ -524,7 +524,7 @@ public final class CubeService {
 	}
 
 	private static <T> Tm1Request<T> action(Tm1Operation operation, String name, Map<String, ?> body, Class<T> type) {
-		return Tm1Request.post(cube(name).action(operation.name()), body, type).requires(operation.capability());
+		return Tm1Request.post(cube(name).action(operation.name()), body, type).requires(operation);
 	}
 
 }
