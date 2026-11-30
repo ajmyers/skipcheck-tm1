@@ -40,6 +40,7 @@ public static class Program
         Write(args[1], "Model.g.cs", new ModelEmitter(spec).Emit());
         Write(args[1], "Patches.g.cs", new PatchEmitter(spec).Emit());
         Write(args[1], "Operations.g.cs", new OperationEmitter(spec).Emit());
+        Write(args[1], "Support.g.cs", new SupportEmitter(spec).Emit());
         return 0;
     }
 
