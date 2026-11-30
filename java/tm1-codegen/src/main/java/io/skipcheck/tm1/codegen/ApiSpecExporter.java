@@ -75,6 +75,8 @@ public final class ApiSpecExporter {
 
 	private final List<String> snapshots;
 
+	private final Support support;
+
 	/**
 	 * An exporter.
 	 * @param metadata the {@code $metadata} snapshot
@@ -117,6 +119,27 @@ public final class ApiSpecExporter {
 	 */
 	public ApiSpecExporter(CsdlDocument metadata, Overlay overlay, List<String> snapshots, Undeclared undeclared,
 			Writes writes, Offers offers, List<String> probes) {
+		this(metadata, overlay, snapshots, undeclared, writes, offers, probes, Support.NONE);
+	}
+
+	/**
+	 * An exporter over one or more merged {@code $metadata} snapshots and probe files,
+	 * with what each TM1 version supports beyond them.
+	 * @param metadata the merged {@code $metadata} document, with undeclared properties
+	 * added
+	 * @param overlay what TM1 does differently from it, with the undeclared properties'
+	 * departures
+	 * @param snapshots the snapshot file names, oldest-first (at least one)
+	 * @param undeclared the undeclared properties, marked in the spec
+	 * @param writes what writes do, exported as each type's write section
+	 * @param offers the write types and their setters, exported as {@code offers}
+	 * @param probes the probe file names, oldest-first
+	 * @param support the facts about what each version supports, exported as
+	 * {@code support}
+	 */
+	public ApiSpecExporter(CsdlDocument metadata, Overlay overlay, List<String> snapshots, Undeclared undeclared,
+			Writes writes, Offers offers, List<String> probes, Support support) {
+		this.support = Objects.requireNonNull(support, "support");
 		this.offers = Objects.requireNonNull(offers, "offers");
 		this.writes = Objects.requireNonNull(writes, "writes");
 		this.metadata = Objects.requireNonNull(metadata, "metadata");
@@ -165,7 +188,13 @@ public final class ApiSpecExporter {
 		root.set("types", types());
 		root.set("operations", operations());
 		metadata.entityContainer().ifPresent(c -> root.set("container", container(c)));
-		root.set("endpoints", endpoints());
+		ArrayNode endpoints = endpoints();
+		root.set("endpoints", endpoints);
+		if (!support.facts().isEmpty()) {
+			Set<String> ids = new LinkedHashSet<>();
+			endpoints.forEach(e -> ids.add(e.path("id").asString()));
+			root.set("support", support(ids));
+		}
 		if (!offers.builders().isEmpty()) {
 			ObjectNode out = root.putObject("offers");
 			offers.builders().forEach((builder, setters) -> {
@@ -236,6 +265,89 @@ public final class ApiSpecExporter {
 			}
 		});
 		return out;
+	}
+
+	/**
+	 * The {@code support} section: every fact, by feature then range, each checked
+	 * against the snapshot.
+	 */
+	private ArrayNode support(Set<String> endpoints) {
+		ArrayNode out = JSON.arrayNode();
+		for (Support.Fact f : support.facts()) {
+			checkFeature(f.feature(), endpoints);
+			if (f.replacement() != null) {
+				checkFeature(Objects.requireNonNull(f.replacement()), endpoints);
+			}
+			if (f.condition() != null) {
+				String settings = metadata.entityContainer()
+					.flatMap(c -> c.singletons()
+						.stream()
+						.filter(s -> s.name().equals("ActiveConfiguration"))
+						.findFirst())
+					.map(s -> metadata.qualify(s.type()))
+					.orElseThrow(() -> new IllegalArgumentException(
+							f.feature() + ": a condition needs the ActiveConfiguration singleton"));
+				if (!resolves(settings, Objects.requireNonNull(f.condition()))) {
+					throw new IllegalArgumentException(f.feature() + ": its condition " + f.condition()
+							+ " isn't a setting in ActiveConfiguration");
+				}
+			}
+			ObjectNode node = out.addObject().put("feature", f.feature()).put("status", f.status());
+			node.put("from", f.from()).put("before", f.before());
+			f.observed().forEach(node.putArray("observed")::add);
+			node.put("reason", f.reason());
+			node.put("replacement", f.replacement()).put("condition", f.condition());
+			f.evidence().forEach(node.putArray("evidence")::add);
+			node.put("source", f.source());
+		}
+		return out;
+	}
+
+	/**
+	 * Checks a fact's feature is an endpoint, or a write of a property path the snapshot
+	 * declares ({@code Patch ServerSettings/Administration/StartupChores}).
+	 */
+	private void checkFeature(String feature, Set<String> endpoints) {
+		int space = feature.indexOf(' ');
+		String kind = space < 0 ? "" : feature.substring(0, space);
+		if (kind.equals("Create") || kind.equals("Patch")) {
+			String rest = feature.substring(space + 1);
+			int slash = rest.indexOf('/');
+			String type = slash < 0 ? rest : rest.substring(0, slash);
+			Optional<String> qualified = metadata.structuredTypes()
+				.filter(t -> t.name().equals(type))
+				.map(this::qualified)
+				.findFirst();
+			if (slash < 0 || qualified.isEmpty() || !resolves(qualified.get(), rest.substring(slash + 1))) {
+				throw new IllegalArgumentException(
+						"A support fact names a write $metadata doesn't declare: " + feature);
+			}
+		}
+		else if (!endpoints.contains(feature)) {
+			throw new IllegalArgumentException("A support fact names an endpoint $metadata doesn't have: " + feature);
+		}
+	}
+
+	/**
+	 * Whether a property path resolves from a structured type, through complex values.
+	 */
+	private boolean resolves(String qualifiedType, String path) {
+		String type = qualifiedType;
+		for (String segment : path.split("/", -1)) {
+			CsdlProperty found = null;
+			for (CsdlStructuredType level : metadata.typeHierarchy(type)) {
+				for (CsdlProperty p : level.properties()) {
+					if (p.name().equals(segment)) {
+						found = p;
+					}
+				}
+			}
+			if (found == null) {
+				return false;
+			}
+			type = found.type().name().startsWith("Edm.") ? found.type().name() : metadata.qualify(found.type().name());
+		}
+		return true;
 	}
 
 	private ArrayNode enums() {

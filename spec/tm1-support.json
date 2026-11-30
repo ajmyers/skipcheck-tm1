@@ -1,0 +1,96 @@
+{
+	"$comment": "What TM1 versions do that neither $metadata nor the probe can show, edited by hand. tm1-codegen merges these facts with the write facts it derives from the probe files into spec/tm1-api.json's support section, which every client generates from (#494). A fact records only what $metadata can't: an operation or parameter a version doesn't declare is already refused by Tm1Capabilities. Each fact needs evidence: probe:<file>#<case>, live:<scenario>.json#<step index>, or observed:<date> <product version>: <what was seen>. from is inclusive and before exclusive, both product versions; observed lists the product versions the fact was actually seen on, and the range extrapolates from them.",
+	"facts": [
+		{
+			"feature": "EntitySet Threads",
+			"status": "inert",
+			"from": "12.0",
+			"observed": [
+				"12.6.7"
+			],
+			"reason": "TM1 12 lists running work as jobs: Threads answers with no rows, not even the caller's own thread.",
+			"replacement": "EntitySet Jobs",
+			"evidence": [
+				"live:sessions.json#2",
+				"observed:2026-11-30 12.6.7: GET Threads answered 200 with no rows from a signed-in session, where TM1 11 lists at least the caller's own thread"
+			]
+		},
+		{
+			"feature": "EntitySet MessageLogEntries",
+			"status": "inert",
+			"from": "12.0",
+			"observed": [
+				"12.6.7"
+			],
+			"reason": "TM1 12 sends its message log to an external log collector, not to the REST API.",
+			"evidence": [
+				"live:server.json#6",
+				"observed:2026-11-30 12.6.7: GET MessageLogEntries answered 200 with no rows after a process wrote LogOutput"
+			]
+		},
+		{
+			"feature": "FunctionImport MessageLog",
+			"status": "inert",
+			"from": "12.0",
+			"observed": [
+				"12.6.7"
+			],
+			"reason": "TM1 12 sends its message log to an external log collector, not to the REST API.",
+			"evidence": [
+				"live:server.json#7",
+				"observed:2026-11-30 12.6.7: GET MessageLog(Reverse=true) answered 200 with no rows after a process wrote LogOutput"
+			]
+		},
+		{
+			"feature": "EntitySet TransactionLogEntries",
+			"status": "conditional",
+			"from": "12.0",
+			"observed": [
+				"12.6.7"
+			],
+			"condition": "Administration/LegacyTransactionLog",
+			"reason": "TM1 12 keeps the transaction log only while Administration.LegacyTransactionLog is set; it answers 503 for about 10 seconds after it's set, while the log starts.",
+			"evidence": [
+				"observed:2026-11-30 12.6.7: with LegacyTransactionLog unset, GET TransactionLogEntries answered 200 with no rows after cell writes; with it set to PT1H, 503 for 10 seconds, then the writes' entries"
+			]
+		},
+		{
+			"feature": "FunctionImport TransactionLog",
+			"status": "inert",
+			"from": "12.0",
+			"observed": [
+				"12.6.7"
+			],
+			"reason": "TM1 12 answers TransactionLog() with no rows, even while Administration.LegacyTransactionLog is set and TransactionLogEntries has entries.",
+			"replacement": "EntitySet TransactionLogEntries",
+			"evidence": [
+				"observed:2026-11-30 12.6.7: with LegacyTransactionLog set to PT1H, GET TransactionLog(Reverse=true,IgnoreStatusMessages=false) answered 200 with no rows while GET TransactionLogEntries listed the same session's cell writes"
+			]
+		},
+		{
+			"feature": "Action Cube/Unload",
+			"status": "unsupported",
+			"from": "12.0",
+			"observed": [
+				"12.6.7"
+			],
+			"reason": "TM1 12 no longer loads cubes on demand: unloading one answers 501.",
+			"evidence": [
+				"observed:2026-11-30 12.6.7: POST Cubes('…')/tm1.Unload answered 501, code 278, \"Demand load, loading and unloading of cubes is no longer supported.\""
+			]
+		},
+		{
+			"feature": "ActionImport ExecuteMDXStatement",
+			"status": "partial",
+			"from": "12.0",
+			"observed": [
+				"12.6.7"
+			],
+			"reason": "TM1 12 runs only CREATE and DROP statements; anything else answers 501.",
+			"evidence": [
+				"live:cellsets.json#6",
+				"observed:2026-11-30 12.6.7: POST ExecuteMDXStatement with a SELECT answered 501, \"ExecuteMDXStatement only supports CREATE and DROP statements.\""
+			]
+		}
+	]
+}
