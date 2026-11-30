@@ -84,7 +84,10 @@ export interface Tm1Departure {
 }
 
 /** What a TM1 version does with a feature that its `$metadata` can't say, as the Java client's
- * `Tm1SupportStatus`. A feature no fact covers is supported, as far as this client knows.
+ * `Tm1SupportStatus`: one of {@link Tm1SupportFact}'s statuses, or `SUPPORTED` for a feature no fact
+ * covers.
+ * - `SUPPORTED`: no fact covers it; as far as this client knows, the version does what the
+ *   `$metadata` says. Only {@link Tm1Support} has it; a fact never does.
  * - `UNSUPPORTED`: the version refuses it; the request fails.
  * - `INERT`: the version answers, but with nothing; a read gives no rows, whatever there is.
  * - `IGNORED`: the version accepts the write, and leaves the property as it was.
@@ -92,7 +95,7 @@ export interface Tm1Departure {
  * - `CONDITIONAL`: it depends on a server setting (`condition`): with it set, the feature is
  *   supported; without it, it's inert.
  * - `PARTIAL`: it depends on the arguments; some work, some fail (`reason`). */
-export type Tm1SupportStatus = "UNSUPPORTED" | "INERT" | "IGNORED" | "REJECTED" | "CONDITIONAL" | "PARTIAL";
+export type Tm1SupportStatus = "SUPPORTED" | "UNSUPPORTED" | "INERT" | "IGNORED" | "REJECTED" | "CONDITIONAL" | "PARTIAL";
 
 /** What a range of TM1 versions does with a feature, beyond what their `$metadata` says: a declared
  * endpoint that answers with nothing, a write a version drops or refuses; as the Java client's
@@ -122,6 +125,7 @@ export class Tm1SupportFact {
   ) {
     if (typeof feature !== "string") throw new TypeError("feature is required");
     if (typeof reason !== "string") throw new TypeError("reason is required");
+    if (status === "SUPPORTED") throw new RangeError(feature + ": a fact's status isn't SUPPORTED; a supported feature has no fact");
     this.observed = Object.freeze([...observed]);
   }
 
@@ -147,6 +151,98 @@ export class Tm1SupportFact {
   appliesTo(version: Tm1Version | string): boolean {
     const v = typeof version === "string" ? Tm1Version.parse(version) : version;
     return (this.from === null || v.isAtLeast(this.from)) && (this.before === null || v.isBefore(this.before));
+  }
+
+  /** Whether the fact was seen on this very version, compared as versions are (so `11.8.3500.6` is
+   * `11.8.03500.6`), rather than extrapolated to it. */
+  observedOn(version: Tm1Version | string): boolean {
+    const v = typeof version === "string" ? Tm1Version.parse(version) : version;
+    return this.observed.some((o) => o.equals(v));
+  }
+}
+
+const NAME = "[A-Za-z_][A-Za-z0-9_.]*";
+/** An endpoint ID: its kind, then a name, or a type and a name. */
+const ENDPOINT = new RegExp(
+  `^(?:(EntitySet|Singleton|ActionImport|FunctionImport) (${NAME})|(Action|Function|Navigation) (${NAME}|Collection\\(${NAME}\\))/(${NAME}))$`,
+);
+/** A write: its verb, a type, and a property path. */
+const WRITE = new RegExp(`^(?:Create|Patch) ${NAME}(?:/${NAME})+$`);
+
+function requireFeature(feature: string): string {
+  if (typeof feature !== "string") throw new TypeError("feature is required");
+  if (!ENDPOINT.test(feature) && !WRITE.test(feature)) {
+    throw new RangeError(
+      `Not a feature: '${feature}' (expected an endpoint ID such as 'EntitySet Threads' or 'Action Cube/Unload', or a write such as 'Patch User/Enabled')`,
+    );
+  }
+  return feature;
+}
+
+/** What a feature that's an endpoint needs the server's `$metadata` to define, qualified with TM1's
+ * `tm1` alias where it's a type's; undefined for a write, which only the facts say anything about. */
+function featureCapability(feature: string): Tm1Capability | undefined {
+  const m = ENDPOINT.exec(requireFeature(feature));
+  if (m === null) return undefined;
+  if (m[1] !== undefined) {
+    if (m[1] === "EntitySet") return Tm1Capability.entitySet(m[2]!);
+    if (m[1] === "Singleton") return Tm1Capability.singleton(m[2]!);
+    return Tm1Capability.unboundOperation(m[2]!);
+  }
+  // An operation bound to a collection is found on its element type
+  const type = "tm1." + m[4]!.replace(/^Collection\((.*)\)$/, "$1");
+  return m[3] === "Navigation" ? Tm1Capability.property(type, m[5]!) : Tm1Capability.boundOperation(type, "tm1." + m[5]!);
+}
+
+/** What a TM1 server does with one feature: the answer to {@link Tm1Capabilities.status}, as the
+ * Java client's `Tm1Support`. A feature is a coverage-gate endpoint ID, such as `EntitySet Threads`
+ * or `Action Cube/Unload`, or a write, by verb, type and property path, such as `Patch User/Enabled`. */
+export class Tm1Support {
+  /** @param feature the feature @param status what the server does with it: `SUPPORTED` if nothing
+   * says otherwise @param fact the fact the status comes from, or null if it comes from the server's
+   * `$metadata` or no fact covers the feature @param certified whether the status was seen on this
+   * very version: the server's own `$metadata` says so, or the fact was observed on it. A status
+   * extrapolated from other versions isn't, nor is `SUPPORTED` for want of a fact
+   * @throws RangeError if the feature isn't an endpoint ID or a write, or a fact is given for
+   * `SUPPORTED`, or one for another feature */
+  constructor(
+    readonly feature: string,
+    readonly status: Tm1SupportStatus,
+    readonly fact: Tm1SupportFact | null,
+    readonly certified: boolean,
+  ) {
+    requireFeature(feature);
+    if (fact !== null && (status === "SUPPORTED" || fact.feature !== feature)) {
+      throw new RangeError(`A ${status} answer for ${feature} can't come from the fact for ${fact.feature} (${fact.status})`);
+    }
+  }
+
+  /** What the facts say a version does with a feature, without its `$metadata`: the status of the
+   * fact whose range holds the version, or `SUPPORTED` if none does. Certified if the fact was
+   * observed on that very version. With no version, no fact applies.
+   * @throws RangeError if the feature isn't an endpoint ID or a write, or two facts for it hold the
+   * version */
+  static of(feature: string, productVersion: Tm1Version | string | null | undefined, facts: readonly Tm1SupportFact[]): Tm1Support {
+    requireFeature(feature);
+    if (productVersion === null || productVersion === undefined) return new Tm1Support(feature, "SUPPORTED", null, false);
+    const version = typeof productVersion === "string" ? Tm1Version.parse(productVersion) : productVersion;
+    const applying = facts.filter((f) => f.feature === feature && f.appliesTo(version));
+    if (applying.length > 1) throw new RangeError(`Two facts for ${feature} hold version ${version.toString()}`);
+    const fact = applying[0];
+    if (fact === undefined) return new Tm1Support(feature, "SUPPORTED", null, false);
+    return new Tm1Support(feature, fact.status, fact, fact.observedOn(version));
+  }
+
+  /** Whether `other` is the same answer: every component equal, the fact by value, as the Java
+   * record's `equals`. */
+  equals(other: unknown): boolean {
+    return (
+      other instanceof Tm1Support &&
+      other.feature === this.feature &&
+      other.status === this.status &&
+      other.certified === this.certified &&
+      (other.fact === null ? this.fact === null : this.fact !== null && other.fact.equals(this.fact))
+    );
   }
 }
 
@@ -336,12 +432,14 @@ export class Tm1Capabilities {
     /** Each operation's parameters, by "binding type/name" or by import name, one set per
      * overload, without the binding parameter. */
     private readonly parameters: Map<string, Set<string>[]> = new Map(),
+    /** What TM1 versions do beyond their `$metadata`, for {@link status}; possibly empty. */
+    readonly facts: readonly Tm1SupportFact[] = [],
   ) {}
 
   /** Reads a `$metadata` document.
    * @throws Tm1ProtocolException if it isn't XML, has a DOCTYPE, isn't CSDL, or defines something this
    * client can't model, such as a bound operation with no binding parameter: never any other error */
-  static parse(metadata: string, productVersion?: Tm1Version): Tm1Capabilities {
+  static parse(metadata: string, productVersion?: Tm1Version, facts: readonly Tm1SupportFact[] = []): Tm1Capabilities {
     let doc: XmlElement;
     try {
       doc = parseXml(metadata.replace(/^\uFEFF/, ""));
@@ -352,7 +450,7 @@ export class Tm1Capabilities {
     const top = doc.children[0];
     if (top?.name !== "Edmx") throw new Tm1ProtocolException("TM1's $metadata isn't CSDL: its root is " + top?.name);
     try {
-      return Tm1Capabilities.model(top, productVersion);
+      return Tm1Capabilities.model(top, productVersion).withFacts(facts);
     } catch (e) {
       if (e instanceof Tm1ProtocolException) throw e;
       // Whatever else reading the model trips over: the document's fault, not a bug to pass on
@@ -464,7 +562,8 @@ export class Tm1Capabilities {
     return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters);
   }
 
-  /** A copy that knows the server's product version, for the message of a refusal. */
+  /** A copy that knows the server's product version, for the message of a refusal and for which
+   * facts hold. */
   withProductVersion(productVersion: Tm1Version | undefined): Tm1Capabilities {
     return new Tm1Capabilities(
       this.schemaVersion,
@@ -478,7 +577,38 @@ export class Tm1Capabilities {
       this.references,
       this.aliases,
       this.parameters,
+      this.facts,
     );
+  }
+
+  /** A copy that knows what TM1 versions do beyond their `$metadata`, for {@link status}: the session
+   * gives `Tm1SupportFacts.ALL`. */
+  withFacts(facts: readonly Tm1SupportFact[]): Tm1Capabilities {
+    return new Tm1Capabilities(
+      this.schemaVersion,
+      this.productVersion,
+      this.endpoints,
+      this.types,
+      this.bound,
+      this.entitySets,
+      this.singletons,
+      this.imports,
+      this.references,
+      this.aliases,
+      this.parameters,
+      Object.freeze([...facts]),
+    );
+  }
+
+  /** What the server does with a feature. Its `$metadata` comes first: an endpoint it doesn't define
+   * is `UNSUPPORTED`, and certified. Otherwise the facts for its product version say, as
+   * {@link Tm1Support.of}: a write is checked against the facts only. Nothing is sent: a `CONDITIONAL`
+   * feature is answered as that, whatever the server's setting.
+   * @throws RangeError if the feature isn't an endpoint ID or a write */
+  status(feature: string): Tm1Support {
+    const needed = featureCapability(feature);
+    if (needed !== undefined && !this.supports(needed)) return new Tm1Support(feature, "UNSUPPORTED", null, true);
+    return Tm1Support.of(feature, this.productVersion, this.facts);
   }
 
   /** Whether the server's `$metadata` defines `capability`. */

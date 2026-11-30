@@ -11,6 +11,7 @@ import {
   type Tm1ErrorClassifier,
 } from "../errors/index.js";
 import { parseJson } from "../json.js";
+import { Tm1SupportFacts } from "../generated/support.js";
 import { Tm1Request } from "../request.js";
 import { Tm1Capabilities, type Tm1Dialect, Tm1Version } from "../version/index.js";
 import type { Tm1Timeouts } from "./timeouts.js";
@@ -495,7 +496,7 @@ export class Connection {
         const url = this.root + "$metadata";
         const reply = this.check("GET", url, await this.send("GET", url, undefined, undefined, {}, "application/xml", undefined, undefined));
         try {
-          return Tm1Capabilities.parse(textOf(reply.body), version);
+          return Tm1Capabilities.parse(textOf(reply.body), version, Tm1SupportFacts.ALL);
         } catch (e) {
           if (e instanceof Tm1ProtocolException) throw new Tm1ProtocolException("TM1 sent $metadata that isn't valid CSDL", undefined, "GET", url, e);
           throw e;
