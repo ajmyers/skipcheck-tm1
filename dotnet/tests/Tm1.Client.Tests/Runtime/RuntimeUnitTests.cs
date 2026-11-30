@@ -1091,6 +1091,22 @@ public class Tm1SupportFactTest
     }
 
     [Fact]
+    public void RefusesAFactWithoutItsFeatureOrReason()
+    {
+        Tm1Version[] observed = [Tm1Version.Parse("12.6.7")];
+        Assert.Throws<ArgumentNullException>(() => new Tm1SupportFact(null!, Tm1SupportStatus.Inert, null, null, observed, "r"));
+        Assert.Throws<ArgumentNullException>(() => new Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.Inert, null, null, observed, null!));
+    }
+
+    [Fact]
+    public void ComparesByValue()
+    {
+        Assert.Equal(Fact("12.0", null), Fact("12.0", null));
+        Assert.Equal(Fact("12.0", null).GetHashCode(), Fact("12.0", null).GetHashCode());
+        Assert.NotEqual(Fact("12.0", null), Fact("12.1", null));
+    }
+
+    [Fact]
     public void AnOpenEndReachesEveryVersionThatWay()
     {
         Assert.True(Fact(null, "12.0").AppliesTo(Tm1Version.Parse("11.8.02900.8")));

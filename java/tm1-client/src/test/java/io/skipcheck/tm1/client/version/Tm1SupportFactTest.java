@@ -3,6 +3,7 @@
 package io.skipcheck.tm1.client.version;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -35,6 +36,23 @@ class Tm1SupportFactTest {
 		assertThat(fact.appliesTo(Tm1Version.parse("12.6.7"))).isTrue();
 		assertThat(fact.appliesTo(Tm1Version.parse("12.7.0"))).isFalse();
 		assertThat(fact.appliesTo(Tm1Version.parse("12.10"))).isFalse();
+	}
+
+	@Test
+	void refusesAFactWithoutItsFeatureOrReason() {
+		List<Tm1Version> observed = List.of(Tm1Version.parse("12.6.7"));
+		assertThatThrownBy(
+				() -> new Tm1SupportFact(null, Tm1SupportStatus.INERT, null, null, observed, "r", null, null))
+			.isInstanceOf(NullPointerException.class);
+		assertThatThrownBy(() -> new Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.INERT, null, null, observed,
+				null, null, null))
+			.isInstanceOf(NullPointerException.class);
+	}
+
+	@Test
+	void comparesByValue() {
+		assertThat(fact("12.0", null)).isEqualTo(fact("12.0", null)).hasSameHashCodeAs(fact("12.0", null));
+		assertThat(fact("12.0", null)).isNotEqualTo(fact("12.1", null));
 	}
 
 	@Test

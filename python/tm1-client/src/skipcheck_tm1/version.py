@@ -145,6 +145,10 @@ class Tm1SupportFact:
     ``ActiveConfiguration``, such as ``Administration/LegacyTransactionLog``; otherwise None."""
 
     def __post_init__(self) -> None:
+        if not isinstance(self.feature, str):
+            raise TypeError("feature is required")
+        if not isinstance(self.reason, str):
+            raise TypeError("reason is required")
         object.__setattr__(self, "observed", tuple(self.observed))
 
     def applies_to(self, version: Tm1Version | str) -> bool:

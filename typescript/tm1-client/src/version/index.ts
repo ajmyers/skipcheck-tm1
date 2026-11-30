@@ -125,6 +125,24 @@ export class Tm1SupportFact {
     this.observed = Object.freeze([...observed]);
   }
 
+  /** Whether `other` is the same fact: every component equal, versions number by number, as the
+   * Java record's `equals`. */
+  equals(other: unknown): boolean {
+    const same = (a: Tm1Version | null, b: Tm1Version | null): boolean => (a === null ? b === null : b !== null && a.equals(b));
+    return (
+      other instanceof Tm1SupportFact &&
+      other.feature === this.feature &&
+      other.status === this.status &&
+      same(other.from, this.from) &&
+      same(other.before, this.before) &&
+      other.observed.length === this.observed.length &&
+      other.observed.every((v, i) => v.equals(this.observed[i])) &&
+      other.reason === this.reason &&
+      other.replacement === this.replacement &&
+      other.condition === this.condition
+    );
+  }
+
   /** Whether the fact holds for a version: it's in `[from, before)`. */
   appliesTo(version: Tm1Version | string): boolean {
     const v = typeof version === "string" ? Tm1Version.parse(version) : version;

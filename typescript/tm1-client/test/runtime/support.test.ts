@@ -39,6 +39,17 @@ describe("Tm1SupportFact", () => {
     expect(f.appliesTo("12.10")).toBe(false);
   });
 
+  it("refuses a fact without its feature or reason", () => {
+    const observed = [Tm1Version.parse("12.6.7")];
+    expect(() => new Tm1SupportFact(null as unknown as string, "INERT", null, null, observed, "r")).toThrow(TypeError);
+    expect(() => new Tm1SupportFact("EntitySet Threads", "INERT", null, null, observed, null as unknown as string)).toThrow(TypeError);
+  });
+
+  it("compares by value", () => {
+    expect(fact("12.0", null).equals(fact("12.0", null))).toBe(true);
+    expect(fact("12.0", null).equals(fact("12.1", null))).toBe(false);
+  });
+
   it("an open end reaches every version that way", () => {
     expect(fact(null, "12.0").appliesTo(Tm1Version.parse("11.8.02900.8"))).toBe(true);
     expect(fact("12.0", null).appliesTo(Tm1Version.parse("99"))).toBe(true);

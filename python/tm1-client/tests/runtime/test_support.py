@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from skipcheck_tm1 import Tm1SupportFact, Tm1SupportStatus, Tm1Version
 from skipcheck_tm1.model import Tm1SupportFacts
 
@@ -31,6 +33,20 @@ def test_applies_from_its_first_version_up_to_not_including_its_last() -> None:
     assert fact.applies_to(Tm1Version.parse("12.6.7"))
     assert not fact.applies_to(Tm1Version.parse("12.7.0"))
     assert not fact.applies_to("12.10")
+
+
+def test_refuses_a_fact_without_its_feature_or_reason() -> None:
+    observed = (Tm1Version.parse("12.6.7"),)
+    with pytest.raises(TypeError):
+        Tm1SupportFact(None, Tm1SupportStatus.INERT, None, None, observed, "r")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        Tm1SupportFact("EntitySet Threads", Tm1SupportStatus.INERT, None, None, observed, None)  # type: ignore[arg-type]
+
+
+def test_compares_by_value() -> None:
+    assert _fact("12.0", None) == _fact("12.0", None)
+    assert hash(_fact("12.0", None)) == hash(_fact("12.0", None))
+    assert _fact("12.0", None) != _fact("12.1", None)
 
 
 def test_an_open_end_reaches_every_version_that_way() -> None:

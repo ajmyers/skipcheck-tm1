@@ -75,6 +75,37 @@ public sealed record Tm1SupportFact
     /// otherwise null.</summary>
     public string? Condition { get; }
 
+    /// <summary>Whether <paramref name="other"/> is the same fact: every component equal, the
+    /// observed versions in order, as the Java record's <c>equals</c>.</summary>
+    public bool Equals(Tm1SupportFact? other) =>
+        other is not null
+        && Feature == other.Feature
+        && Status == other.Status
+        && Equals(From, other.From)
+        && Equals(Before, other.Before)
+        && Observed.SequenceEqual(other.Observed)
+        && Reason == other.Reason
+        && Replacement == other.Replacement
+        && Condition == other.Condition;
+
+    /// <inheritdoc/>
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Feature);
+        hash.Add(Status);
+        hash.Add(From);
+        hash.Add(Before);
+        foreach (var v in Observed)
+        {
+            hash.Add(v);
+        }
+        hash.Add(Reason);
+        hash.Add(Replacement);
+        hash.Add(Condition);
+        return hash.ToHashCode();
+    }
+
     /// <summary>Whether the fact holds for a version: it's in <c>[From, Before)</c>.</summary>
     public bool AppliesTo(Tm1Version version)
     {
