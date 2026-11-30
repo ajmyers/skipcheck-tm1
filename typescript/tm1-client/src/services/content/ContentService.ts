@@ -227,7 +227,7 @@ export class ContentService extends Tm1Service {
     ContentScope.navigation(scope);
     const body: Record<string, unknown> = { "Target@odata.bind": pathOf(target, "target").toString(), Private: scope === ContentScope.Private };
     if (name != null) body["Name"] = name;
-    return this.session.execute(Tm1Request.post(pathOf(entry, "entry").action(operation.name), body, Entry).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(pathOf(entry, "entry").action(operation.name), body, Entry).requires(operation), options);
   }
 }
 

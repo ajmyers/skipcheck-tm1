@@ -123,7 +123,7 @@ class ServerService(Service):
         12.5.0; on TM1 11, fails with ``Tm1UnsupportedOperationError`` before sending a request."""
         operation = Tm1Operations.METRICS
         path = ODataPath.function_import(_import_name(operation), {})
-        request = Tm1Request.list(path, ODataQuery.of(query, **options), Metric).requires(operation.capability())
+        request = Tm1Request.list(path, ODataQuery.of(query, **options), Metric).requires(operation)
         return await self._session.collect(request)
 
 
@@ -178,7 +178,7 @@ class LogService(Service):
         operation = Tm1Operations.MESSAGE_LOG
         path = ODataPath.function_import(_import_name(operation), {"Reverse": bool(reverse)})
         request = Tm1Request.list(path, ODataQuery.of(query, **options), MessageLogEntry)
-        return await self._session.collect(request.requires(operation.capability()))
+        return await self._session.collect(request.requires(operation))
 
     @endpoint("EntitySet TransactionLogEntries")
     async def transaction_log_entries(self, query: ODataQuery | None = None, **options: Any) -> list[TransactionLogEntry]:
@@ -195,7 +195,7 @@ class LogService(Service):
         parameters = {"Reverse": bool(reverse), "IgnoreStatusMessages": bool(ignore_status_messages)}
         path = ODataPath.function_import(_import_name(operation), parameters)
         request = Tm1Request.list(path, ODataQuery.of(query, **options), TransactionLogEntry)
-        return await self._session.collect(request.requires(operation.capability()))
+        return await self._session.collect(request.requires(operation))
 
     @endpoint("EntitySet AuditLogEntries", "Navigation AuditLogEntry/AuditDetails")
     async def audit_log_entries(self, query: ODataQuery | None = None, **options: Any) -> list[AuditLogEntry]:
@@ -260,7 +260,7 @@ class LogService(Service):
         seconds = 0.0 if _is_zero(_require(every, "every")) else poll_interval(every)
         path = ODataPath.function_import(_import_name(operation), parameters or {})
         request = Tm1Request.get(path, ODataQuery.none(), dict)
-        doc = await self._session.execute(request.requires(operation) if parameters else request.requires(operation.capability()))
+        doc = await self._session.execute(request.requires(operation))
         link = ODataPath.link(str((doc or {}).get("value", "")))
         seen = 0
         while True:

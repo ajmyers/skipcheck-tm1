@@ -81,7 +81,7 @@ public final class EncryptionService {
 			.flatMap(json -> session.execute(Tm1Request
 				.get(ODataPath.functionImport(importName(operation), Map.of("Settings", SETTINGS)),
 						ODataQuery.none().alias(SETTINGS, json), EncryptionAtRestValidationReport.class)
-				.requires(operation.capability())));
+				.requires(operation)));
 	}
 
 	/**
@@ -196,8 +196,8 @@ public final class EncryptionService {
 	}
 
 	private Mono<Void> call(Tm1Operation operation, Map<String, ?> parameters) {
-		return session.execute(Tm1Request.post(ODataPath.of(importName(operation)), parameters, Void.class)
-			.requires(operation.capability()));
+		return session
+			.execute(Tm1Request.post(ODataPath.of(importName(operation)), parameters, Void.class).requires(operation));
 	}
 
 	private static String importName(Tm1Operation operation) {

@@ -151,5 +151,5 @@ function action(operation: Tm1Operation, name: string): Tm1Request<void>;
 function action<T>(operation: Tm1Operation, name: string, body: Record<string, unknown>, type: Tm1Model<T>): Tm1Request<T>;
 function action<T>(operation: Tm1Operation, name: string, body: Record<string, unknown> = {}, type?: Tm1Model<T>): Tm1Request<T> | Tm1Request<void> {
   const path = dimensionPath(name).action(operation.name);
-  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation.capability());
+  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation);
 }

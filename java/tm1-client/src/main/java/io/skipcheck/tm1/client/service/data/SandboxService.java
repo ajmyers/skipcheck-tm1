@@ -204,8 +204,7 @@ public final class SandboxService {
 	}
 
 	private static Tm1Request<Void> action(Tm1Operation operation, String name, Map<String, ?> body) {
-		return Tm1Request.post(sandbox(name).action(operation.name()), body, Void.class)
-			.requires(operation.capability());
+		return Tm1Request.post(sandbox(name).action(operation.name()), body, Void.class).requires(operation);
 	}
 
 }

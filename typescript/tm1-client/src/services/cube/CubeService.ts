@@ -143,7 +143,7 @@ export class CubeService extends Tm1Service {
   /** `tm1.DimensionsStorageOrder()`: the dimensions in the order TM1 stores the cube's cells. */
   dimensionsStorageOrder(name: string, query?: ODataQuery | null, options?: Tm1CallOptions): Tm1Stream<Dimension> {
     const operation = Tm1Operations.CubeDimensionsStorageOrder;
-    return this.session.stream(Tm1Request.list(cubePath(name).function(operation.name), query, Dimension).requires(operation.capability()), options);
+    return this.session.stream(Tm1Request.list(cubePath(name).function(operation.name), query, Dimension).requires(operation), options);
   }
 
   /** `tm1.ReorderDimensions`: changes the order TM1 stores the cube's cells in, and returns the
@@ -211,7 +211,7 @@ export class CubeService extends Tm1Service {
   checkRules(name: string, rules?: string | null, options?: Tm1CallOptions): Tm1Stream<RuleSyntaxError> {
     const operation = Tm1Operations.CubeCheckRules;
     const body = rules == null ? {} : { Rules: rules };
-    return this.session.stream(Tm1Request.postList(cubePath(name).action(operation.name), body, RuleSyntaxError).requires(operation.capability()), options);
+    return this.session.stream(Tm1Request.postList(cubePath(name).action(operation.name), body, RuleSyntaxError).requires(operation), options);
   }
 
   /** `tm1.TraceCellCalculation`: how a cell's value is calculated, component by component; `tuple`
@@ -293,5 +293,5 @@ function action(operation: Tm1Operation, name: string): Tm1Request<void>;
 function action<T>(operation: Tm1Operation, name: string, body: Record<string, unknown>, type: Tm1Model<T>): Tm1Request<T>;
 function action<T>(operation: Tm1Operation, name: string, body: Record<string, unknown> = {}, type?: Tm1Model<T>): Tm1Request<T> | Tm1Request<void> {
   const path = cubePath(name).action(operation.name);
-  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation.capability());
+  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation);
 }

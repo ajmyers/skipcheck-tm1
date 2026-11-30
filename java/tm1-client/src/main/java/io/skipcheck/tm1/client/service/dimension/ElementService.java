@@ -319,7 +319,7 @@ public final class ElementService {
 	private static Tm1Request<Void> action(Tm1Operation operation, String dimension, String hierarchy, String element,
 			Map<String, ?> body) {
 		return Tm1Request.post(element(dimension, hierarchy, element).action(operation.name()), body, Void.class)
-			.requires(operation.capability());
+			.requires(operation);
 	}
 
 }

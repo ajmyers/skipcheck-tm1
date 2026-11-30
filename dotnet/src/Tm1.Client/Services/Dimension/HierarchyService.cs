@@ -128,7 +128,7 @@ public sealed class HierarchyService : Tm1Service
     {
         var operation = Tm1Operations.HierarchyRootMembers;
         return Session.StreamAsync(
-            Tm1Request.List<Member>(HierarchyPath(dimension, hierarchy).Function(operation.Name), query).Requires(operation.Capability()),
+            Tm1Request.List<Member>(HierarchyPath(dimension, hierarchy).Function(operation.Name), query).Requires(operation),
             cancellationToken
         );
     }
@@ -210,8 +210,8 @@ public sealed class HierarchyService : Tm1Service
         HierarchyPath(dimension, hierarchy).Nav("Elements").Key(Require(element, nameof(element)));
 
     private static Tm1Request<T> Action<T>(Tm1Operation operation, string dimension, string hierarchy, Dictionary<string, object?> body) =>
-        Tm1Request.Post<T>(HierarchyPath(dimension, hierarchy).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post<T>(HierarchyPath(dimension, hierarchy).Action(operation.Name), body).Requires(operation);
 
     private static Tm1Request<NoContent> VoidAction(Tm1Operation operation, string dimension, string hierarchy, Dictionary<string, object?> body) =>
-        Tm1Request.Post(HierarchyPath(dimension, hierarchy).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post(HierarchyPath(dimension, hierarchy).Action(operation.Name), body).Requires(operation);
 }

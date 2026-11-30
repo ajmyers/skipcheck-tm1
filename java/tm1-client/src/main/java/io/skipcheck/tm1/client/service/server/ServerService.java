@@ -176,7 +176,7 @@ public final class ServerService {
 				Tm1Request
 					.list(ODataPath.functionImport(Objects.requireNonNull(operation.importName(), operation.name()),
 							Map.of()), query, Metric.class)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 }

@@ -104,7 +104,7 @@ export class UserService extends Tm1Service {
   /** `tm1.Disconnect`: closes every session the user has. Needs schema 10.2.2.6. */
   disconnect(name: string, options?: Tm1CallOptions): Promise<void> {
     const operation = Tm1Operations.UserDisconnect;
-    return this.session.execute(Tm1Request.post(userPath(name).action(operation.name), {}).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(userPath(name).action(operation.name), {}).requires(operation), options);
   }
 }
 

@@ -221,7 +221,7 @@ class ContentService(Service):
         if name is not None:
             body["Name"] = name
         request = Tm1Request.post(_path(entry).action(operation.name), body, Entry)
-        return await self._session.execute(request.requires(operation.capability()))
+        return await self._session.execute(request.requires(operation))
 
 
 def _scope(scope: Any) -> ContentScope:

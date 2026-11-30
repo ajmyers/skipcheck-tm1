@@ -112,8 +112,8 @@ public final class SessionService {
 	@Tm1Endpoint("Action Session/Close")
 	public Mono<Void> close(long id) {
 		Tm1Operation operation = Tm1Operations.SESSION_CLOSE;
-		return session.execute(Tm1Request.post(SESSIONS.key(id).action(operation.name()), Map.of(), Void.class)
-			.requires(operation.capability()));
+		return session.execute(
+				Tm1Request.post(SESSIONS.key(id).action(operation.name()), Map.of(), Void.class).requires(operation));
 	}
 
 }

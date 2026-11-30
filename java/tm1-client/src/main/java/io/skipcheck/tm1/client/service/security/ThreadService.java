@@ -89,8 +89,8 @@ public final class ThreadService {
 	@Tm1Endpoint("Action Thread/CancelOperation")
 	public Mono<Void> cancel(long id) {
 		Tm1Operation operation = Tm1Operations.THREAD_CANCEL_OPERATION;
-		return session.execute(Tm1Request.post(THREADS.key(id).action(operation.name()), Map.of(), Void.class)
-			.requires(operation.capability()));
+		return session.execute(
+				Tm1Request.post(THREADS.key(id).action(operation.name()), Map.of(), Void.class).requires(operation));
 	}
 
 }

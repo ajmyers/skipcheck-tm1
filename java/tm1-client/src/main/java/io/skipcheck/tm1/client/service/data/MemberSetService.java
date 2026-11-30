@@ -64,7 +64,7 @@ public final class MemberSetService {
 			.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
 					Map.of("MDX", Objects.requireNonNull(mdx, "mdx")), CellsetAxis.class)
 			.withQuery(query)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**

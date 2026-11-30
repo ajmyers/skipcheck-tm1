@@ -309,6 +309,11 @@ public sealed class Tm1Session : IAsyncDisposable
         {
             return request;
         }
+        // Most servers define every parameter: then there's nothing to check, and the body needn't be read
+        if (operation.Parameters.All(parameter => capabilities.SupportsParameter(request.Requirement!, parameter.Name)))
+        {
+            return request;
+        }
         if (operation.Kind == Tm1Operation.OperationKind.Function)
         {
             CheckFunctionParameters(capabilities, request.Requirement!, operation, request.Path.ToString(), _connection.Root);

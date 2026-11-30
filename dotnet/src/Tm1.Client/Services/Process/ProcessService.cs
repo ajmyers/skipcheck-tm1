@@ -97,7 +97,7 @@ public sealed class ProcessService : Tm1Service
     {
         var operation = Tm1Operations.ProcessCompile;
         var request = Tm1Request.PostList<ProcessSyntaxError>(ProcessPath(name).Action(operation.Name), new Dictionary<string, object?>());
-        return Session.StreamAsync(request.Requires(operation.Capability()), cancellationToken);
+        return Session.StreamAsync(request.Requires(operation), cancellationToken);
     }
 
     /// <summary><c>CompileProcess</c>: compiles a process definition that needn't be saved, such as one
@@ -107,7 +107,7 @@ public sealed class ProcessService : Tm1Service
     {
         var operation = Tm1Operations.CompileProcess;
         var body = new Dictionary<string, object?> { ["Process"] = Require(definition, nameof(definition)) };
-        return Session.StreamAsync(Tm1Request.PostList<ProcessSyntaxError>(Root(operation), body).Requires(operation.Capability()), cancellationToken);
+        return Session.StreamAsync(Tm1Request.PostList<ProcessSyntaxError>(Root(operation), body).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>tm1.ExecuteWithReturn</c>: runs a process and says how it ended
@@ -128,7 +128,7 @@ public sealed class ProcessService : Tm1Service
     {
         var operation = Tm1Operations.ProcessExecuteWithReturn;
         var request = Tm1Request.Post<ProcessExecuteResult>(ProcessPath(name).Action(operation.Name), ProcessFormats.WithParameters(new(), parameters));
-        return Session.ExecuteAsync(request.WithQuery(query).Requires(operation.Capability()), cancellationToken);
+        return Session.ExecuteAsync(request.WithQuery(query).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>ExecuteProcessWithReturn</c>: runs a process definition that needn't be saved, and
@@ -144,10 +144,7 @@ public sealed class ProcessService : Tm1Service
     {
         var operation = Tm1Operations.ExecuteProcessWithReturn;
         var body = ProcessFormats.WithParameters(new() { ["Process"] = Require(definition, nameof(definition)) }, parameters);
-        return Session.ExecuteAsync(
-            Tm1Request.Post<ProcessExecuteResult>(Root(operation), body).WithQuery(query).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.ExecuteAsync(Tm1Request.Post<ProcessExecuteResult>(Root(operation), body).WithQuery(query).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>tm1.Execute</c>: runs a process, without saying how it ended. Deprecated in TM1

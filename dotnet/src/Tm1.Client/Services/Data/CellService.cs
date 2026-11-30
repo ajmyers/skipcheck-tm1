@@ -79,5 +79,5 @@ public sealed class CellService : Tm1Service
         );
 
     private static Tm1Request<NoContent> Action(Tm1Operation operation, string cube, Dictionary<string, object?> body) =>
-        Tm1Request.Post(ODataPath.Of("Cubes").Key(Require(cube, nameof(cube))).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post(ODataPath.Of("Cubes").Key(Require(cube, nameof(cube))).Action(operation.Name), body).Requires(operation);
 }

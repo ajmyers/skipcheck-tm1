@@ -71,7 +71,7 @@ export class LogService extends Tm1Service {
   messageLog(reverse: boolean, query?: ODataQuery | null, options?: Tm1CallOptions): Tm1Stream<MessageLogEntry> {
     const operation = Tm1Operations.MessageLog;
     const path = ODataPath.functionImport(importName(operation), { Reverse: required(reverse, "reverse") });
-    return this.session.stream(Tm1Request.list(path, query, MessageLogEntry).requires(operation.capability()), options);
+    return this.session.stream(Tm1Request.list(path, query, MessageLogEntry).requires(operation), options);
   }
 
   /** `GET TransactionLogEntries`, streamed. Besides cell changes, the log holds status lines (such as
@@ -89,7 +89,7 @@ export class LogService extends Tm1Service {
       ["IgnoreStatusMessages", required(ignoreStatusMessages, "ignoreStatusMessages")],
     ]);
     return this.session.stream(
-      Tm1Request.list(ODataPath.functionImport(importName(operation), parameters), query, TransactionLogEntry).requires(operation.capability()),
+      Tm1Request.list(ODataPath.functionImport(importName(operation), parameters), query, TransactionLogEntry).requires(operation),
       options,
     );
   }
@@ -162,7 +162,7 @@ export class LogService extends Tm1Service {
     const session = this.session;
     return Tm1Stream.from(async function* () {
       const base = Tm1Request.get(ODataPath.functionImport(importName(operation), parameters ?? {}), ODataQuery.none(), Json);
-      const request = parameters && parameters.size > 0 ? base.requires(operation) : base.requires(operation.capability());
+      const request = parameters && parameters.size > 0 ? base.requires(operation) : base.requires(operation);
       const answer = (await session.execute(request, options)) as { value?: unknown } | undefined;
       const link = ODataPath.link(typeof answer?.value === "string" ? answer.value : "");
       let seen = 0;

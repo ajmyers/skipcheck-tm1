@@ -133,10 +133,7 @@ export class HierarchyService extends Tm1Service {
   /** `tm1.RootMembers()`: the members with no parent, streamed. Needs schema 11.4.7. */
   rootMembers(dimension: string, hierarchy: string, query?: ODataQuery | null, options?: Tm1CallOptions): Tm1Stream<Member> {
     const operation = Tm1Operations.HierarchyRootMembers;
-    return this.session.stream(
-      Tm1Request.list(hierarchyPath(dimension, hierarchy).function(operation.name), query, Member).requires(operation.capability()),
-      options,
-    );
+    return this.session.stream(Tm1Request.list(hierarchyPath(dimension, hierarchy).function(operation.name), query, Member).requires(operation), options);
   }
 
   /** `tm1.SaveAs`: copies a hierarchy under a new name in the same dimension, failing if one
@@ -213,5 +210,5 @@ function action<T>(
   type?: Tm1Model<T>,
 ): Tm1Request<T> | Tm1Request<void> {
   const path = hierarchyPath(dimension, hierarchy).action(operation.name);
-  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation.capability());
+  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation);
 }

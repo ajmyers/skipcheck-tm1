@@ -98,9 +98,6 @@ public sealed class ServerService : Tm1Service
     public IAsyncEnumerable<Metric> MetricsAsync(ODataQuery? query = null, CancellationToken cancellationToken = default)
     {
         var operation = Tm1Operations.Metrics;
-        return Session.StreamAsync(
-            Tm1Request.List<Metric>(ODataPath.FunctionImport(operation.Import), query).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.StreamAsync(Tm1Request.List<Metric>(ODataPath.FunctionImport(operation.Import), query).Requires(operation), cancellationToken);
     }
 }

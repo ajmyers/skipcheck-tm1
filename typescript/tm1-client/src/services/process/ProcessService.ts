@@ -98,13 +98,13 @@ export class ProcessService extends Tm1Service {
     if (typeof nameOrDefinition === "string") {
       const operation = Tm1Operations.ProcessCompile;
       return this.session.stream(
-        Tm1Request.postList(processPath(nameOrDefinition).action(operation.name), {}, ProcessSyntaxError).requires(operation.capability()),
+        Tm1Request.postList(processPath(nameOrDefinition).action(operation.name), {}, ProcessSyntaxError).requires(operation),
         options,
       );
     }
     const operation = Tm1Operations.CompileProcess;
     return this.session.stream(
-      Tm1Request.postList(root(operation), { Process: required(nameOrDefinition, "definition") }, ProcessSyntaxError).requires(operation.capability()),
+      Tm1Request.postList(root(operation), { Process: required(nameOrDefinition, "definition") }, ProcessSyntaxError).requires(operation),
       options,
     );
   }
@@ -131,11 +131,11 @@ export class ProcessService extends Tm1Service {
     if (typeof nameOrDefinition === "string") {
       const operation = Tm1Operations.ProcessExecuteWithReturn;
       const request = Tm1Request.post(processPath(nameOrDefinition).action(operation.name), withParameters({}, parameters), ProcessExecuteResult);
-      return this.session.execute(request.withQuery(query).requires(operation.capability()), options);
+      return this.session.execute(request.withQuery(query).requires(operation), options);
     }
     const operation = Tm1Operations.ExecuteProcessWithReturn;
     const body = withParameters({ Process: required(nameOrDefinition, "definition") }, parameters);
-    return this.session.execute(Tm1Request.post(root(operation), body, ProcessExecuteResult).withQuery(query).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(root(operation), body, ProcessExecuteResult).withQuery(query).requires(operation), options);
   }
 
   /** `tm1.Execute`: runs a process, without saying how it ended.

@@ -266,6 +266,9 @@ export class Tm1Session implements AsyncDisposable {
     const capabilities = await this.check(request.requirement(), options);
     const operation = request.operation();
     if (!capabilities || !operation) return request;
+    // Most servers define every parameter: then there's nothing to check, and the body needn't be read
+    const needed = request.requirement()!;
+    if (operation.parameters.every((parameter) => capabilities.supportsParameter(needed, parameter.name))) return request;
     if (operation.kind === "Function") {
       checkFunctionParameters(capabilities, request.requirement()!, operation, request.path.toString(), this.connection.root);
       return request;

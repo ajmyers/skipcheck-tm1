@@ -85,7 +85,7 @@ public final class CellsetService {
 			.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
 					Map.of("MDX", Objects.requireNonNull(mdx, "mdx")), Cellset.class)
 			.withQuery(query)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -120,11 +120,11 @@ public final class CellsetService {
 	@Tm1Endpoint("ActionImport ExecuteMDXStatement")
 	public Mono<Void> executeStatement(String mdx) {
 		Tm1Operation operation = Tm1Operations.EXECUTE_MDX_STATEMENT;
-		return session
-			.execute(Tm1Request
-				.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
-						Map.of("MDX", Objects.requireNonNull(mdx, "mdx")), Void.class)
-				.requires(operation.capability()));
+		return session.execute(
+				Tm1Request
+					.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
+							Map.of("MDX", Objects.requireNonNull(mdx, "mdx")), Void.class)
+					.requires(operation));
 	}
 
 	/**
@@ -318,7 +318,7 @@ public final class CellsetService {
 		range.put("Begin", begin);
 		range.put("End", end);
 		return session.stream(Tm1Request.list(cellset(id).function(operation.name(), range), query, CellsetCell.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -390,7 +390,7 @@ public final class CellsetService {
 
 	private static <T> Tm1Request<T> cellsetAction(Tm1Operation operation, String id, Map<String, ?> body,
 			Class<T> type) {
-		return Tm1Request.post(cellset(id).action(operation.name()), body, type).requires(operation.capability());
+		return Tm1Request.post(cellset(id).action(operation.name()), body, type).requires(operation);
 	}
 
 	/**

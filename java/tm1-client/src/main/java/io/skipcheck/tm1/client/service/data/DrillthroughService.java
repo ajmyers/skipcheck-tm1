@@ -101,7 +101,7 @@ public final class DrillthroughService {
 		return session.execute(Tm1Request
 			.post(script(cellset, ordinal, drillthrough).action(operation.name()), Map.of(), Cellset.class)
 			.withQuery(query)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -117,7 +117,7 @@ public final class DrillthroughService {
 		Tm1Operation operation = Tm1Operations.RELATIONAL_DRILLTHROUGH_EXECUTE;
 		return session.stream(Tm1Request
 			.postList(script(cellset, ordinal, drillthrough).action(operation.name()), Map.of(), JsonNode.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -133,7 +133,7 @@ public final class DrillthroughService {
 		Tm1Operation operation = Tm1Operations.RELATIONAL_DRILLTHROUGH_EXECUTE_WITH_ROWSET;
 		return session.execute(
 				Tm1Request.post(script(cellset, ordinal, drillthrough).action(operation.name()), Map.of(), Rowset.class)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 	/**
@@ -151,7 +151,7 @@ public final class DrillthroughService {
 		Tm1Operation operation = Tm1Operations.EXECUTE_CUBE_DRILLTHROUGH;
 		return session.execute(Tm1Request.post(root(operation), processBody(process, parameters), Cellset.class)
 			.withQuery(query)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -165,7 +165,7 @@ public final class DrillthroughService {
 	public Flux<JsonNode> executeRelationalProcess(String process, List<ProcessParameterPatch> parameters) {
 		Tm1Operation operation = Tm1Operations.EXECUTE_RELATIONAL_DRILLTHROUGH;
 		return session.stream(Tm1Request.postList(root(operation), processBody(process, parameters), JsonNode.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -178,8 +178,8 @@ public final class DrillthroughService {
 	@Tm1Endpoint("ActionImport ExecuteRelationalDrillthroughWithRowset")
 	public Mono<Rowset> executeRelationalProcessWithRowset(String process, List<ProcessParameterPatch> parameters) {
 		Tm1Operation operation = Tm1Operations.EXECUTE_RELATIONAL_DRILLTHROUGH_WITH_ROWSET;
-		return session.execute(Tm1Request.post(root(operation), processBody(process, parameters), Rowset.class)
-			.requires(operation.capability()));
+		return session.execute(
+				Tm1Request.post(root(operation), processBody(process, parameters), Rowset.class).requires(operation));
 	}
 
 	/**

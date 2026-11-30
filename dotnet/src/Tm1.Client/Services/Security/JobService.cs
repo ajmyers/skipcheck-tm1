@@ -59,7 +59,7 @@ public sealed class JobService : Tm1Service
     {
         var operation = Tm1Operations.JobCancel;
         return Session.ExecuteAsync(
-            Tm1Request.Post(JobPath(id).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation.Capability()),
+            Tm1Request.Post(JobPath(id).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation),
             cancellationToken
         );
     }

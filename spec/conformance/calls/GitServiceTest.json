@@ -6,6 +6,78 @@
 	},
 	"cases" : [
 		{
+			"id" : "GitServiceTest#aGitConfigurationIsRefusedOnTm1V12#1",
+			"service" : "git",
+			"method" : "init",
+			"params" : [
+				"url",
+				"deployment",
+				"credentials",
+				"force",
+				"config"
+			],
+			"args" : [
+				"git://git.example.com/model.git",
+				null,
+				{
+					"$type" : "GitCredentials",
+					"factory" : "none",
+					"args" : [ ]
+				},
+				false,
+				{
+					"$patch" : "GitConfigurationPatch",
+					"json" : {
+						"core.autocrlf" : "false"
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
+			"id" : "GitServiceTest#aGitConfigurationIsRefusedOnTm1V12#2",
+			"service" : "git",
+			"method" : "deploy",
+			"params" : [
+				"url",
+				"branch",
+				"deployment",
+				"credentials",
+				"force",
+				"config"
+			],
+			"args" : [
+				"git://git.example.com/model.git",
+				"main",
+				null,
+				{
+					"$type" : "GitCredentials",
+					"factory" : "none",
+					"args" : [ ]
+				},
+				false,
+				{
+					"$patch" : "GitConfigurationPatch",
+					"json" : {
+						"core.autocrlf" : "false"
+					}
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [ ],
+			"error" : {
+				"exception" : "Tm1UnsupportedOperationException",
+				"category" : "unsupported"
+			}
+		},
+		{
 			"id" : "GitServiceTest#aPlanWithoutAnIdCantBeExecuted#1",
 			"service" : "git",
 			"method" : "execute",
@@ -26,6 +98,147 @@
 				"exception" : "NullPointerException",
 				"category" : "argument"
 			}
+		},
+		{
+			"id" : "GitServiceTest#anEmptyGitConfigurationIsLeftOutOnTm1V12#1",
+			"service" : "git",
+			"method" : "init",
+			"params" : [
+				"url",
+				"deployment",
+				"credentials",
+				"force",
+				"config"
+			],
+			"args" : [
+				"git://git.example.com/model.git",
+				null,
+				{
+					"$type" : "GitCredentials",
+					"factory" : "none",
+					"args" : [ ]
+				},
+				false,
+				{
+					"$patch" : "GitConfigurationPatch",
+					"json" : { }
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "GitInit",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"URL" : "git://git.example.com/model.git",
+							"Force" : false
+						}
+					},
+					"response" : {
+						"status" : 200,
+						"headers" : {
+							"content-type" : "application/json"
+						},
+						"json" : {
+							"URL" : "git://git.example.com/model.git",
+							"Deployment" : "dev",
+							"DeployedCommit" : {
+								"ID" : "c1",
+								"Summary" : "First",
+								"Author" : "Ada"
+							},
+							"Remote" : {
+								"Connected" : true,
+								"Branches" : [
+									"main"
+								],
+								"Tags" : [ ]
+							}
+						}
+					}
+				}
+			],
+			"result" : {
+				"$model" : "Git",
+				"json" : {
+					"URL" : "git://git.example.com/model.git",
+					"Deployment" : "dev",
+					"DeployedCommit" : {
+						"ID" : "c1",
+						"Summary" : "First",
+						"Author" : "Ada"
+					},
+					"Remote" : {
+						"Connected" : true,
+						"Branches" : [
+							"main"
+						],
+						"Tags" : [ ]
+					}
+				}
+			}
+		},
+		{
+			"id" : "GitServiceTest#anEmptyGitConfigurationIsLeftOutOnTm1V12#2",
+			"service" : "git",
+			"method" : "deploy",
+			"params" : [
+				"url",
+				"branch",
+				"deployment",
+				"credentials",
+				"force",
+				"config"
+			],
+			"args" : [
+				"git://git.example.com/model.git",
+				"main",
+				null,
+				{
+					"$type" : "GitCredentials",
+					"factory" : "none",
+					"args" : [ ]
+				},
+				false,
+				{
+					"$patch" : "GitConfigurationPatch",
+					"json" : { }
+				}
+			],
+			"schema" : "12.6.0",
+			"productVersion" : "12.6.7",
+			"exchanges" : [
+				{
+					"request" : {
+						"method" : "POST",
+						"target" : "GitDeploy",
+						"headers" : {
+							"accept" : "application/json",
+							"content-type" : "application/json",
+							"odata-maxversion" : "4.0",
+							"odata-version" : "4.0"
+						},
+						"json" : {
+							"URL" : "git://git.example.com/model.git",
+							"Branch" : "main",
+							"Force" : false
+						}
+					},
+					"response" : {
+						"status" : 204,
+						"headers" : { }
+					}
+				}
+			],
+			"result" : null
 		},
 		{
 			"id" : "GitServiceTest#anExecutedPlanIsGone#1",

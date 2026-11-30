@@ -151,7 +151,7 @@ class CubeService(Service):
         cells. Needs schema 11.4.0."""
         operation = Tm1Operations.CUBE_DIMENSIONS_STORAGE_ORDER
         request = Tm1Request.list(_cube(name).function(operation.name, {}), ODataQuery.of(query, **options), Dimension)
-        return await self._session.collect(request.requires(operation.capability()))
+        return await self._session.collect(request.requires(operation))
 
     @endpoint("Action Cube/ReorderDimensions")
     async def reorder_dimensions(self, name: str, dimensions: Sequence[str]) -> float:
@@ -218,7 +218,7 @@ class CubeService(Service):
         operation = Tm1Operations.CUBE_CHECK_RULES
         body = {} if rules is None else {"Rules": rules}
         request = Tm1Request.post_list(_cube(name).action(operation.name), body, RuleSyntaxError)
-        return await self._session.collect(request.requires(operation.capability()))
+        return await self._session.collect(request.requires(operation))
 
     @endpoint("Action Cube/TraceCellCalculation", "Navigation CalculationComponent/Cube", "Navigation CalculationComponent/Tuple")
     async def trace_cell_calculation(
@@ -273,7 +273,7 @@ def _cube(name: str) -> ODataPath:
 
 
 def _action(operation: Tm1Operation, name: str, body: Mapping[str, Any], type: Any) -> Tm1Request[Any]:
-    return Tm1Request.post(_cube(name).action(operation.name), dict(body), type).requires(operation.capability())
+    return Tm1Request.post(_cube(name).action(operation.name), dict(body), type).requires(operation)
 
 
 class ViewService(Service):

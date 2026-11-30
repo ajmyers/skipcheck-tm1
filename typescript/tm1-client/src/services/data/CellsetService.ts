@@ -100,7 +100,7 @@ export class CellsetService extends Tm1Service {
       return this.session.execute(
         Tm1Request.post(ODataPath.of(operation.importName!), { MDX: required(mdx, "mdx") }, Cellset)
           .withQuery(contextOrQuery)
-          .requires(operation.capability()),
+          .requires(operation),
         queryOrOptions as Tm1CallOptions | undefined,
       );
     }
@@ -118,7 +118,7 @@ export class CellsetService extends Tm1Service {
    * error (code 501). */
   executeStatement(mdx: string, options?: Tm1CallOptions): Promise<void> {
     const operation = Tm1Operations.ExecuteMdxStatement;
-    return this.session.execute(Tm1Request.post(ODataPath.of(operation.importName!), { MDX: required(mdx, "mdx") }).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(ODataPath.of(operation.importName!), { MDX: required(mdx, "mdx") }).requires(operation), options);
   }
 
   /** `tm1.Execute` on a native or MDX view: its cellset, left on the server until {@link delete}. */
@@ -225,7 +225,7 @@ export class CellsetService extends Tm1Service {
       ["Begin", required(begin, "begin")],
       ["End", required(end, "end")],
     ]);
-    return this.session.stream(Tm1Request.list(cellset(id).function(operation.name, range), query, CellsetCell).requires(operation.capability()), options);
+    return this.session.stream(Tm1Request.list(cellset(id).function(operation.name, range), query, CellsetCell).requires(operation), options);
   }
 
   /** `tm1.Update`: writes one value to a cell of the cellset, by ordinal; null clears the cell. The
@@ -388,5 +388,5 @@ function cellsetAction(operation: Tm1Operation, id: string, body: Record<string,
 function cellsetAction<T>(operation: Tm1Operation, id: string, body: Record<string, unknown>, type: Tm1Model<T>): Tm1Request<T>;
 function cellsetAction<T>(operation: Tm1Operation, id: string, body: Record<string, unknown>, type?: Tm1Model<T>): Tm1Request<T> | Tm1Request<void> {
   const path = cellset(id).action(operation.name);
-  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation.capability());
+  return (type ? Tm1Request.post(path, body, type) : Tm1Request.post(path, body)).requires(operation);
 }

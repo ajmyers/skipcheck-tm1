@@ -83,7 +83,7 @@ export class JobService {
   /** `tm1.Cancel`: asks the job to stop what it's doing. Needs schema 12.2.0. */
   cancel(id: string, options?: Tm1CallOptions): Promise<void> {
     const operation = Tm1Operations.JobCancel;
-    return this.#session.execute(Tm1Request.post(jobPath(id).action(operation.name), {}).requires(operation.capability()), options);
+    return this.#session.execute(Tm1Request.post(jobPath(id).action(operation.name), {}).requires(operation), options);
   }
 }
 

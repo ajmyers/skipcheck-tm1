@@ -78,7 +78,9 @@ public sealed class GitService : Tm1Service
     /// <summary><c>GitInit</c>: ties the model to the repository at <paramref name="url"/>, as the
     /// deployment <paramref name="deployment"/> (such as <c>dev</c>, or null for none), replacing an
     /// existing tie if <paramref name="force"/>, with <paramref name="config"/> or, if null, TM1's Git
-    /// configuration. Returns the tie: URL, deployment, deployed commit, and the remote's branches and tags.</summary>
+    /// configuration (TM1 12 takes none: there a non-empty one fails with
+    /// <see cref="Errors.Tm1UnsupportedOperationException"/> without calling the server, and an empty one is
+    /// left out). Returns the tie: URL, deployment, deployed commit, and the remote's branches and tags.</summary>
     [Tm1Endpoint("ActionImport GitInit")]
     public Task<Git> InitAsync(
         string url,
@@ -94,7 +96,7 @@ public sealed class GitService : Tm1Service
         GitCredentials.Put(parameters, "Deployment", deployment);
         parameters["Force"] = force;
         GitCredentials.Put(parameters, "Config", config);
-        return Call<Git>(Tm1Operations.GitInit, parameters, cancellationToken);
+        return Session.ExecuteAsync(WithConfig(Request<Git>(Tm1Operations.GitInit, parameters)), cancellationToken);
     }
 
     /// <summary><c>GitUninit</c>: unties the model from its repository, even with a plan waiting if
@@ -103,7 +105,7 @@ public sealed class GitService : Tm1Service
     public Task UninitAsync(bool force, CancellationToken cancellationToken = default)
     {
         var operation = Tm1Operations.GitUninit;
-        var request = Tm1Request.Post(ImportPath(operation), new Dictionary<string, object?> { ["Force"] = force }).Requires(operation.Capability());
+        var request = Tm1Request.Post(ImportPath(operation), new Dictionary<string, object?> { ["Force"] = force }).Requires(operation);
         return Session.ExecuteAsync(request, cancellationToken);
     }
 
@@ -186,7 +188,7 @@ public sealed class GitService : Tm1Service
         parameters["Force"] = force;
         GitCredentials.Put(parameters, "Config", config);
         var operation = Tm1Operations.GitDeploy;
-        return Session.ExecuteAsync(Tm1Request.Post(ImportPath(operation), parameters).Requires(operation.Capability()), cancellationToken);
+        return Session.ExecuteAsync(WithConfig(Tm1Request.Post(ImportPath(operation), parameters).Requires(operation)), cancellationToken);
     }
 
     /// <summary><c>GET GitPlans</c>, streamed: this session's plans not yet executed, each a
@@ -228,12 +230,19 @@ public sealed class GitService : Tm1Service
             GitPullPlan => (Tm1Operations.GitPullPlanExecute, "tm1.GitPullPlan"),
             _ => throw new ArgumentException("Not a push or pull plan: " + id, nameof(plan)),
         };
-        var request = Tm1Request.Post(Plans.Key(id).Cast(cast).Action(operation.Name), null).Requires(operation.Capability());
+        var request = Tm1Request.Post(Plans.Key(id).Cast(cast).Action(operation.Name), null).Requires(operation);
         return Session.ExecuteAsync(request, cancellationToken);
     }
 
     private Task<T> Call<T>(Tm1Operation operation, Dictionary<string, object?> parameters, CancellationToken cancellationToken) =>
-        Session.ExecuteAsync(Tm1Request.Post<T>(ImportPath(operation), parameters).Requires(operation.Capability()), cancellationToken);
+        Session.ExecuteAsync(Request<T>(operation, parameters), cancellationToken);
+
+    private static Tm1Request<T> Request<T>(Tm1Operation operation, Dictionary<string, object?> parameters) =>
+        Tm1Request.Post<T>(ImportPath(operation), parameters).Requires(operation);
+
+    // An empty Config asks for TM1's own configuration, as leaving it out does (11.8.03500.6 answers
+    // both alike), so on TM1 12, whose GitInit and GitDeploy have no Config, it's left out rather than refused
+    private static Tm1Request<T> WithConfig<T>(Tm1Request<T> request) => request.WithParameterDefault("Config", new Dictionary<string, object?>());
 
     private static ODataPath ImportPath(Tm1Operation operation) => ODataPath.Of(operation.ImportName ?? throw new InvalidOperationException(operation.Name));
 }

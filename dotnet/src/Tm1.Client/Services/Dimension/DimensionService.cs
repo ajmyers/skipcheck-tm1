@@ -164,8 +164,8 @@ public sealed class DimensionService : Tm1Service
     private static ODataPath DimensionPath(string name) => Dimensions.Key(Require(name, nameof(name)));
 
     private static Tm1Request<NoContent> Action(Tm1Operation operation, string name) =>
-        Tm1Request.Post(DimensionPath(name).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation.Capability());
+        Tm1Request.Post(DimensionPath(name).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation);
 
     private static Tm1Request<T> Action<T>(Tm1Operation operation, string name, Dictionary<string, object?> body) =>
-        Tm1Request.Post<T>(DimensionPath(name).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post<T>(DimensionPath(name).Action(operation.Name), body).Requires(operation);
 }

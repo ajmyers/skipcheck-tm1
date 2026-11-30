@@ -48,7 +48,7 @@ public final class OidcKeyService {
 		Tm1Operation operation = Tm1Operations.GET_OIDC_KEYS;
 		return session.stream(Tm1Request
 			.list(ODataPath.functionImport(importName(operation), Map.of()), ODataQuery.none(), String.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -66,7 +66,7 @@ public final class OidcKeyService {
 		Tm1Operation operation = Tm1Operations.REMOVE_OIDC_KEY_FROM_CACHE;
 		return session.execute(
 				Tm1Request.post(ODataPath.of(importName(operation)), Map.of("KeyId", List.copyOf(keyIds)), Void.class)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 	private static String importName(Tm1Operation operation) {

@@ -58,7 +58,7 @@ public sealed class LogService : Tm1Service
     {
         var operation = Tm1Operations.MessageLog;
         var path = ODataPath.FunctionImport(operation.Import, new Dictionary<string, object?> { ["Reverse"] = reverse });
-        return Session.StreamAsync(Tm1Request.List<MessageLogEntry>(path, query).Requires(operation.Capability()), cancellationToken);
+        return Session.StreamAsync(Tm1Request.List<MessageLogEntry>(path, query).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>GET TransactionLogEntries</c>, streamed. Besides cell changes, the log holds status
@@ -79,7 +79,7 @@ public sealed class LogService : Tm1Service
         var operation = Tm1Operations.TransactionLog;
         var parameters = new Dictionary<string, object?> { ["Reverse"] = reverse, ["IgnoreStatusMessages"] = ignoreStatusMessages };
         var path = ODataPath.FunctionImport(operation.Import, parameters);
-        return Session.StreamAsync(Tm1Request.List<TransactionLogEntry>(path, query).Requires(operation.Capability()), cancellationToken);
+        return Session.StreamAsync(Tm1Request.List<TransactionLogEntry>(path, query).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>GET AuditLogEntries</c>, streamed; empty unless the audit log is on. Expand
@@ -165,7 +165,7 @@ public sealed class LogService : Tm1Service
     {
         var path = parameters is { Count: > 0 } ? ODataPath.FunctionImport(operation.Import, parameters) : ODataPath.FunctionImport(operation.Import);
         var baseRequest = Tm1Request.Get<JsonElement>(path, null);
-        var request = parameters is { Count: > 0 } ? baseRequest.Requires(operation) : baseRequest.Requires(operation.Capability());
+        var request = parameters is { Count: > 0 } ? baseRequest.Requires(operation) : baseRequest.Requires(operation);
         var answer = await Session.ExecuteAsync(request, cancellationToken).ConfigureAwait(false);
         var link = ODataPath.Link(
             answer.TryGetProperty("value", out var value) && value.GetString() is { } delta

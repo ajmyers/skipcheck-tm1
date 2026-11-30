@@ -31,7 +31,7 @@ export class OidcKeyService extends Tm1Service {
   keys(options?: Tm1CallOptions): Tm1Stream<string> {
     const operation = Tm1Operations.GetOidcKeys;
     return this.session.stream(
-      Tm1Request.list(ODataPath.functionImport(importName(operation), {}), ODataQuery.none(), Primitive.string).requires(operation.capability()),
+      Tm1Request.list(ODataPath.functionImport(importName(operation), {}), ODataQuery.none(), Primitive.string).requires(operation),
       options,
     );
   }
@@ -42,7 +42,7 @@ export class OidcKeyService extends Tm1Service {
   remove(keyIds: readonly string[], options?: Tm1CallOptions): Promise<void> {
     const operation = Tm1Operations.RemoveOidcKeyFromCache;
     const body = { KeyId: [...required(keyIds, "keyIds")].map((k) => required(k, "keyId")) };
-    return this.session.execute(Tm1Request.post(ODataPath.of(importName(operation)), body).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(ODataPath.of(importName(operation)), body).requires(operation), options);
   }
 }
 

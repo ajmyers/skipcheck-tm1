@@ -374,8 +374,8 @@ public final class ContentService {
 		if (name != null) {
 			body.put("Name", name);
 		}
-		return session.execute(Tm1Request.post(entry.path().action(operation.name()), body, Entry.class)
-			.requires(operation.capability()));
+		return session
+			.execute(Tm1Request.post(entry.path().action(operation.name()), body, Entry.class).requires(operation));
 	}
 
 }

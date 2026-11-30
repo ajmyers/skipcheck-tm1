@@ -89,7 +89,9 @@ public final class GitService {
 	 * none
 	 * @param credentials how to sign in to the remote
 	 * @param force whether to replace an existing tie
-	 * @param config the Git configuration, or {@code null} for TM1's
+	 * @param config the Git configuration, or {@code null} for TM1's. TM1 12 takes none:
+	 * there a non-empty one fails with {@code Tm1UnsupportedOperationException} without
+	 * calling the server, and an empty one is left out
 	 * @return the tie: URL, deployment, deployed commit, and the remote's branches and
 	 * tags
 	 */
@@ -102,7 +104,7 @@ public final class GitService {
 		GitCredentials.put(parameters, "Deployment", deployment);
 		parameters.put("Force", force);
 		GitCredentials.put(parameters, "Config", config);
-		return call(Tm1Operations.GIT_INIT, parameters, Git.class);
+		return session.execute(withConfig(request(Tm1Operations.GIT_INIT, parameters, Git.class)));
 	}
 
 	/**
@@ -183,7 +185,9 @@ public final class GitService {
 	 * @param deployment the deployment's name, or {@code null} for none
 	 * @param credentials how to sign in to the remote
 	 * @param force whether to deploy over local changes
-	 * @param config the Git configuration, or {@code null} for TM1's
+	 * @param config the Git configuration, or {@code null} for TM1's. TM1 12 takes none:
+	 * there a non-empty one fails with {@code Tm1UnsupportedOperationException} without
+	 * calling the server, and an empty one is left out
 	 * @return completes when it's deployed; {@link #status} then shows the commit
 	 */
 	@Tm1Endpoint("ActionImport GitDeploy")
@@ -196,7 +200,7 @@ public final class GitService {
 		GitCredentials.put(parameters, "Deployment", deployment);
 		parameters.put("Force", force);
 		GitCredentials.put(parameters, "Config", config);
-		return call(Tm1Operations.GIT_DEPLOY, parameters, Void.class);
+		return session.execute(withConfig(request(Tm1Operations.GIT_DEPLOY, parameters, Void.class)));
 	}
 
 	/**
@@ -248,13 +252,26 @@ public final class GitService {
 			return Mono.error(new IllegalArgumentException("Not a push or pull plan: " + plan));
 		}
 		return session.execute(Tm1Request.post(PLANS.key(id).cast(cast).action(operation.name()), null, Void.class)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	private <T> Mono<T> call(Tm1Operation operation, Map<String, ?> parameters, Class<T> type) {
-		return session.execute(Tm1Request
+		return session.execute(request(operation, parameters, type));
+	}
+
+	private static <T> Tm1Request<T> request(Tm1Operation operation, Map<String, ?> parameters, Class<T> type) {
+		return Tm1Request
 			.post(ODataPath.of(Objects.requireNonNull(operation.importName(), operation.name())), parameters, type)
-			.requires(operation.capability()));
+			.requires(operation);
+	}
+
+	/**
+	 * An empty {@code Config} asks for TM1's own configuration, as leaving it out does
+	 * (11.8.03500.6 answers both alike), so on TM1 12, whose {@code GitInit} and
+	 * {@code GitDeploy} have no {@code Config}, it's left out rather than refused.
+	 */
+	private static <T> Tm1Request<T> withConfig(Tm1Request<T> request) {
+		return request.withParameterDefault("Config", Map.of());
 	}
 
 }

@@ -166,7 +166,7 @@ export class AnnotationService extends Tm1Service {
    * attachments and control cubes. It can't be undone. */
   deleteAnnotationArtifacts(options?: Tm1CallOptions): Promise<void> {
     const operation = Tm1Operations.DeleteAnnotationArtifacts;
-    return this.session.execute(Tm1Request.post(ODataPath.of(required(operation.importName, "importName"))).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(ODataPath.of(required(operation.importName, "importName"))).requires(operation), options);
   }
 }
 

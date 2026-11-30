@@ -115,10 +115,7 @@ public sealed class CubeService : Tm1Service
     public IAsyncEnumerable<Dimension> DimensionsStorageOrderAsync(string name, ODataQuery? query = null, CancellationToken cancellationToken = default)
     {
         var operation = Tm1Operations.CubeDimensionsStorageOrder;
-        return Session.StreamAsync(
-            Tm1Request.List<Dimension>(CubePath(name).Function(operation.Name), query).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.StreamAsync(Tm1Request.List<Dimension>(CubePath(name).Function(operation.Name), query).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>tm1.ReorderDimensions</c>: changes the order TM1 stores the cube's cells in, and returns
@@ -193,10 +190,7 @@ public sealed class CubeService : Tm1Service
     {
         var operation = Tm1Operations.CubeCheckRules;
         var body = rules is null ? new Dictionary<string, object?>() : new Dictionary<string, object?> { ["Rules"] = rules };
-        return Session.StreamAsync(
-            Tm1Request.PostList<RuleSyntaxError>(CubePath(name).Action(operation.Name), body).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.StreamAsync(Tm1Request.PostList<RuleSyntaxError>(CubePath(name).Action(operation.Name), body).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>tm1.TraceCellCalculation</c>: how a cell's value is calculated, component by
@@ -333,8 +327,8 @@ public sealed class CubeService : Tm1Service
     private static ODataPath CubePath(string name) => Cubes.Key(Require(name, nameof(name)));
 
     private static Tm1Request<NoContent> Action(Tm1Operation operation, string name) =>
-        Tm1Request.Post(CubePath(name).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation.Capability());
+        Tm1Request.Post(CubePath(name).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation);
 
     private static Tm1Request<T> Action<T>(Tm1Operation operation, string name, Dictionary<string, object?> body) =>
-        Tm1Request.Post<T>(CubePath(name).Action(operation.Name), body).Requires(operation.Capability());
+        Tm1Request.Post<T>(CubePath(name).Action(operation.Name), body).Requires(operation);
 }

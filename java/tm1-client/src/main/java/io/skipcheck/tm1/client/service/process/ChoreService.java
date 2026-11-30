@@ -225,7 +225,7 @@ public final class ChoreService {
 		Tm1Operation operation = Tm1Operations.CHORE_EXECUTE_WITH_RETURN;
 		return session.execute(Tm1Request.post(chore(name).action(operation.name()), Map.of(), ChoreExecuteResult.class)
 			.withQuery(query)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -245,7 +245,7 @@ public final class ChoreService {
 			.post(ODataPath.of(Objects.requireNonNull(operation.importName())),
 					Map.of("Chore", Objects.requireNonNull(definition, "definition")), ChoreExecuteResult.class)
 			.withQuery(query)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -299,7 +299,7 @@ public final class ChoreService {
 	}
 
 	private static Tm1Request<Void> action(Tm1Operation operation, String name, Map<String, ?> body) {
-		return Tm1Request.post(chore(name).action(operation.name()), body, Void.class).requires(operation.capability());
+		return Tm1Request.post(chore(name).action(operation.name()), body, Void.class).requires(operation);
 	}
 
 }

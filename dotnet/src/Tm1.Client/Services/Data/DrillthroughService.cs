@@ -72,7 +72,7 @@ public sealed class DrillthroughService : Tm1Service
             Tm1Request
                 .Post<Cellset>(ScriptPath(cellset, ordinal, drillthrough).Action(operation.Name), new Dictionary<string, object?>())
                 .WithQuery(query)
-                .Requires(operation.Capability()),
+                .Requires(operation),
             cancellationToken
         );
     }
@@ -91,7 +91,7 @@ public sealed class DrillthroughService : Tm1Service
         return Session.StreamAsync(
             Tm1Request
                 .PostList<JsonElement>(ScriptPath(cellset, ordinal, drillthrough).Action(operation.Name), new Dictionary<string, object?>())
-                .Requires(operation.Capability()),
+                .Requires(operation),
             cancellationToken
         );
     }
@@ -103,9 +103,7 @@ public sealed class DrillthroughService : Tm1Service
     {
         var operation = Tm1Operations.RelationalDrillthroughExecuteWithRowset;
         return Session.ExecuteAsync(
-            Tm1Request
-                .Post<Rowset>(ScriptPath(cellset, ordinal, drillthrough).Action(operation.Name), new Dictionary<string, object?>())
-                .Requires(operation.Capability()),
+            Tm1Request.Post<Rowset>(ScriptPath(cellset, ordinal, drillthrough).Action(operation.Name), new Dictionary<string, object?>()).Requires(operation),
             cancellationToken
         );
     }
@@ -127,7 +125,7 @@ public sealed class DrillthroughService : Tm1Service
     {
         var operation = Tm1Operations.ExecuteCubeDrillthrough;
         return Session.ExecuteAsync(
-            Tm1Request.Post<Cellset>(Root(operation), ProcessBody(process, parameters)).WithQuery(query).Requires(operation.Capability()),
+            Tm1Request.Post<Cellset>(Root(operation), ProcessBody(process, parameters)).WithQuery(query).Requires(operation),
             cancellationToken
         );
     }
@@ -142,10 +140,7 @@ public sealed class DrillthroughService : Tm1Service
     )
     {
         var operation = Tm1Operations.ExecuteRelationalDrillthrough;
-        return Session.StreamAsync(
-            Tm1Request.PostList<JsonElement>(Root(operation), ProcessBody(process, parameters)).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.StreamAsync(Tm1Request.PostList<JsonElement>(Root(operation), ProcessBody(process, parameters)).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>ExecuteRelationalDrillthroughWithRowset</c>: runs a relational drillthrough process
@@ -158,10 +153,7 @@ public sealed class DrillthroughService : Tm1Service
     )
     {
         var operation = Tm1Operations.ExecuteRelationalDrillthroughWithRowset;
-        return Session.ExecuteAsync(
-            Tm1Request.Post<Rowset>(Root(operation), ProcessBody(process, parameters)).Requires(operation.Capability()),
-            cancellationToken
-        );
+        return Session.ExecuteAsync(Tm1Request.Post<Rowset>(Root(operation), ProcessBody(process, parameters)).Requires(operation), cancellationToken);
     }
 
     /// <summary><c>GET Rowsets('id')</c>.</summary>

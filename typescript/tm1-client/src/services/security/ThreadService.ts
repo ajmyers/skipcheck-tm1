@@ -68,7 +68,7 @@ export class ThreadService {
    * is made; the thread stops soon after. */
   cancel(id: number | bigint, options?: Tm1CallOptions): Promise<void> {
     const operation = Tm1Operations.ThreadCancelOperation;
-    return this.#session.execute(Tm1Request.post(threadPath(id).action(operation.name), {}).requires(operation.capability()), options);
+    return this.#session.execute(Tm1Request.post(threadPath(id).action(operation.name), {}).requires(operation), options);
   }
 }
 

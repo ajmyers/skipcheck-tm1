@@ -142,7 +142,7 @@ public final class ProcessService {
 		Tm1Operation operation = Tm1Operations.PROCESS_COMPILE;
 		return session
 			.stream(Tm1Request.postList(process(name).action(operation.name()), Map.of(), ProcessSyntaxError.class)
-				.requires(operation.capability()));
+				.requires(operation));
 	}
 
 	/**
@@ -158,7 +158,7 @@ public final class ProcessService {
 				Tm1Request
 					.postList(root(operation), Map.of("Process", Objects.requireNonNull(definition, "definition")),
 							ProcessSyntaxError.class)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 	/**
@@ -183,7 +183,7 @@ public final class ProcessService {
 					.post(process(name).action(operation.name()), withParameters(Map.of(), parameters),
 							ProcessExecuteResult.class)
 					.withQuery(query)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 	/**
@@ -206,7 +206,7 @@ public final class ProcessService {
 									parameters),
 							ProcessExecuteResult.class)
 					.withQuery(query)
-					.requires(operation.capability()));
+					.requires(operation));
 	}
 
 	/**

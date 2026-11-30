@@ -275,6 +275,14 @@ final class Connection {
 			if (operation.isEmpty()) {
 				return Mono.just(request);
 			}
+			// Most servers define every parameter: then there's nothing to check, and the
+			// body needn't be read
+			if (operation.get()
+				.parameters()
+				.stream()
+				.allMatch(parameter -> c.supportsParameter(needed.get(), parameter.name()))) {
+				return Mono.just(request);
+			}
 			if (operation.get().kind() == Tm1Operation.Kind.FUNCTION) {
 				Set<String> sent = functionParameters(request.path().toString(), operation.get());
 				for (Tm1Operation.Parameter parameter : operation.get().parameters()) {

@@ -110,6 +110,6 @@ export class ServerService extends Tm1Service {
    * with `Tm1UnsupportedOperationException` on TM1 11 before sending a request. */
   metrics(query?: ODataQuery | null, options?: Tm1CallOptions): Tm1Stream<Metric> {
     const operation = Tm1Operations.Metrics;
-    return this.session.stream(Tm1Request.list(ODataPath.functionImport(operation.importName!), query, Metric).requires(operation.capability()), options);
+    return this.session.stream(Tm1Request.list(ODataPath.functionImport(operation.importName!), query, Metric).requires(operation), options);
   }
 }

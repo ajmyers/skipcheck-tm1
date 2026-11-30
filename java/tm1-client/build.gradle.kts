@@ -127,6 +127,14 @@ tasks.withType<Test>().configureEach {
 	if (record) {
 		outputs.upToDateWhen { false }
 	}
+	// Every client's services, which OperationParametersCheckedTest reads
+	for (services in listOf(
+		"python/tm1-client/src/skipcheck_tm1/aio/services",
+		"dotnet/src/Tm1.Client/Services",
+		"typescript/tm1-client/src/services",
+	)) {
+		inputs.dir(rootDir.resolve(services)).withPathSensitivity(PathSensitivity.RELATIVE)
+	}
 	// The TM1 versions doc, which MetadataReleasesTest holds to the release record and the
 	// snapshots, or with TM1_UPDATE_VERSIONS_DOC=true rewrites
 	inputs.files(rootDir.resolve("spec/tm1-versions.md")).withPathSensitivity(PathSensitivity.RELATIVE)

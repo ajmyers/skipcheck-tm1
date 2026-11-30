@@ -123,7 +123,7 @@ class CellService(Service):
 
 def _cube_action(operation: Tm1Operation, cube: str, body: Mapping[str, Any]) -> Tm1Request[Any]:
     path = ODataPath.of("Cubes").key(_require(cube, "cube")).action(operation.name)
-    return Tm1Request.post(path, dict(body), None).requires(operation.capability())
+    return Tm1Request.post(path, dict(body), None).requires(operation)
 
 
 class CellsetService(Service):
@@ -201,7 +201,7 @@ class CellsetService(Service):
         if context is not None:
             body["Context"] = dict(context)
         request = Tm1Request.post(_import(operation), body, Cellset).with_query(ODataQuery.of(query, **options))
-        return await self._session.execute(request.requires(operation) if context is not None else request.requires(operation.capability()))
+        return await self._session.execute(request.requires(operation))
 
     @endpoint("ActionImport ExecuteMDXStatement")
     async def execute_statement(self, mdx: str) -> None:
@@ -210,7 +210,7 @@ class CellsetService(Service):
         ``CREATE SET`` as a syntax error (code 501)."""
         operation = Tm1Operations.EXECUTE_MDX_STATEMENT
         request = Tm1Request.post(_import(operation), {"MDX": _require(mdx, "mdx")}, None)
-        await self._session.execute(request.requires(operation.capability()))
+        await self._session.execute(request.requires(operation))
 
     @endpoint("Action NativeView/Execute", "Action MDXView/Execute")
     async def execute_view(
@@ -310,7 +310,7 @@ class CellsetService(Service):
         the same."""
         operation = Tm1Operations.CELLSET_GET_PARTITION
         path = _cellset(id).function(operation.name, {"Begin": begin, "End": end})
-        request = Tm1Request.list(path, ODataQuery.of(query, **options), CellsetCell).requires(operation.capability())
+        request = Tm1Request.list(path, ODataQuery.of(query, **options), CellsetCell).requires(operation)
         return await self._session.collect(request)
 
     @endpoint("Action Cellset/Update")
@@ -430,7 +430,7 @@ def _axis(id: str, axis: int) -> ODataPath:
 
 
 def _cellset_action(operation: Tm1Operation, id: str, body: Mapping[str, Any], type: Any) -> Tm1Request[Any]:
-    return Tm1Request.post(_cellset(id).action(operation.name), dict(body), type).requires(operation.capability())
+    return Tm1Request.post(_cellset(id).action(operation.name), dict(body), type).requires(operation)
 
 
 class MemberSetService(Service):
@@ -467,7 +467,7 @@ class MemberSetService(Service):
         Needs schema 11.1.0."""
         operation = Tm1Operations.EXECUTE_MDX_SET_EXPRESSION
         request = Tm1Request.post(_import(operation), {"MDX": _require(mdx, "mdx")}, CellsetAxis)
-        return await self._session.execute(request.with_query(ODataQuery.of(query, **options)).requires(operation.capability()))
+        return await self._session.execute(request.with_query(ODataQuery.of(query, **options)).requires(operation))
 
     @endpoint("EntitySet MemberSets")
     async def list(self, query: ODataQuery | None = None, **options: Any) -> list[CellsetAxis]:
@@ -602,7 +602,7 @@ def _sandbox(name: str) -> ODataPath:
 
 
 def _sandbox_action(operation: Tm1Operation, name: str, body: Mapping[str, Any]) -> Tm1Request[Any]:
-    return Tm1Request.post(_sandbox(name).action(operation.name), dict(body), None).requires(operation.capability())
+    return Tm1Request.post(_sandbox(name).action(operation.name), dict(body), None).requires(operation)
 
 
 class ChangeSetService(Service):
@@ -654,7 +654,7 @@ class ChangeSetService(Service):
         """``UndoChangeSet``: reverts every write recorded in a change set. Needs schema 10.2.2.6."""
         operation = Tm1Operations.UNDO_CHANGE_SET
         request = Tm1Request.post(_import(operation), {"ChangeSetID": _require(id, "id")}, None)
-        await self._session.execute(request.requires(operation.capability()))
+        await self._session.execute(request.requires(operation))
 
     @endpoint("ActionImport BeginChangeSet", "ActionImport EndChangeSet")
     async def within(self, work: Callable[[AsyncTm1Session], Awaitable[Any]]) -> Any:
@@ -677,7 +677,7 @@ class ChangeSetService(Service):
 
 
 def _change_set_request(operation: Tm1Operation, body: Mapping[str, Any]) -> Tm1Request[Any]:
-    return Tm1Request.post(_import(operation), dict(body), dict).requires(operation.capability())
+    return Tm1Request.post(_import(operation), dict(body), dict).requires(operation)
 
 
 class DrillthroughService(Service):
@@ -749,7 +749,7 @@ class DrillthroughService(Service):
         operation = Tm1Operations.CUBE_DRILLTHROUGH_EXECUTE
         path = _script(cellset, ordinal, drillthrough).action(operation.name)
         request = Tm1Request.post(path, {}, Cellset).with_query(ODataQuery.of(query, **options))
-        return await self._session.execute(request.requires(operation.capability()))
+        return await self._session.execute(request.requires(operation))
 
     @endpoint("Action RelationalDrillthrough/Execute")
     async def execute_relational(self, cellset: str, ordinal: int, drillthrough: str) -> list[Any]:
@@ -757,7 +757,7 @@ class DrillthroughService(Service):
         10.2.2.6."""
         operation = Tm1Operations.RELATIONAL_DRILLTHROUGH_EXECUTE
         path = _script(cellset, ordinal, drillthrough).action(operation.name)
-        return await self._session.collect(Tm1Request.post_list(path, {}, dict).requires(operation.capability()))
+        return await self._session.collect(Tm1Request.post_list(path, {}, dict).requires(operation))
 
     @endpoint("Action RelationalDrillthrough/ExecuteWithRowset")
     async def execute_relational_with_rowset(self, cellset: str, ordinal: int, drillthrough: str) -> Rowset:
@@ -765,7 +765,7 @@ class DrillthroughService(Service):
         rowset (with its ``ID``) to read with :meth:`rows`. Needs schema 11.6.0."""
         operation = Tm1Operations.RELATIONAL_DRILLTHROUGH_EXECUTE_WITH_ROWSET
         path = _script(cellset, ordinal, drillthrough).action(operation.name)
-        return await self._session.execute(Tm1Request.post(path, {}, Rowset).requires(operation.capability()))
+        return await self._session.execute(Tm1Request.post(path, {}, Rowset).requires(operation))
 
     @endpoint("ActionImport ExecuteCubeDrillthrough")
     async def execute_process(self, process: str, parameters: Sequence[Any], query: ODataQuery | None = None, **options: Any) -> Cellset:
@@ -775,7 +775,7 @@ class DrillthroughService(Service):
         deleted. Needs schema 11.2.0."""
         operation = Tm1Operations.EXECUTE_CUBE_DRILLTHROUGH
         request = Tm1Request.post(_import(operation), _process_body(process, parameters), Cellset)
-        return await self._session.execute(request.with_query(ODataQuery.of(query, **options)).requires(operation.capability()))
+        return await self._session.execute(request.with_query(ODataQuery.of(query, **options)).requires(operation))
 
     @endpoint("ActionImport ExecuteRelationalDrillthrough")
     async def execute_relational_process(self, process: str, parameters: Sequence[Any]) -> list[Any]:
@@ -783,7 +783,7 @@ class DrillthroughService(Service):
         its rows, as JSON. Needs schema 11.2.0."""
         operation = Tm1Operations.EXECUTE_RELATIONAL_DRILLTHROUGH
         request = Tm1Request.post_list(_import(operation), _process_body(process, parameters), dict)
-        return await self._session.collect(request.requires(operation.capability()))
+        return await self._session.collect(request.requires(operation))
 
     @endpoint("ActionImport ExecuteRelationalDrillthroughWithRowset")
     async def execute_relational_process_with_rowset(self, process: str, parameters: Sequence[Any]) -> Rowset:
@@ -791,7 +791,7 @@ class DrillthroughService(Service):
         directly, keeping its rows as a rowset, with its ``ID``. Needs schema 11.6.0."""
         operation = Tm1Operations.EXECUTE_RELATIONAL_DRILLTHROUGH_WITH_ROWSET
         request = Tm1Request.post(_import(operation), _process_body(process, parameters), Rowset)
-        return await self._session.execute(request.requires(operation.capability()))
+        return await self._session.execute(request.requires(operation))
 
     @endpoint("EntitySet Rowsets")
     async def rowset(self, id: str, query: ODataQuery | None = None, **options: Any) -> Rowset:

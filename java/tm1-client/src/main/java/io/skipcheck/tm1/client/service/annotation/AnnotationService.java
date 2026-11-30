@@ -274,7 +274,7 @@ public final class AnnotationService {
 		Tm1Operation operation = Tm1Operations.DELETE_ANNOTATION_ARTIFACTS;
 		return session
 			.execute(Tm1Request.post(ODataPath.of(Objects.requireNonNull(operation.importName())), null, Void.class)
-				.requires(operation.capability()));
+				.requires(operation));
 	}
 
 	private static ODataPath annotation(String id) {

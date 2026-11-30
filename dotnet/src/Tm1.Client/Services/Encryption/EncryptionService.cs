@@ -68,7 +68,7 @@ public sealed class EncryptionService : Tm1Service
         var operation = Tm1Operations.ValidateEncryptionAtRestSettings;
         var json = JsonSerializer.Serialize<Tm1Patch>(Require(settings, nameof(settings)), Tm1Json.Options);
         var path = ODataPath.FunctionImport(ImportName(operation), new Dictionary<string, object?> { ["Settings"] = Settings });
-        var request = Tm1Request.Get<EncryptionAtRestValidationReport>(path, ODataQuery.None().Alias(Settings, json)).Requires(operation.Capability());
+        var request = Tm1Request.Get<EncryptionAtRestValidationReport>(path, ODataQuery.None().Alias(Settings, json)).Requires(operation);
         return Session.ExecuteAsync(request, cancellationToken);
     }
 
@@ -145,7 +145,7 @@ public sealed class EncryptionService : Tm1Service
         timeUntilShutdown is { } t ? new() { ["TimeUntilShutdown"] = Iso8601TimeSpanConverter.Format(t) } : new();
 
     private Task Call(Tm1Operation operation, Dictionary<string, object?> parameters, CancellationToken cancellationToken) =>
-        Session.ExecuteAsync(Tm1Request.Post(ODataPath.Of(ImportName(operation)), parameters).Requires(operation.Capability()), cancellationToken);
+        Session.ExecuteAsync(Tm1Request.Post(ODataPath.Of(ImportName(operation)), parameters).Requires(operation), cancellationToken);
 
     private static string ImportName(Tm1Operation operation) => operation.ImportName ?? throw new InvalidOperationException(operation.Name);
 }

@@ -58,7 +58,7 @@ def _keys(patch: Any) -> set[str]:
 
 
 def _post(target: ODataPath, operation: Tm1Operation, body: Mapping[str, Any], type: Any) -> Tm1Request[Any]:
-    return Tm1Request.post(target.action(operation.name), dict(body), type).requires(operation.capability())
+    return Tm1Request.post(target.action(operation.name), dict(body), type).requires(operation)
 
 
 class DimensionService(Service):
@@ -315,7 +315,7 @@ class HierarchyService(Service):
         """``tm1.RootMembers()``: the members with no parent. Needs schema 11.4.7."""
         operation = Tm1Operations.HIERARCHY_ROOT_MEMBERS
         path = _hierarchy(dimension, hierarchy).function(operation.name, {})
-        request = Tm1Request.list(path, ODataQuery.of(query, **options), Member).requires(operation.capability())
+        request = Tm1Request.list(path, ODataQuery.of(query, **options), Member).requires(operation)
         return await self._session.collect(request)
 
     @endpoint("Action Hierarchy/SaveAs")

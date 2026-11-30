@@ -102,7 +102,7 @@ public final class ProcessDebugService {
 			.post(ODataPath.of("Processes").key(Objects.requireNonNull(process, "process")).action(operation.name()),
 					body, ProcessDebugContext.class)
 			.withQuery(query)
-			.requires(operation.capability()));
+			.requires(operation));
 	}
 
 	/**
@@ -359,7 +359,7 @@ public final class ProcessDebugService {
 	private static Tm1Request<ProcessDebugContext> step(Tm1Operation operation, String id, ODataQuery query) {
 		return Tm1Request.post(context(id).action(operation.name()), Map.of(), ProcessDebugContext.class)
 			.withQuery(query)
-			.requires(operation.capability());
+			.requires(operation);
 	}
 
 	private static ODataPath context(String id) {
