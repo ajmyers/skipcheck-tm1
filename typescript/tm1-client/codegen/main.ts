@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { emitModel, emitSchema } from "./emit-model.js";
 import { emitOperations } from "./emit-operations.js";
 import { emitPatches } from "./emit-patches.js";
+import { emitSupport } from "./emit-support.js";
 import { HEADER, Spec, type SpecDocument } from "./spec.js";
 
 export const SUPPORTED_SPEC_VERSION = 2;
@@ -25,7 +26,8 @@ export function generate(doc: SpecDocument): Record<string, string> {
     "patches.ts": emitPatches(spec),
     "operations.ts": emitOperations(spec),
     "schema.ts": emitSchema(spec),
-    "index.ts": HEADER + 'export * from "./model.js";\nexport * from "./patches.js";\nexport * from "./operations.js";\n',
+    "support.ts": emitSupport(spec),
+    "index.ts": HEADER + 'export * from "./model.js";\nexport * from "./patches.js";\nexport * from "./operations.js";\nexport * from "./support.js";\n',
   };
 }
 

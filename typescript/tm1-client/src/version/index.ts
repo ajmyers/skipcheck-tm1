@@ -83,6 +83,55 @@ export interface Tm1Departure {
   readonly note: string;
 }
 
+/** What a TM1 version does with a feature that its `$metadata` can't say, as the Java client's
+ * `Tm1SupportStatus`. A feature no fact covers is supported, as far as this client knows.
+ * - `UNSUPPORTED`: the version refuses it; the request fails.
+ * - `INERT`: the version answers, but with nothing; a read gives no rows, whatever there is.
+ * - `IGNORED`: the version accepts the write, and leaves the property as it was.
+ * - `REJECTED`: the version refuses the write; the whole request fails.
+ * - `CONDITIONAL`: it depends on a server setting (`condition`): with it set, the feature is
+ *   supported; without it, it's inert.
+ * - `PARTIAL`: it depends on the arguments; some work, some fail (`reason`). */
+export type Tm1SupportStatus = "UNSUPPORTED" | "INERT" | "IGNORED" | "REJECTED" | "CONDITIONAL" | "PARTIAL";
+
+/** What a range of TM1 versions does with a feature, beyond what their `$metadata` says: a declared
+ * endpoint that answers with nothing, a write a version drops or refuses; as the Java client's
+ * `Tm1SupportFact`. The generated `Tm1SupportFacts.ALL` holds every fact, from
+ * `spec/tm1-api.json`'s `support` section, which is checked against real servers; every client has
+ * the same facts. */
+export class Tm1SupportFact {
+  /** The versions it was seen on: the range extrapolates from them. */
+  readonly observed: readonly Tm1Version[];
+
+  /** @param feature a coverage-gate endpoint ID such as `EntitySet Threads`, or a write, by verb,
+   * type and property path, such as `Patch User/Enabled` @param from the first version it holds for,
+   * or null for every earlier one @param before the version it no longer holds from, or null for every
+   * later one @param observed the versions it was seen on: the range extrapolates from them
+   * @param reason what TM1 does, in words @param replacement the feature to use instead, or null
+   * @param condition for `CONDITIONAL`: the server setting it depends on, as a path in
+   * `ActiveConfiguration`, such as `Administration/LegacyTransactionLog`; otherwise null */
+  constructor(
+    readonly feature: string,
+    readonly status: Tm1SupportStatus,
+    readonly from: Tm1Version | null,
+    readonly before: Tm1Version | null,
+    observed: readonly Tm1Version[],
+    readonly reason: string,
+    readonly replacement: string | null = null,
+    readonly condition: string | null = null,
+  ) {
+    if (typeof feature !== "string") throw new TypeError("feature is required");
+    if (typeof reason !== "string") throw new TypeError("reason is required");
+    this.observed = Object.freeze([...observed]);
+  }
+
+  /** Whether the fact holds for a version: it's in `[from, before)`. */
+  appliesTo(version: Tm1Version | string): boolean {
+    const v = typeof version === "string" ? Tm1Version.parse(version) : version;
+    return (this.from === null || v.isAtLeast(this.from)) && (this.before === null || v.isBefore(this.before));
+  }
+}
+
 /** What a {@link Tm1Capability} names: an entity set, a singleton, a bound or unbound operation,
  * a property, or a referenced schema namespace. */
 export type Tm1CapabilityKind = "EntitySet" | "Singleton" | "BoundOperation" | "UnboundOperation" | "Property" | "Reference";

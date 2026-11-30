@@ -3,6 +3,20 @@
 // The spec (spec/tm1-api.json), with the lookups every emitter needs, as tm1_pygen's spec.py and
 // Tm1.Codegen's Spec.cs.
 
+/** A fact of the spec's `support` section: what a range of TM1 versions does with a feature. */
+export interface SpecSupportFact {
+  feature: string;
+  status: string;
+  from: string | null;
+  before: string | null;
+  observed: string[];
+  reason: string;
+  replacement: string | null;
+  condition: string | null;
+  evidence: string[];
+  source: string;
+}
+
 export interface SpecProperty {
   name: string;
   type: string;
@@ -83,6 +97,8 @@ export interface SpecDocument {
   /** The write plan, worked out once by tm1-codegen: per write type, everything a generator writes
    * out for it. */
   builders: Record<string, SpecBuilder>;
+  /** What each TM1 version does with a feature beyond its `$metadata`, by feature then range. */
+  support?: SpecSupportFact[];
 }
 
 /** A write type in the write plan (the spec's `builders`). */
