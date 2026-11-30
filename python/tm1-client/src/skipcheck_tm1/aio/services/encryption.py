@@ -69,7 +69,7 @@ class EncryptionService(Service):
         text = json.dumps(body_of(_require(settings, "settings")), separators=(",", ":"), ensure_ascii=False)
         path = ODataPath.function_import(_import_name(operation), {"Settings": _SETTINGS})
         request = Tm1Request.get(path, ODataQuery.none().alias(_SETTINGS, text), EncryptionAtRestValidationReport)
-        return await self._session.execute(request.requires(operation.capability()))
+        return await self._session.execute(request.requires(operation))
 
     @endpoint("ActionImport ConfigureEncryptionAtRest")
     async def configure(self, settings: Any) -> None:
@@ -122,7 +122,7 @@ class EncryptionService(Service):
 
     async def _call(self, operation: Tm1Operation, parameters: dict[str, Any]) -> None:
         request = Tm1Request.post(ODataPath.of(_import_name(operation)), parameters, None)
-        await self._session.execute(request.requires(operation.capability()))
+        await self._session.execute(request.requires(operation))
 
 
 def _file(source: str, destination: str, type: EncryptionFileType) -> dict[str, Any]:

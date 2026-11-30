@@ -187,7 +187,7 @@ class ProcessService(Service):
         else:
             operation = Tm1Operations.COMPILE_PROCESS
             request = Tm1Request.post_list(_root(operation), {"Process": definition}, ProcessSyntaxError)
-        return await self._session.collect(request.requires(operation.capability()))
+        return await self._session.collect(request.requires(operation))
 
     @endpoint(
         "Action Process/ExecuteWithReturn",
@@ -224,7 +224,7 @@ class ProcessService(Service):
             path = _root(operation)
             body = _with_parameters({"Process": definition}, parameters)
         request = Tm1Request.post(path, body, ProcessExecuteResult).with_query(ODataQuery.of(query, **options))
-        return await self._session.execute(request.requires(operation.capability()))
+        return await self._session.execute(request.requires(operation))
 
     @endpoint("Action Process/Execute", "ActionImport ExecuteProcess")
     async def execute(self, name: Any = None, definition: Any = None, parameters: Mapping[str, Any] | None = None) -> None:
@@ -325,7 +325,7 @@ class ProcessDebugService(Service):
         operation = Tm1Operations.PROCESS_DEBUG
         path = _PROCESSES.key(_require(process, "process")).action(operation.name)
         request = Tm1Request.post(path, _with_parameters({}, parameters), ProcessDebugContext)
-        return await self._session.execute(request.with_query(ODataQuery.of(query, **options)).requires(operation.capability()))
+        return await self._session.execute(request.with_query(ODataQuery.of(query, **options)).requires(operation))
 
     @endpoint("Action Process/Debug", "EntitySet ProcessDebugContexts")
     async def debugging(self, process: str, parameters: Mapping[str, Any] | None, work: Callable[[ProcessDebugContext], Any]) -> Any:
@@ -462,7 +462,7 @@ class ProcessDebugService(Service):
 
 def _step(operation: Tm1Operation, id: str, query: ODataQuery) -> Tm1Request[Any]:
     request = Tm1Request.post(_context(id).action(operation.name), {}, ProcessDebugContext)
-    return request.with_query(query).requires(operation.capability())
+    return request.with_query(query).requires(operation)
 
 
 def _context(id: str) -> ODataPath:
@@ -627,7 +627,7 @@ class ChoreService(Service):
             path = _root(operation)
             body = {"Chore": definition}
         request = Tm1Request.post(path, body, ChoreExecuteResult).with_query(ODataQuery.of(query, **options))
-        return await self._session.execute(request.requires(operation.capability()))
+        return await self._session.execute(request.requires(operation))
 
     @endpoint("Action Chore/Activate")
     async def activate(self, name: str) -> None:
@@ -659,7 +659,7 @@ def _chore(name: str) -> ODataPath:
 
 
 def _chore_action(operation: Tm1Operation, name: str, body: Mapping[str, Any]) -> Tm1Request[Any]:
-    return Tm1Request.post(_chore(name).action(operation.name), dict(body), None).requires(operation.capability())
+    return Tm1Request.post(_chore(name).action(operation.name), dict(body), None).requires(operation)
 
 
 class SqlDataSourceService(Service):

@@ -123,7 +123,7 @@ def _user(name: str) -> ODataPath:
 
 
 def _action(operation: Tm1Operation, path: ODataPath) -> Tm1Request[Any]:
-    return Tm1Request.post(path.action(operation.name), {}, None).requires(operation.capability())
+    return Tm1Request.post(path.action(operation.name), {}, None).requires(operation)
 
 
 class GroupService(Service):
@@ -338,7 +338,7 @@ class OidcKeyService(Service):
         """``GetOIDCKeys()``: the IDs of the cached keys."""
         operation = Tm1Operations.GET_OIDC_KEYS
         path = ODataPath.function_import(_import_name(operation), {})
-        request = Tm1Request.list(path, ODataQuery.none(), str).requires(operation.capability())
+        request = Tm1Request.list(path, ODataQuery.none(), str).requires(operation)
         return await self._session.collect(request)
 
     @endpoint("ActionImport RemoveOIDCKeyFromCache")
@@ -349,7 +349,7 @@ class OidcKeyService(Service):
         operation = Tm1Operations.REMOVE_OIDC_KEY_FROM_CACHE
         keys = [_require(key, "key_ids") for key in _require(key_ids, "key_ids")]
         request = Tm1Request.post(ODataPath.of(_import_name(operation)), {"KeyId": keys}, None)
-        await self._session.execute(request.requires(operation.capability()))
+        await self._session.execute(request.requires(operation))
 
 
 def _import_name(operation: Tm1Operation) -> str:

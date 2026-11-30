@@ -754,6 +754,9 @@ class AsyncTm1Session:
         operation = call.checked_operation
         if operation is None:
             return call
+        # Most servers define every parameter: then there's nothing to check, and the body needn't be read
+        if all(capabilities.supports_parameter(needed, parameter.name) for parameter in operation.parameters):
+            return call
         if operation.kind is Tm1Operation.Kind.FUNCTION:
             sent_params = _function_parameters(call.path, operation)
             for parameter in operation.parameters:

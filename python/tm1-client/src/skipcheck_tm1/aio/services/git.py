@@ -85,14 +85,15 @@ class GitService(Service):
     ) -> Git:
         """``GitInit``: ties the model to the repository at ``url``, as deployment ``deployment``
         (such as ``dev``) if given; ``force`` replaces an existing tie; ``config`` is a
-        ``GitConfigurationPatch``, or None for TM1's. Returns the tie: URL, deployment, deployed
+        ``GitConfigurationPatch``, or None for TM1's (TM1 12 takes none: there a non-empty one fails with
+        ``Tm1UnsupportedOperationError`` without calling the server, and an empty one is left out). Returns the tie: URL, deployment, deployed
         commit, and the remote's branches and tags."""
         parameters: dict[str, Any] = {"URL": _require(url, "url")}
         _require(credentials, "credentials")._add_to(parameters)
         _put(parameters, "Deployment", deployment)
         parameters["Force"] = bool(force)
         _put(parameters, "Config", config)
-        return await self._call(Tm1Operations.GIT_INIT, parameters, Git)
+        return await self._session.execute(_with_config(_request(Tm1Operations.GIT_INIT, parameters, Git)))
 
     @endpoint("ActionImport GitUninit")
     async def uninit(self, force: bool) -> None:
@@ -168,7 +169,7 @@ class GitService(Service):
         _put(parameters, "Deployment", deployment)
         parameters["Force"] = bool(force)
         _put(parameters, "Config", config)
-        await self._call(Tm1Operations.GIT_DEPLOY, parameters, None)
+        await self._session.execute(_with_config(_request(Tm1Operations.GIT_DEPLOY, parameters, None)))
 
     @endpoint("EntitySet GitPlans")
     async def plans(self, query: ODataQuery | None = None, **options: Any) -> list[GitPlan]:
@@ -199,8 +200,19 @@ class GitService(Service):
         else:
             raise ValueError(f"Not a push or pull plan: {plan!r}")
         request = Tm1Request.post(_PLANS.key(plan_id).cast(cast).action(operation.name), None, None)
-        await self._session.execute(request.requires(operation.capability()))
+        await self._session.execute(request.requires(operation))
 
     async def _call(self, operation: Tm1Operation, parameters: dict[str, Any], type: Any) -> Any:
-        path = ODataPath.of(_require(operation.import_name, operation.name))
-        return await self._session.execute(Tm1Request.post(path, parameters, type).requires(operation.capability()))
+        return await self._session.execute(_request(operation, parameters, type))
+
+
+def _request(operation: Tm1Operation, parameters: dict[str, Any], type: Any) -> Tm1Request[Any]:
+    path = ODataPath.of(_require(operation.import_name, operation.name))
+    return Tm1Request.post(path, parameters, type).requires(operation)
+
+
+def _with_config(request: Tm1Request[Any]) -> Tm1Request[Any]:
+    """An empty ``Config`` asks for TM1's own configuration, as leaving it out does (11.8.03500.6
+    answers both alike), so on TM1 12, whose ``GitInit`` and ``GitDeploy`` have no ``Config``, it's
+    left out rather than refused."""
+    return request.with_parameter_default("Config", {})

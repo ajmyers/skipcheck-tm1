@@ -164,7 +164,7 @@ class AnnotationService(Service):
         values, attachments and control cubes. It can't be undone."""
         operation = Tm1Operations.DELETE_ANNOTATION_ARTIFACTS
         request = Tm1Request.post(ODataPath.of(_require(operation.import_name, "import name")), None, None)
-        await self._session.execute(request.requires(operation.capability()))
+        await self._session.execute(request.requires(operation))
 
 
 def _annotation(id: str) -> ODataPath:
