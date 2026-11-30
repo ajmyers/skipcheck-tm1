@@ -60,7 +60,7 @@ export class EncryptionService extends Tm1Service {
       ODataPath.functionImport(importName(operation), { Settings: SETTINGS }),
       ODataQuery.none().alias(SETTINGS, json),
       EncryptionAtRestValidationReport,
-    ).requires(operation.capability());
+    ).requires(operation);
     return this.session.execute(request, options);
   }
 
@@ -113,7 +113,7 @@ export class EncryptionService extends Tm1Service {
   }
 
   private call(operation: Tm1Operation, parameters: Record<string, unknown>, options: Tm1CallOptions | undefined): Promise<void> {
-    return this.session.execute(Tm1Request.post(ODataPath.of(importName(operation)), parameters).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(ODataPath.of(importName(operation)), parameters).requires(operation), options);
   }
 }
 

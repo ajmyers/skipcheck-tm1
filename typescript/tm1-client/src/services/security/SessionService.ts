@@ -70,7 +70,7 @@ export class SessionService extends Tm1Service {
   /** `tm1.Close`: ends another session; its client must log in again. Needs schema 10.2.2.5. */
   close(id: number | bigint, options?: Tm1CallOptions): Promise<void> {
     const operation = Tm1Operations.SessionClose;
-    return this.session.execute(Tm1Request.post(sessionPath(id).action(operation.name), {}).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(sessionPath(id).action(operation.name), {}).requires(operation), options);
   }
 }
 

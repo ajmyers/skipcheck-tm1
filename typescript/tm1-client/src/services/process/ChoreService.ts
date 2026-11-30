@@ -143,7 +143,7 @@ export class ChoreService extends Tm1Service {
     if (typeof nameOrDefinition === "string") {
       const operation = Tm1Operations.ChoreExecuteWithReturn;
       return this.session.execute(
-        Tm1Request.post(chorePath(nameOrDefinition).action(operation.name), {}, ChoreExecuteResult).withQuery(query).requires(operation.capability()),
+        Tm1Request.post(chorePath(nameOrDefinition).action(operation.name), {}, ChoreExecuteResult).withQuery(query).requires(operation),
         options,
       );
     }
@@ -151,7 +151,7 @@ export class ChoreService extends Tm1Service {
     return this.session.execute(
       Tm1Request.post(ODataPath.of(operation.importName!), { Chore: required(nameOrDefinition, "definition") }, ChoreExecuteResult)
         .withQuery(query)
-        .requires(operation.capability()),
+        .requires(operation),
       options,
     );
   }
@@ -189,5 +189,5 @@ function taskPath(name: string, step: number): ODataPath {
 }
 
 function action(operation: Tm1Operation, name: string, body: Record<string, unknown>): Tm1Request<void> {
-  return Tm1Request.post(chorePath(name).action(operation.name), body).requires(operation.capability());
+  return Tm1Request.post(chorePath(name).action(operation.name), body).requires(operation);
 }

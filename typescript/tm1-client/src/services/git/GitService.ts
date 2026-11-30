@@ -66,7 +66,8 @@ export class GitService extends Tm1Service {
 
   /** `GitInit`: ties the model to the repository at `url`, under the deployment's name (such as
    * `dev`) if given, replacing an existing tie if `force`, with the Git configuration `config` or
-   * TM1's. Returns the tie: URL, deployment, deployed commit, and the remote's branches and tags. */
+   * TM1's (TM1 12 takes none: there a non-empty one fails with `Tm1UnsupportedOperationException`
+   * without calling the server, and an empty one is left out). Returns the tie: URL, deployment, deployed commit, and the remote's branches and tags. */
   init(
     url: string,
     deployment: string | null | undefined,
@@ -80,7 +81,7 @@ export class GitService extends Tm1Service {
     putIfSet(parameters, "Deployment", deployment);
     parameters["Force"] = flag(force);
     putIfSet(parameters, "Config", config);
-    return this.call(Tm1Operations.GitInit, parameters, Git, options);
+    return this.session.execute(withConfig(request(Tm1Operations.GitInit, parameters, Git)), options);
   }
 
   /** `GitUninit`: unties the model from its repository, even with a plan waiting if `force`. The
@@ -157,7 +158,7 @@ export class GitService extends Tm1Service {
     putIfSet(parameters, "Deployment", deployment);
     parameters["Force"] = flag(force);
     putIfSet(parameters, "Config", config);
-    return this.call(Tm1Operations.GitDeploy, parameters, undefined, options);
+    return this.session.execute(withConfig(request<void>(Tm1Operations.GitDeploy, parameters, undefined)), options);
   }
 
   /** `GET GitPlans`, streamed: this session's plans not yet executed, each a `GitPushPlan` or
@@ -189,7 +190,7 @@ export class GitService extends Tm1Service {
     const path = PLANS.key(id)
       .cast("tm1." + kind)
       .action(operation.name);
-    await this.session.execute(Tm1Request.post(path, null).requires(operation.capability()), options);
+    await this.session.execute(Tm1Request.post(path, null).requires(operation), options);
   }
 
   private call<T>(
@@ -198,12 +199,20 @@ export class GitService extends Tm1Service {
     type: Tm1Model<T> | undefined,
     options: Tm1CallOptions | undefined,
   ): Promise<T> {
-    const path = ODataPath.of(required(operation.importName, operation.name));
-    const request = (type ? Tm1Request.post(path, parameters, type) : (Tm1Request.post(path, parameters) as unknown as Tm1Request<T>)).requires(
-      operation.capability(),
-    );
-    return this.session.execute(request, options);
+    return this.session.execute(request(operation, parameters, type), options);
   }
+}
+
+function request<T>(operation: Tm1Operation, parameters: Record<string, unknown>, type: Tm1Model<T> | undefined): Tm1Request<T> {
+  const path = ODataPath.of(required(operation.importName, operation.name));
+  return (type ? Tm1Request.post(path, parameters, type) : (Tm1Request.post(path, parameters) as unknown as Tm1Request<T>)).requires(operation);
+}
+
+/** An empty `Config` asks for TM1's own configuration, as leaving it out does (11.8.03500.6 answers
+ * both alike), so on TM1 12, whose `GitInit` and `GitDeploy` have no `Config`, it's left out
+ * rather than refused. */
+function withConfig<T>(request: Tm1Request<T>): Tm1Request<T> {
+  return request.withParameterDefault("Config", {});
 }
 
 function flag(force: boolean): boolean {

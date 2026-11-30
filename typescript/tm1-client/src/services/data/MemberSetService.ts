@@ -51,7 +51,7 @@ export class MemberSetService extends Tm1Service {
     const operation = Tm1Operations.ExecuteMdxSetExpression;
     const request = Tm1Request.post(ODataPath.of(required(operation.importName, "importName")), { MDX: required(mdx, "mdx") }, CellsetAxis)
       .withQuery(query)
-      .requires(operation.capability());
+      .requires(operation);
     return this.session.execute(request, options);
   }
 

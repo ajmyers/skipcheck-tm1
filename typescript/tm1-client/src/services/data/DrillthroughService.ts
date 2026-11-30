@@ -64,7 +64,7 @@ export class DrillthroughService extends Tm1Service {
     return this.session.execute(
       Tm1Request.post(script(cellset, ordinal, drillthrough).action(operation.name), {}, Cellset)
         .withQuery(query)
-        .requires(operation.capability()),
+        .requires(operation),
       options,
     );
   }
@@ -72,20 +72,14 @@ export class DrillthroughService extends Tm1Service {
   /** `tm1.Execute` on a cell's relational drillthrough: its rows, as JSON, streamed. Needs schema 10.2.2.6. */
   executeRelational(cellset: string, ordinal: number, drillthrough: string, options?: Tm1CallOptions): Tm1Stream<unknown> {
     const operation = Tm1Operations.RelationalDrillthroughExecute;
-    return this.session.stream(
-      Tm1Request.postList(script(cellset, ordinal, drillthrough).action(operation.name), {}, Json).requires(operation.capability()),
-      options,
-    );
+    return this.session.stream(Tm1Request.postList(script(cellset, ordinal, drillthrough).action(operation.name), {}, Json).requires(operation), options);
   }
 
   /** `tm1.ExecuteWithRowset` on a cell's relational drillthrough: its rows, kept as a rowset to read
    * with {@link rows}. Needs schema 11.6.0. */
   executeRelationalWithRowset(cellset: string, ordinal: number, drillthrough: string, options?: Tm1CallOptions): Promise<Rowset> {
     const operation = Tm1Operations.RelationalDrillthroughExecuteWithRowset;
-    return this.session.execute(
-      Tm1Request.post(script(cellset, ordinal, drillthrough).action(operation.name), {}, Rowset).requires(operation.capability()),
-      options,
-    );
+    return this.session.execute(Tm1Request.post(script(cellset, ordinal, drillthrough).action(operation.name), {}, Rowset).requires(operation), options);
   }
 
   /** `ExecuteCubeDrillthrough`: runs a cube drillthrough process (such as `}Drill_Sales`) directly,
@@ -93,24 +87,21 @@ export class DrillthroughService extends Tm1Service {
    * deleted. Needs schema 11.2.0. */
   executeProcess(process: string, parameters: readonly ProcessParameterPatch[], query?: ODataQuery | null, options?: Tm1CallOptions): Promise<Cellset> {
     const operation = Tm1Operations.ExecuteCubeDrillthrough;
-    return this.session.execute(
-      Tm1Request.post(root(operation), processBody(process, parameters), Cellset).withQuery(query).requires(operation.capability()),
-      options,
-    );
+    return this.session.execute(Tm1Request.post(root(operation), processBody(process, parameters), Cellset).withQuery(query).requires(operation), options);
   }
 
   /** `ExecuteRelationalDrillthrough`: runs a relational drillthrough process directly; its rows, as
    * JSON, streamed. Needs schema 11.2.0. */
   executeRelationalProcess(process: string, parameters: readonly ProcessParameterPatch[], options?: Tm1CallOptions): Tm1Stream<unknown> {
     const operation = Tm1Operations.ExecuteRelationalDrillthrough;
-    return this.session.stream(Tm1Request.postList(root(operation), processBody(process, parameters), Json).requires(operation.capability()), options);
+    return this.session.stream(Tm1Request.postList(root(operation), processBody(process, parameters), Json).requires(operation), options);
   }
 
   /** `ExecuteRelationalDrillthroughWithRowset`: runs a relational drillthrough process directly,
    * keeping its rows as a rowset. Needs schema 11.6.0. */
   executeRelationalProcessWithRowset(process: string, parameters: readonly ProcessParameterPatch[], options?: Tm1CallOptions): Promise<Rowset> {
     const operation = Tm1Operations.ExecuteRelationalDrillthroughWithRowset;
-    return this.session.execute(Tm1Request.post(root(operation), processBody(process, parameters), Rowset).requires(operation.capability()), options);
+    return this.session.execute(Tm1Request.post(root(operation), processBody(process, parameters), Rowset).requires(operation), options);
   }
 
   /** `GET Rowsets('id')`. */

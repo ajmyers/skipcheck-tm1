@@ -220,10 +220,7 @@ export class SubsetService extends Tm1Service {
     const body: Record<string, unknown> = { "Element@odata.bind": elementPath(dimension, hierarchy, element).toString() };
     if (position !== undefined && other !== undefined) body[position] = elementPath(dimension, hierarchy, other).toString();
     const operation = Tm1Operations.SubsetSetElement;
-    return this.session.execute(
-      Tm1Request.post(subsetPath(dimension, hierarchy, scope, subset).action(operation.name), body).requires(operation.capability()),
-      options,
-    );
+    return this.session.execute(Tm1Request.post(subsetPath(dimension, hierarchy, scope, subset).action(operation.name), body).requires(operation), options);
   }
 }
 
@@ -255,5 +252,5 @@ function elementPath(dimension: string, hierarchy: string, element: string): ODa
 }
 
 function action<T>(operation: Tm1Operation, target: ODataPath, body: Record<string, unknown>, type: Tm1Model<T>): Tm1Request<T> {
-  return Tm1Request.post(target.action(operation.name), body, type).requires(operation.capability());
+  return Tm1Request.post(target.action(operation.name), body, type).requires(operation);
 }

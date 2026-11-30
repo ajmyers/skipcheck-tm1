@@ -180,5 +180,5 @@ function elementPath(dimension: string, hierarchy: string, element: string): ODa
 }
 
 function action(operation: Tm1Operation, dimension: string, hierarchy: string, element: string, body: Record<string, unknown>): Tm1Request<void> {
-  return Tm1Request.post(elementPath(dimension, hierarchy, element).action(operation.name), body).requires(operation.capability());
+  return Tm1Request.post(elementPath(dimension, hierarchy, element).action(operation.name), body).requires(operation);
 }

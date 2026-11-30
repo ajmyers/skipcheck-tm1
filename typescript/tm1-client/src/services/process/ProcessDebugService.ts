@@ -88,10 +88,7 @@ export class ProcessDebugService extends Tm1Service {
   debug(process: string, parameters?: Tm1Map<unknown> | null, query?: ODataQuery | null, options?: Tm1CallOptions): Promise<ProcessDebugContext> {
     const operation = Tm1Operations.ProcessDebug;
     const path = ODataPath.of("Processes").key(required(process, "process")).action(operation.name);
-    return this.session.execute(
-      Tm1Request.post(path, withParameters({}, parameters), ProcessDebugContext).withQuery(query).requires(operation.capability()),
-      options,
-    );
+    return this.session.execute(Tm1Request.post(path, withParameters({}, parameters), ProcessDebugContext).withQuery(query).requires(operation), options);
   }
 
   /** Debugs a process for the length of `work` (given the context: set breakpoints, step, read
@@ -262,7 +259,7 @@ export class ProcessDebugService extends Tm1Service {
 }
 
 function step(operation: Tm1Operation, id: string, query: ODataQuery | null | undefined): Tm1Request<ProcessDebugContext> {
-  return Tm1Request.post(contextPath(id).action(operation.name), {}, ProcessDebugContext).withQuery(query).requires(operation.capability());
+  return Tm1Request.post(contextPath(id).action(operation.name), {}, ProcessDebugContext).withQuery(query).requires(operation);
 }
 
 function contextPath(id: string): ODataPath {

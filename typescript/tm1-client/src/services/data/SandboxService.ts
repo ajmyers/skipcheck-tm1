@@ -134,5 +134,5 @@ function sandbox(name: string): ODataPath {
 }
 
 function action(operation: Tm1Operation, name: string, body: Record<string, unknown>): Tm1Request<void> {
-  return Tm1Request.post(sandbox(name).action(operation.name), body).requires(operation.capability());
+  return Tm1Request.post(sandbox(name).action(operation.name), body).requires(operation);
 }
