@@ -20,6 +20,7 @@ import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
 import io.skipcheck.tm1.client.version.Tm1Capabilities;
 import io.skipcheck.tm1.client.version.Tm1Support;
 import io.skipcheck.tm1.client.version.Tm1SupportFact;
+import io.skipcheck.tm1.client.version.Tm1SupportMode;
 import io.skipcheck.tm1.client.version.Tm1SupportStatus;
 import io.skipcheck.tm1.client.version.Tm1Version;
 import tools.jackson.databind.JsonNode;
@@ -28,7 +29,8 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Every case of {@code spec/conformance/support.json}, which the Python, .NET and
  * TypeScript clients evaluate too: what a server's support status is for a feature, from
- * the case's own facts, and its {@code $metadata} where the case has a schema.
+ * the case's own facts, and its {@code $metadata} where the case has a schema, and what
+ * each {@link Tm1SupportMode} does with a call to it.
  */
 class SupportConformanceTest {
 
@@ -63,6 +65,23 @@ class SupportConformanceTest {
 		assertThat(support.certified()).isEqualTo(expect.path("certified").asBoolean());
 		JsonNode index = expect.path("fact");
 		assertThat(support.fact()).isEqualTo(index.isNull() ? null : facts.get(index.asInt()));
+		@Nullable Boolean setting = setting(c.path("condition"));
+		JsonNode outcomes = expect.path("outcomes");
+		assertThat(outcomes.size()).isEqualTo(Tm1SupportMode.values().length);
+		for (Tm1SupportMode mode : Tm1SupportMode.values()) {
+			assertThat(mode.outcome(support, setting).name().toLowerCase(Locale.ROOT)).as(mode.name())
+				.isEqualTo(outcomes.path(mode.name().toLowerCase(Locale.ROOT)).asString());
+		}
+	}
+
+	/** A conditional feature's setting: on, off, or unreadable (or no condition). */
+	private static @Nullable Boolean setting(JsonNode condition) {
+		return switch (condition.isMissingNode() ? "unreadable" : condition.asString()) {
+			case "on" -> Boolean.TRUE;
+			case "off" -> Boolean.FALSE;
+			case "unreadable" -> null;
+			default -> throw new IllegalArgumentException("Not a condition: " + condition);
+		};
 	}
 
 	private static Tm1Support answer(JsonNode c, String feature, @Nullable Tm1Version version,

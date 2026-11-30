@@ -13,10 +13,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 
@@ -52,6 +54,12 @@ import io.skipcheck.tm1.client.odata.Utf8Repair;
 import io.skipcheck.tm1.client.version.Tm1Capabilities;
 import io.skipcheck.tm1.client.version.Tm1Capability;
 import io.skipcheck.tm1.client.version.Tm1Dialect;
+import io.skipcheck.tm1.client.version.Tm1Support;
+import io.skipcheck.tm1.client.version.Tm1SupportFact;
+import io.skipcheck.tm1.client.version.Tm1SupportMode;
+import io.skipcheck.tm1.client.version.Tm1SupportOutcome;
+import io.skipcheck.tm1.client.version.Tm1SupportStatus;
+import io.skipcheck.tm1.client.version.Tm1SupportWarning;
 import io.skipcheck.tm1.client.version.Tm1Version;
 import io.skipcheck.tm1.csdl.CsdlDocument;
 import io.skipcheck.tm1.csdl.CsdlParseException;
@@ -141,6 +149,18 @@ final class Connection {
 
 	/** Logged once per connection if TM1 ignores {@code Prefer: wait=<N>}. */
 	private final AtomicBoolean loggedIgnoredAsyncWait = new AtomicBoolean();
+
+	/** The features whose warning was logged: once per feature per session. */
+	private final Set<String> loggedFeatures = ConcurrentHashMap.newKeySet();
+
+	/** Logged once per connection if no support fact was seen on a version this new. */
+	private final AtomicBoolean loggedUncertified = new AtomicBoolean();
+
+	/**
+	 * Each server setting a conditional feature depends on, read once per session: on,
+	 * off, or empty if it couldn't be read.
+	 */
+	private final Map<String, Mono<Optional<Boolean>>> settings = new ConcurrentHashMap<>();
 
 	/** Set once by {@link #close()}. Guarded by this. */
 	private boolean closed;
@@ -324,6 +344,119 @@ final class Connection {
 			}
 			return Mono.just(changed ? request.withBody(sent) : request);
 		});
+	}
+
+	/**
+	 * Checks calls to features against what the server's version does with them, as the
+	 * policy's mode says: fails with the {@link Tm1UnsupportedOperationException} of the
+	 * first feature it refuses, or gives the warnings for the call, which the listener
+	 * has heard, each once, and the log, once per feature per session. A conditional
+	 * feature's setting is read the first time it's needed. Nothing calls this before a
+	 * request yet: requests don't carry their features (#494).
+	 * @param features the features the call uses
+	 * @param policy the view's mode and listener
+	 * @return the warnings, or the refusal
+	 */
+	Mono<List<Tm1SupportWarning>> checkSupport(List<String> features, SupportPolicy policy) {
+		if (features.isEmpty()) {
+			return Mono.just(List.of());
+		}
+		return capabilities().flatMap(c -> {
+			noteUncertified(c);
+			return Flux.fromIterable(features).concatMap(feature -> {
+				Tm1Support support = c.status(feature);
+				@Nullable Tm1SupportFact fact = support.fact();
+				@Nullable String condition = fact == null ? null : fact.condition();
+				Mono<Optional<Boolean>> setting = support.status() == Tm1SupportStatus.CONDITIONAL && condition != null
+						&& policy.mode() != Tm1SupportMode.OFF ? setting(condition) : Mono.just(Optional.empty());
+				return setting.map(on -> new Checked(support, policy.mode().outcome(support, on.orElse(null))));
+			}).collectList().flatMap(checked -> {
+				@Nullable Tm1Version version = c.productVersion().orElse(null);
+				for (Checked check : checked) {
+					if (check.outcome() == Tm1SupportOutcome.REFUSE) {
+						return Mono.error(Tm1SupportWarning.of(check.support(), version).refusal());
+					}
+				}
+				List<Tm1SupportWarning> warnings = checked.stream()
+					.filter(check -> check.outcome() == Tm1SupportOutcome.WARN)
+					.map(check -> Tm1SupportWarning.of(check.support(), version))
+					.toList();
+				warnings.forEach(warning -> warn(warning, policy.listener()));
+				return Mono.just(warnings);
+			});
+		});
+	}
+
+	private record Checked(Tm1Support support, Tm1SupportOutcome outcome) {
+	}
+
+	private void warn(Tm1SupportWarning warning, @Nullable Consumer<Tm1SupportWarning> listener) {
+		if (loggedFeatures.add(warning.feature())) {
+			log.warn("{}", warning.message());
+		}
+		if (listener != null) {
+			try {
+				listener.accept(warning);
+			}
+			catch (RuntimeException e) {
+				// The caller's listener can't fail the call: the warning is about the
+				// call
+				log.warn("The support warning listener failed on {}", warning.feature(), e);
+			}
+		}
+	}
+
+	/** Logs once if the server's version is newer than every one a fact was seen on. */
+	private void noteUncertified(Tm1Capabilities capabilities) {
+		@Nullable Tm1Version version = capabilities.productVersion().orElse(null);
+		if (version == null || loggedUncertified.get()) {
+			return;
+		}
+		capabilities.facts()
+			.stream()
+			.flatMap(fact -> fact.observed().stream())
+			.max(Tm1Version::compareTo)
+			.filter(newest -> newest.isBefore(version) && loggedUncertified.compareAndSet(false, true))
+			.ifPresent(newest -> log.warn(
+					"No support fact was seen on TM1 {} at {}: the newest seen is {}. Refusals the facts extrapolate to it are only warnings.",
+					version, root, newest));
+	}
+
+	/**
+	 * Whether a server setting is on, read from {@code ActiveConfiguration} once per
+	 * session, with concurrent callers sharing the read: empty if it couldn't be read,
+	 * which isn't tried again. A setting is off when it's unset (TM1 answers 204),
+	 * {@code null}, {@code false}, {@code 0} or empty, and on otherwise: TM1 12's
+	 * {@code Administration/LegacyTransactionLog} is a duration, such as {@code PT1H}.
+	 */
+	Mono<Optional<Boolean>> setting(String path) {
+		return settings.computeIfAbsent(path, p -> {
+			ODataPath at = ODataPath.of("ActiveConfiguration");
+			for (String segment : p.split("/", -1)) {
+				at = at.nav(segment);
+			}
+			return execute(Tm1Request.get(at, ODataQuery.none(), JsonNode.class))
+				.map(node -> Optional.of(isOn(node.has("value") ? node.get("value") : node)))
+				.defaultIfEmpty(Optional.of(false))
+				.onErrorResume(e -> {
+					log.warn("Couldn't read TM1's setting ActiveConfiguration/{} at {}: {}", p, root, e.toString());
+					return Mono.just(Optional.empty());
+				})
+				.cache();
+		});
+	}
+
+	private static boolean isOn(@Nullable JsonNode value) {
+		if (value == null || value.isNull() || value.isMissingNode()) {
+			return false;
+		}
+		if (value.isBoolean()) {
+			return value.asBoolean();
+		}
+		if (value.isNumber()) {
+			return value.asDouble() != 0;
+		}
+		return !value.isString() || !value.asString().isEmpty();
 	}
 
 	/**

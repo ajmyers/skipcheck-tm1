@@ -4,8 +4,10 @@ package io.skipcheck.tm1.client.session;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 import org.jspecify.annotations.Nullable;
@@ -20,6 +22,8 @@ import io.skipcheck.tm1.client.auth.Tm1Authenticator;
 import io.skipcheck.tm1.client.error.Tm1ErrorClassifier;
 import io.skipcheck.tm1.client.version.Tm1Capabilities;
 import io.skipcheck.tm1.client.version.Tm1Dialect;
+import io.skipcheck.tm1.client.version.Tm1SupportMode;
+import io.skipcheck.tm1.client.version.Tm1SupportWarning;
 import io.skipcheck.tm1.client.version.Tm1Version;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -79,18 +83,21 @@ public final class Tm1Session {
 
 	private final @Nullable BatchQueue batch;
 
-	Tm1Session(Connection connection) {
-		this(connection, null, null, null, null, null);
+	private final SupportPolicy support;
+
+	Tm1Session(Connection connection, SupportPolicy support) {
+		this(connection, null, null, null, null, null, support);
 	}
 
 	private Tm1Session(Connection connection, @Nullable String sandbox, @Nullable String changeSet,
-			@Nullable Duration async, @Nullable Duration asyncWait, @Nullable BatchQueue batch) {
+			@Nullable Duration async, @Nullable Duration asyncWait, @Nullable BatchQueue batch, SupportPolicy support) {
 		this.connection = Objects.requireNonNull(connection, "connection");
 		this.sandbox = sandbox;
 		this.changeSet = changeSet;
 		this.async = async;
 		this.asyncWait = asyncWait;
 		this.batch = batch;
+		this.support = Objects.requireNonNull(support, "support");
 	}
 
 	/**
@@ -197,7 +204,7 @@ public final class Tm1Session {
 		if (name.isBlank()) {
 			throw new IllegalArgumentException("sandbox name is blank");
 		}
-		return new Tm1Session(connection, name, changeSet, async, asyncWait, batch);
+		return new Tm1Session(connection, name, changeSet, async, asyncWait, batch, support);
 	}
 
 	/**
@@ -205,7 +212,7 @@ public final class Tm1Session {
 	 * @return the view, or this session if it has no sandbox
 	 */
 	public Tm1Session withoutSandbox() {
-		return sandbox == null ? this : new Tm1Session(connection, null, changeSet, async, asyncWait, batch);
+		return sandbox == null ? this : new Tm1Session(connection, null, changeSet, async, asyncWait, batch, support);
 	}
 
 	/**
@@ -216,7 +223,7 @@ public final class Tm1Session {
 	 */
 	public Tm1SessionBatch batch() {
 		BatchQueue queue = new BatchQueue(connection, connection.mapper());
-		return new Tm1SessionBatch(queue, new Tm1Session(connection, sandbox, changeSet, null, null, queue));
+		return new Tm1SessionBatch(queue, new Tm1Session(connection, sandbox, changeSet, null, null, queue, support));
 	}
 
 	/**
@@ -239,7 +246,7 @@ public final class Tm1Session {
 		if (every.isNegative() || every.isZero()) {
 			throw new IllegalArgumentException("The poll interval must be positive: " + every);
 		}
-		return new Tm1Session(connection, sandbox, changeSet, every, null, batch);
+		return new Tm1Session(connection, sandbox, changeSet, every, null, batch, support);
 	}
 
 	/**
@@ -268,7 +275,7 @@ public final class Tm1Session {
 		if (wait.toNanosPart() != 0) {
 			throw new IllegalArgumentException("The async wait must be whole seconds: " + wait);
 		}
-		return new Tm1Session(connection, sandbox, changeSet, every, wait, batch);
+		return new Tm1Session(connection, sandbox, changeSet, every, wait, batch, support);
 	}
 
 	/**
@@ -276,7 +283,7 @@ public final class Tm1Session {
 	 * @return the view, or this session if it isn't async
 	 */
 	public Tm1Session withoutAsync() {
-		return async == null ? this : new Tm1Session(connection, sandbox, changeSet, null, null, batch);
+		return async == null ? this : new Tm1Session(connection, sandbox, changeSet, null, null, batch, support);
 	}
 
 	/**
@@ -318,7 +325,7 @@ public final class Tm1Session {
 		if (id.isBlank()) {
 			throw new IllegalArgumentException("change set ID is blank");
 		}
-		return new Tm1Session(connection, sandbox, id, async, asyncWait, batch);
+		return new Tm1Session(connection, sandbox, id, async, asyncWait, batch, support);
 	}
 
 	/**
@@ -326,7 +333,7 @@ public final class Tm1Session {
 	 * @return the view, or this session if it has no change set
 	 */
 	public Tm1Session withoutChangeSet() {
-		return changeSet == null ? this : new Tm1Session(connection, sandbox, null, async, asyncWait, batch);
+		return changeSet == null ? this : new Tm1Session(connection, sandbox, null, async, asyncWait, batch, support);
 	}
 
 	/**
@@ -335,6 +342,45 @@ public final class Tm1Session {
 	 */
 	public Optional<String> changeSet() {
 		return Optional.ofNullable(changeSet);
+	}
+
+	/**
+	 * A view of this session that holds calls to what the server's version does as
+	 * {@code mode} says, rather than as the builder's
+	 * {@link Builder#supportMode(Tm1SupportMode) supportMode}. Like {@link #withSandbox},
+	 * the view shares this session's login and connections.
+	 * @param mode the mode
+	 * @return the view
+	 */
+	public Tm1Session withSupportMode(Tm1SupportMode mode) {
+		return new Tm1Session(connection, sandbox, changeSet, async, asyncWait, batch, support.withMode(mode));
+	}
+
+	/**
+	 * A view of this session whose support warnings go to {@code listener}, instead of
+	 * the builder's {@link Builder#onWarning(Consumer) onWarning}. Like
+	 * {@link #withSandbox}, the view shares this session's login and connections.
+	 * @param listener hears each warning of each call, before it's sent
+	 * @return the view
+	 */
+	public Tm1Session withOnWarning(Consumer<Tm1SupportWarning> listener) {
+		return new Tm1Session(connection, sandbox, changeSet, async, asyncWait, batch, support.withListener(listener));
+	}
+
+	/**
+	 * How this view holds calls to what the server's version does.
+	 * @return the mode
+	 */
+	public Tm1SupportMode supportMode() {
+		return support.mode();
+	}
+
+	/**
+	 * Checks calls to features as this view's mode says, before sending: the warnings,
+	 * which its listener has heard, or the refusal.
+	 */
+	Mono<List<Tm1SupportWarning>> checkSupport(List<String> features) {
+		return connection.checkSupport(features, support);
 	}
 
 	/**
@@ -454,6 +500,8 @@ public final class Tm1Session {
 
 		private @Nullable ClientHttpConnector connector;
 
+		private SupportPolicy support = SupportPolicy.DEFAULT;
+
 		private Builder() {
 		}
 
@@ -474,6 +522,7 @@ public final class Tm1Session {
 			copy.observations = observations;
 			copy.webClient = webClient == null ? null : webClient.clone();
 			copy.connector = connector;
+			copy.support = support;
 			return copy;
 		}
 
@@ -685,6 +734,33 @@ public final class Tm1Session {
 			return this;
 		}
 
+		/**
+		 * How the session holds calls to what the server's version does: a call the
+		 * server would refuse anyway is refused before it's sent, and one it would accept
+		 * and then drop or answer with nothing is sent with a warning. See
+		 * {@link Tm1SupportMode}; {@link Tm1SupportMode#WARN} unless set.
+		 * {@link Tm1Session#withSupportMode} changes it for a view.
+		 * @param mode the mode
+		 * @return this builder
+		 */
+		public Builder supportMode(Tm1SupportMode mode) {
+			this.support = support.withMode(mode);
+			return this;
+		}
+
+		/**
+		 * Who hears the session's support warnings, beyond the log, which gets one line
+		 * per feature per session: {@code listener} hears each warning of each call,
+		 * before it's sent. A listener that throws is logged, and the call goes on.
+		 * {@link Tm1Session#withOnWarning} changes it for a view.
+		 * @param listener the listener
+		 * @return this builder
+		 */
+		public Builder onWarning(Consumer<Tm1SupportWarning> listener) {
+			this.support = support.withListener(listener);
+			return this;
+		}
+
 		/** The clock for remembering refused logins; for tests and the pool. */
 		Builder nanoTime(LongSupplier nanoTime) {
 			this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
@@ -725,7 +801,7 @@ public final class Tm1Session {
 				.build();
 			ObjectMapper json = mapper != null ? mapper : JsonMapper.builder().build();
 			return new Tm1Session(new Connection(web, baseUrl, dialect, authenticator, sessionContext, impersonate,
-					timeouts, classifier, json, observations, nanoTime, capabilitiesCache));
+					timeouts, classifier, json, observations, nanoTime, capabilitiesCache), support);
 		}
 
 		private static ClientHttpConnector nettyConnector(Tm1Timeouts timeouts) {
