@@ -206,6 +206,11 @@
 			},
 			"prepare": [
 				{
+					"method": "DELETE",
+					"path": "Processes('{p}Second')",
+					"optional": true
+				},
+				{
 					"method": "POST",
 					"path": "Processes",
 					"body": {
@@ -217,19 +222,19 @@
 								"Type": "String"
 							}
 						]
-					}
-				}
-			],
-			"finish": [
-				{
-					"method": "DELETE",
-					"path": "Processes('{p}Second')"
+					},
+					"undo": [
+						{
+							"method": "DELETE",
+							"path": "Processes('{p}Second')"
+						}
+					]
 				}
 			],
 			"notRequired": [
 				"Parameters"
 			],
-			"$comment": "TM1 refuses a task PATCH without its process's parameters (\"Mismatch between task parameter count and process parameter count\"), whatever else it sets: every PATCH carries them (patchWith)",
+			"$comment": "TM1 refuses a task PATCH without its process's parameters (\"Mismatch between task parameter count and process parameter count\"), whatever else it sets: every PATCH carries them (patchWith). prepare clears a {p}Second a run before left, makes it, and deletes it after only if it made it",
 			"patchWith": {
 				"Parameters": [
 					{
@@ -504,7 +509,7 @@
 					"Caption": "Un cube"
 				}
 			},
-			"$comment": "TM1 can't delete a translation, so each try takes a locale of its own: there are more than the case tries. A caption is translated only where the owner has a Caption attribute, which prepare makes; the base translates only it, as a key of another attribute is the fixture's name, not the type's",
+			"$comment": "TM1 can't delete a translation, so each try takes a locale of its own: there are more than the case tries. A caption is translated only where the owner has a Caption attribute, which prepare makes, and undoes after only if it made it: a server that has a Caption cube attribute already ends the case untouched, its prepare refused; the base translates only it, as a key of another attribute is the fixture's name, not the type's",
 			"names": [
 				"de",
 				"es",
@@ -549,13 +554,13 @@
 					"body": {
 						"Name": "Caption",
 						"Type": "String"
-					}
-				}
-			],
-			"finish": [
-				{
-					"method": "DELETE",
-					"path": "CubeAttributes('Caption')"
+					},
+					"undo": [
+						{
+							"method": "DELETE",
+							"path": "CubeAttributes('Caption')"
+						}
+					]
 				}
 			]
 		},

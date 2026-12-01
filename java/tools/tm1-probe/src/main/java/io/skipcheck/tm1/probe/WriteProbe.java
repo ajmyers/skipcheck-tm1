@@ -382,53 +382,104 @@ public final class WriteProbe {
 	 * ({@code "capture": {"field": "ID", "as": "context"}}; of a list's first member),
 	 * which the case then uses as {@code {context}}; and repeat until a field of its
 	 * answer has a value ({@code "until": {"field": "Status", "is": "Complete"}}), at
-	 * most 10 times.
+	 * most 10 times. A prepare step can be {@code optional} (clearing a leftover of the
+	 * probe's own: its failure is no matter), and can name its own {@code undo} steps,
+	 * run after only if it succeeded, last first: so nothing the probe didn't make is
+	 * deleted. A prepare step that fails, or a capture that finds nothing, ends the case
+	 * with a {@code prepare} outcome. A finish step naming a capture the prepare never
+	 * reached isn't run. A finish or undo step that fails is logged, and recorded as the
+	 * case's {@code finish}.
 	 */
 	private JsonNode probeCase(JsonNode c) {
 		if (!c.has("prepare")) {
 			return probeShaped(c);
 		}
 		Map<String, String> vars = new TreeMap<>();
-		JsonNode prepared = c;
+		List<JsonNode> undo = new ArrayList<>();
+		JsonNode result = null;
+		List<ObjectNode> failed = new ArrayList<>();
 		try {
-			for (JsonNode step : c.path("prepare")) {
-				JsonNode s = withVars(step, vars);
-				ProbeClient.Answer answer = client.send(s.path("method").asString(),
-						text(s.path("path").asString(), ""), s.has("body") ? substitute(s.path("body"), "") : null);
-				if (!answer.ok()) {
-					ObjectNode result = NODES.objectNode();
-					result.put("type", c.path("type").asString());
-					result.set("prepare", outcome(answer));
-					return result;
-				}
-				if (s.has("capture") && answer.body() != null) {
-					// From a list, such as a folder's contents by name: its first member
-					JsonNode from = answer.body().path("value").isArray() ? answer.body().path("value").path(0)
-							: answer.body();
-					vars.put(s.path("capture").path("as").asString(),
-							from.path(s.path("capture").path("field").asString()).asString());
-				}
-			}
-			prepared = withVars(c, vars);
-			return probeShaped(prepared);
+			result = prepareAndProbe(c, vars, undo);
 		}
 		finally {
-			for (JsonNode step : withVars(c.path("finish"), vars)) {
-				for (int i = 0; i < 10; i++) {
-					ProbeClient.Answer answer = client.send(step.path("method").asString(),
-							text(step.path("path").asString(), ""),
-							step.has("body") ? substitute(step.path("body"), "") : null);
-					JsonNode until = step.path("until");
-					if (until.isMissingNode() || answer.body() == null || !answer.ok()
-							|| answer.body()
-								.path(until.path("field").asString())
-								.asString()
-								.equals(until.path("is").asString())) {
-						break;
-					}
+			List<JsonNode> after = new ArrayList<>(undo);
+			Collections.reverse(after);
+			withVars(c.path("finish"), vars).forEach(after::add);
+			// A finish step naming a capture its prepare never reached has nothing to end
+			List<String> captures = new ArrayList<>();
+			c.path("prepare").forEach(p -> {
+				if (p.has("capture") && !vars.containsKey(p.path("capture").path("as").asString())) {
+					captures.add("{" + p.path("capture").path("as").asString() + "}");
+				}
+			});
+			after.removeIf(step -> captures.stream().anyMatch(step.toString()::contains));
+			for (JsonNode step : after) {
+				ProbeClient.Answer answer = finishStep(withVars(step, vars));
+				// Something already gone (a breakpoint the case deleted) is no failure
+				boolean gone = answer.status() == 404 && step.path("method").asString().equals("DELETE");
+				if (!answer.ok() && !gone) {
+					log.accept("finish failed: " + step.path("method").asString() + " "
+							+ text(withVars(step, vars).path("path").asString(), "") + ": " + answer.status());
+					failed.add(outcome(answer));
 				}
 			}
 		}
+		if (!failed.isEmpty() && result instanceof ObjectNode o) {
+			o.set("finish", failed.get(0));
+		}
+		return result;
+	}
+
+	private JsonNode prepareAndProbe(JsonNode c, Map<String, String> vars, List<JsonNode> undo) {
+		for (JsonNode step : c.path("prepare")) {
+			JsonNode s = withVars(step, vars);
+			ProbeClient.Answer answer = client.send(s.path("method").asString(), text(s.path("path").asString(), ""),
+					s.has("body") ? substitute(s.path("body"), "") : null);
+			if (s.path("optional").asBoolean(false)) {
+				continue;
+			}
+			if (!answer.ok()) {
+				ObjectNode result = NODES.objectNode();
+				result.put("type", c.path("type").asString());
+				result.set("prepare", outcome(answer));
+				return result;
+			}
+			step.path("undo").forEach(undo::add);
+			if (s.has("capture")) {
+				// From a list, such as a folder's contents by name: its first member
+				JsonNode body = answer.body() == null ? NODES.missingNode() : answer.body();
+				JsonNode from = body.path("value").isArray() ? body.path("value").path(0) : body;
+				String as = s.path("capture").path("as").asString();
+				String found = from.path(s.path("capture").path("field").asString()).asString("");
+				if (found.isEmpty()) {
+					// Nothing to run the case in: not a refusal of the write
+					ObjectNode result = NODES.objectNode();
+					result.put("type", c.path("type").asString());
+					result.putObject("prepare").put("outcome", "untested").put("why", "captured no " + as);
+					return result;
+				}
+				vars.put(as, found);
+			}
+		}
+		return probeShaped(withVars(c, vars));
+	}
+
+	/** A finish step, repeated until its answer's field has the value it waits for. */
+	private ProbeClient.Answer finishStep(JsonNode step) {
+		ProbeClient.Answer answer = null;
+		for (int i = 0; i < 10; i++) {
+			answer = client.send(step.path("method").asString(), text(step.path("path").asString(), ""),
+					step.has("body") ? substitute(step.path("body"), "") : null);
+			JsonNode until = step.path("until");
+			if (until.isMissingNode() || answer.body() == null || !answer.ok()
+					|| answer.body()
+						.path(until.path("field").asString())
+						.asString()
+						.equals(until.path("is").asString())) {
+				break;
+			}
+		}
+		return Objects.requireNonNull(answer);
 	}
 
 	/** A node with {@code {var}} replaced in every string, keys included. */
@@ -1343,13 +1394,18 @@ public final class WriteProbe {
 				// nested
 				// in ({holder}: an element's edge, whose parent it is), and what goes
 				// with
-				// it in the same body (a hierarchy's edge, with the elements it joins)
+				// it in the same body (a hierarchy's edge, with the elements it joins);
+				// and what
+				// a PATCH's object starts with (edges of its own, so the PATCH shows
+				// whether it
+				// adds or replaces)
 				Function<String, Sent> ownBody = holder -> {
 					String nestedName = prefix + "N" + String.format(Locale.ROOT, "%03d", sequence++);
 					Map<String, String> vars = Map.of("holder", holder);
 					JsonNode made = substitute(withVars(own.path("body"), vars), nestedName);
 					JsonNode with = substitute(withVars(own.path("with"), vars), nestedName);
-					return new Sent(nav, many ? NODES.arrayNode().add(made) : made, bodyKey(made), null, with);
+					JsonNode start = substitute(withVars(own.path("start"), vars), nestedName);
+					return new Sent(nav, many ? NODES.arrayNode().add(made) : made, bodyKey(made), null, with, start);
 				};
 				post.set("nested", navPost(shape, nav, ownBody));
 				patch.set("nested", navPatch(shape, nav, ownBody));
@@ -1384,13 +1440,15 @@ public final class WriteProbe {
 	/**
 	 * What a navigation write sends: the property, its value, the key the navigation
 	 * should then hold, what to delete after (a nested entity), or null, and what goes
-	 * with it in the same body (a nested edge's elements), or nothing.
+	 * with it in the same body (a nested edge's elements), or nothing, and what a PATCH's
+	 * object is made with first (a hierarchy's own edges, for a PATCH to replace or add
+	 * to), or nothing.
 	 */
-	private record Sent(String property, JsonNode value, @Nullable String key, @Nullable String cleanup,
-			JsonNode with) {
+	private record Sent(String property, JsonNode value, @Nullable String key, @Nullable String cleanup, JsonNode with,
+			JsonNode start) {
 
 		Sent(String property, JsonNode value, @Nullable String key, @Nullable String cleanup) {
-			this(property, value, key, cleanup, NODES.objectNode());
+			this(property, value, key, cleanup, NODES.objectNode(), NODES.objectNode());
 		}
 
 	}
@@ -1463,13 +1521,15 @@ public final class WriteProbe {
 	}
 
 	private JsonNode navPatch(Shape shape, String nav, Function<String, Sent> make) {
-		Made made = shape.post(shape.fresh());
+		String name = shape.fresh();
+		Sent sent = make.apply(name);
+		Made made = shape.post(name, merge(shape.body(name), sent.start()));
 		if (!made.ok()) {
 			shape.remove(made);
+			cleanup(sent);
 			return outcome(made.answer());
 		}
 		List<String> before = navKeys(made.where(), nav);
-		Sent sent = make.apply(made.name());
 		ObjectNode body = merge(shape.patchBody(made.name()), sent.with());
 		body.set(sent.property(), sent.value());
 		ProbeClient.Answer answer = client.send("PATCH", made.where(), body);
