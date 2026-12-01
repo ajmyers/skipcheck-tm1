@@ -138,3 +138,10 @@ def test_returns_a_secure_cookie_over_http_to_localhost(tm1: FakeTm1, tmp_path: 
         assert check(tm1, tmp_path) == 0
     assert tm1.opened == 1
 
+
+def test_goes_around_a_proxy_in_the_environment(tm1: FakeTm1, tmp_path: Path) -> None:
+    dead = "http://127.0.0.1:9"
+    proxies = {name: dead for name in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")}
+    proxies.update(no_proxy="", NO_PROXY="")
+    assert check(tm1, tmp_path, env=proxies) == 0
+    assert tm1.opened == 1
