@@ -255,7 +255,7 @@ export class Tm1Session implements AsyncDisposable {
   /** The items of a collection, fetching pages as they're needed (Java's `stream`). In a batch, the
    * request joins the batch at once, and its items are there once the batch has run.
    *
-   * A next link is followed with ordinary requests on the same session, in every view: the pages
+   * A next link is followed with ordinary GET requests, with no body, on the same session, in every view: the pages
    * after the first aren't part of an async request or of a batch. (TM1 11.8 doesn't page, so that
    * is untested against a server.) */
   stream<T>(request: Tm1Request<T>, options?: Tm1CallOptions): Tm1Stream<T> {
@@ -281,8 +281,12 @@ export class Tm1Session implements AsyncDisposable {
    * it are fetched with ordinary requests, as Java's: the rest of the collection isn't part of the
    * async result or the batch the first page came in. */
   private async *items<T>(request: Tm1Request<T>, first: Page<T>, signal: AbortSignal | undefined): AsyncGenerator<T> {
-    // The link carries the query and TM1's options already
-    const later = request.withQuery(ODataQuery.none());
+    // The link carries the query and TM1's options already. A GET with no body, whatever the first
+    // request was (#414): the link names a page to read, and an action's POST sent to it would run
+    // the action again. The request's headers and timeout go with it
+    let later = Tm1Request.list<T>(request.path, ODataQuery.none(), request.type);
+    for (const [name, value] of Object.entries(request.headers)) later = later.withHeader(name, value);
+    if (request.timeout !== undefined) later = later.withTimeout(request.timeout);
     // A stream is a request still running until it is finished or stopped, however long the caller
     // takes over a page: a pool keeps its session open meanwhile
     const release = this.connection.hold();

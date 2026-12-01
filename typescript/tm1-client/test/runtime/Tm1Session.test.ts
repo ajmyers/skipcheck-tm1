@@ -187,6 +187,31 @@ describe("Tm1Session", () => {
     expect(names).toEqual(["a", "b", "c"]);
   });
 
+  // A next link names a page to read: it's followed with a GET, with no body, whatever the request
+  // was. Sending the original POST to it would run the action again, or be refused. The request's
+  // own headers go with it.
+  it("follows a next link with a get without the body", async () => {
+    const tm1 = scripted()
+      .on("POST Cubes('Sales')/tm1.CheckFeeders", () =>
+        ScriptedTm1.json(200, '{"value":[{"Name":"a"}],"@odata.nextLink":"Cubes(\'Sales\')/tm1.CheckFeeders?$skiptoken=2"}'),
+      )
+      .on("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2", () => ScriptedTm1.json(200, '{"value":[{"Name":"b"}]}'));
+    const check = Tm1Request.postList<{ Name: string }>(ODataPath.of("Cubes").key("Sales").action("tm1.CheckFeeders"), {}).withHeader("X-Trace", "t1");
+
+    const names = await tm1
+      .session()
+      .stream(check)
+      .map((d) => d.Name)
+      .toArray();
+
+    expect(names).toEqual(["a", "b"]);
+    expect(tm1.requests("POST Cubes('Sales')/tm1.CheckFeeders")).toHaveLength(1);
+    const next = tm1.requests("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2")[0]!;
+    expect(next.text).toBe("");
+    expect(next.header("Content-Type")).toBeUndefined();
+    expect(next.header("X-Trace")).toBe("t1");
+  });
+
   it("refuses to stream a single response", () => {
     const tm1 = scripted();
     expect(() => tm1.session().stream(SERVER)).toThrow(TypeError);
