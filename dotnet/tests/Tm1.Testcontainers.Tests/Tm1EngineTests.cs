@@ -872,6 +872,21 @@ public class Tm1EngineWiringTests : TempDir
         await cognos.StoppedByTheCaller();
         Assert.Equal(1, own.Removed);
 
+        // With an Admin Server of the server's on it too (WithAdminServer after WithPassThrough), whichever stops last
+        var admin = new CreatedAdmin(Tm1Server);
+        server = new CreatedServer(Tm1Server);
+        own = new Recording();
+        engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network).WithPassThrough(server);
+        server.WithAdminServer(admin);
+        Assert.Same(own.Network, admin.Network);
+        server.Created = true;
+        admin.Created = true;
+        await engine.StopAsync();
+        await server.StoppedByTheCaller();
+        Assert.Equal(0, own.Removed);
+        await admin.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+
         // An engine started again on it keeps it, and removes it at its own stop
         server = new CreatedServer(Tm1Server);
         own = new Recording();
@@ -1030,6 +1045,20 @@ public class Tm1EngineWiringTests : TempDir
             WithUser("admin", "adminpw", "Admins");
         }
 
+        public bool Created { get; set; }
+
+        internal override bool IsCreated => Created;
+
+        public Task StoppedByTheCaller()
+        {
+            Created = false;
+            return StopAsync();
+        }
+    }
+
+    /// <summary>As <see cref="CreatedServer"/>, for an Admin Server.</summary>
+    private sealed class CreatedAdmin(Tm1Source source) : Tm1AdminServerContainer(source)
+    {
         public bool Created { get; set; }
 
         internal override bool IsCreated => Created;

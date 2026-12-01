@@ -1461,6 +1461,16 @@ describe("Tm1Engine wiring", () => {
       await super.stop();
     }
   }
+  class CreatedAdmin extends Tm1AdminServerContainer {
+    created = false;
+    override isRunning(): boolean {
+      return this.created;
+    }
+    override async stop(): Promise<void> {
+      this.created = false;
+      await super.stop();
+    }
+  }
   class CreatedEngine extends Tm1EngineContainer {
     created = false;
     override isRunning(): boolean {
@@ -1514,6 +1524,23 @@ describe("Tm1Engine wiring", () => {
     await server.stop();
     expect(own.removed).toBe(0);
     await cam.stop();
+    expect(own.removed).toBe(1);
+
+    // With an Admin Server of the server's on it too (withAdminServer after withPassThrough),
+    // whichever stops last
+    const admin = new CreatedAdmin(TM1);
+    server = new CreatedServer(TM1);
+    engine = new Tm1EngineContainer(SOURCE);
+    own = ownOf(engine);
+    engine.withPassThrough(server);
+    server.withAdminServer(admin);
+    expect(admin.getNetwork()).toBe(own);
+    server.created = true;
+    admin.created = true;
+    await engine.stop();
+    await server.stop();
+    expect(own.removed).toBe(0);
+    await admin.stop();
     expect(own.removed).toBe(1);
 
     // An engine started again on it keeps it, and removes it at its own stop

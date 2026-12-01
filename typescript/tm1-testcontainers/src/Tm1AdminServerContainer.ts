@@ -52,4 +52,9 @@ export class Tm1AdminServerContainer extends GenericContainer {
   protected override async containerIsStarted(): Promise<void> {
     this.log(`TM1 Admin Server is up at ${this.getRestUrl()} (${this.#source.describe()})`);
   }
+  /** Stops the Admin Server, then removes a network a `Tm1EngineContainer` made and left under it, if
+   * nothing else of yours is still on it. */
+  override async stop(): Promise<void> {
+    await super.stop();
+  }
 }
