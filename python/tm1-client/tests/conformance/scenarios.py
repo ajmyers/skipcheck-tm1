@@ -6,8 +6,10 @@ build/conformance-live/<language>/<name>.jsonl for scripts/compare-live-traffic.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -221,6 +223,10 @@ def _always(step: dict[str, Any]) -> bool:
     return True
 
 
+SETTLE_PAUSE = 0.5
+"""Seconds a settling step waits before it reads again, as the other clients."""
+
+
 def run(client: Any, traffic: Traffic, scenario: dict[str, Any], names: dict[str, str], applies: Callable[[dict[str, Any]], bool] = _always) -> list[str]:
     """Runs the scenario with a sync client; the steps whose expectation failed. Its ``finally`` steps
     always run. What a step saves joins ``names``, so the traffic written after it has TM1's made-up
@@ -234,7 +240,14 @@ def run(client: Any, traffic: Traffic, scenario: dict[str, Any], names: dict[str
                 continue
             traffic.step = f"steps[{i}]"
             outcome = _outcome(_invoke(client, step, names, kept), step, kept)
-            why = check(substitute(step["expect"], names), outcome) or save(step, outcome, names)
+            why = check(substitute(step["expect"], names), outcome)
+            # A read TM1 answers late settles: it's read again until it meets its expectation, or the step's time is up
+            until = time.monotonic() + float(step.get("settles", 0))
+            while why and "settles" in step and time.monotonic() + SETTLE_PAUSE <= until:
+                time.sleep(SETTLE_PAUSE)
+                outcome = _outcome(_invoke(client, step, names, kept), step, kept)
+                why = check(substitute(step["expect"], names), outcome)
+            why = why or save(step, outcome, names)
             if why:
                 failures.append(f"step {i} {step['service']}.{step['method']}: {why}")
                 break
@@ -265,7 +278,13 @@ async def arun(
                 continue
             traffic.step = f"steps[{i}]"
             outcome = await _aoutcome(_invoke(client, step, names, kept), step, kept)
-            why = check(substitute(step["expect"], names), outcome) or save(step, outcome, names)
+            why = check(substitute(step["expect"], names), outcome)
+            until = time.monotonic() + float(step.get("settles", 0))
+            while why and "settles" in step and time.monotonic() + SETTLE_PAUSE <= until:
+                await asyncio.sleep(SETTLE_PAUSE)
+                outcome = await _aoutcome(_invoke(client, step, names, kept), step, kept)
+                why = check(substitute(step["expect"], names), outcome)
+            why = why or save(step, outcome, names)
             if why:
                 failures.append(f"step {i} {step['service']}.{step['method']}: {why}")
                 break

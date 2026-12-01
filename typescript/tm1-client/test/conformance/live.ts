@@ -37,6 +37,10 @@ export interface Step {
   tm1Before?: string;
   /** The install the step needs, `writable` or `readOnly` (see {@link applies}). */
   install?: string;
+  /** For a read TM1 answers late: the seconds it may take to meet its expectation. */
+  settles?: number;
+  /** The requests a step repeats, compared as one (`METHOD target`, a regular expression). */
+  repeats?: string;
 }
 
 export interface Scenario {
@@ -206,6 +210,9 @@ export function applies(
   return node.tm1Before === undefined || version.compareTo(Tm1Version.parse(node.tm1Before)) < 0;
 }
 
+/** How long a settling step waits before it reads again, as the other clients. */
+export const SETTLE_PAUSE_MS = 500;
+
 /** Runs the scenario; the steps whose expectation failed. Its `finally` steps always run. What a
  * step saves joins `names`, so the traffic written after it has TM1's made-up values as their
  * placeholders too. Only the steps `applies` accepts run: one it refuses sends nothing
@@ -224,8 +231,21 @@ export async function run(
     for (const [i, step] of scenario.steps.entries()) {
       if (!applies(step)) continue;
       traffic.step = `steps[${i}]`;
-      const got = await outcome(client, step, names, kept);
-      const why = check(substitute(step.expect ?? {}, names), got) ?? save(step, got, names);
+      let got = await outcome(client, step, names, kept);
+      let why = check(substitute(step.expect ?? {}, names), got);
+      // A read TM1 answers late settles: it's read again until it meets its expectation, or the step's
+      // time is up
+      if (why && step.settles !== undefined) {
+        // A monotonic clock: a change to the wall clock can't stretch or cut the step's time
+        const until = performance.now() + step.settles * 1000;
+        // Read every half second, none after the step's time
+        while (why && performance.now() + SETTLE_PAUSE_MS <= until) {
+          await new Promise((resolve) => setTimeout(resolve, SETTLE_PAUSE_MS));
+          got = await outcome(client, step, names, kept);
+          why = check(substitute(step.expect ?? {}, names), got);
+        }
+      }
+      why ??= save(step, got, names);
       if (why) {
         failures.push(`step ${i} ${step.service}.${step.method}: ${why}`);
         break;

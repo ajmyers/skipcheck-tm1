@@ -146,6 +146,66 @@ describe("the live conformance runner", () => {
     expect(traffic.exchanges.slice(-3).map((e) => e["step"])).toEqual(["finally[0]", "finally[1]", "finally[2]"]);
   });
 
+  /** A scenario whose one step reads the static configuration, which TM1 answers stale first. */
+  const settling = (seconds: number): live.Scenario => ({
+    specVersion: 1,
+    name: "settling",
+    names: [],
+    steps: [
+      {
+        service: "server",
+        method: "staticConfiguration",
+        params: ["query"],
+        args: [{ $query: {} }],
+        settles: seconds,
+        repeats: "^GET StaticConfiguration",
+        expect: { fields: { ServerName: "tm1" } },
+      },
+    ],
+  });
+
+  /** A TM1 that answers the static configuration's first `stale` reads with the old name. */
+  const staleFirst = (stale: number, reads: { n: number }): FakeTm1 => {
+    const tm1 = new FakeTm1();
+    tm1.respond = () => {
+      reads.n++;
+      return { ServerName: reads.n <= stale ? "old" : "tm1" };
+    };
+    return tm1;
+  };
+
+  it("reads again until a step that settles meets its expectation", async () => {
+    const reads = { n: 0 };
+    const tm1 = staleFirst(2, reads);
+    const traffic = new live.Traffic(tm1, FakeTm1.BASE);
+    const scenario = settling(5);
+    expect(
+      await live.run(
+        tm1.client((b) => b.transport(traffic)),
+        traffic,
+        scenario,
+        live.namesFor(scenario),
+      ),
+    ).toEqual([]);
+    expect(reads.n).toBe(3);
+  });
+
+  it("fails a step that doesnt settle in its time", async () => {
+    const reads = { n: 0 };
+    const tm1 = staleFirst(100, reads);
+    const traffic = new live.Traffic(tm1, FakeTm1.BASE);
+    const scenario = settling(0.2);
+    const failures = await live.run(
+      tm1.client((b) => b.transport(traffic)),
+      traffic,
+      scenario,
+      live.namesFor(scenario),
+    );
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatch(/^step 0 server.staticConfiguration/);
+    expect(reads.n, "none after its time").toBe(1);
+  });
+
   it("applies what the server has and is", () => {
     const node = { requires: ["Action Cube/Reserve"], tm1From: "11.8.03000", tm1Before: "11.8.04000" };
     const reserve = new Set(["Action Cube/Reserve"]);
