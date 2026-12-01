@@ -674,7 +674,12 @@ class Tm1EngineContainer(GenericContainer):
                 if self.network is own:
                     left = self._still_on(own)
                     if not left:
-                        own.close()
+                        try:
+                            own.close()
+                        except Exception:  # noqa: BLE001 - the engine is stopped whatever removing the network says
+                            # Something else is still on it (a container of yours that joined it): left to
+                            # Testcontainers, which removes it when the run ends
+                            self._log.debug("Couldn't remove the engine's network %s", own.name, exc_info=True)
                     for container in left:
                         # Once for a network, however often the engine is stopped
                         container._after_stop[id(own)] = lambda: self._remove_left(own)
