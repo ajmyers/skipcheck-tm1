@@ -11,7 +11,8 @@ namespace Skipcheck.Tm1.Client.Tests.Conformance;
 
 /// <summary>Every case of spec/conformance/support.json, as the Java client's
 /// <c>SupportConformanceTest</c>: what a server's support status is for a feature, from the case's
-/// own facts, and its <c>$metadata</c> where the case has a schema.</summary>
+/// own facts, and its <c>$metadata</c> where the case has a schema, and what each
+/// <see cref="Tm1SupportMode"/> does with a call to it.</summary>
 public class SupportConformanceTest
 {
     private static readonly JsonElement File_ = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Conformance, "support.json"))).RootElement;
@@ -48,6 +49,19 @@ public class SupportConformanceTest
         Assert.Equal(expect.GetProperty("certified").GetBoolean(), support.Certified);
         var index = expect.GetProperty("fact");
         Assert.Equal(index.ValueKind == JsonValueKind.Null ? null : facts[index.GetInt32()], support.Fact);
+        bool? setting = (c.TryGetProperty("condition", out var condition) ? condition.GetString() : "unreadable") switch
+        {
+            "on" => true,
+            "off" => false,
+            "unreadable" => null,
+            var other => throw new ArgumentException($"Not a condition: {other}"),
+        };
+        var outcomes = expect.GetProperty("outcomes");
+        Assert.Equal(Enum.GetValues<Tm1SupportMode>().Length, outcomes.EnumerateObject().Count());
+        foreach (var mode in Enum.GetValues<Tm1SupportMode>())
+        {
+            Assert.Equal(outcomes.GetProperty(mode.ToString().ToLowerInvariant()).GetString(), mode.Outcome(support, setting).ToString().ToLowerInvariant());
+        }
     }
 
     private static Tm1Support Answer(JsonElement c, string feature, List<Tm1SupportFact> facts)

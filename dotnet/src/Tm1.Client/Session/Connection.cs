@@ -58,6 +58,10 @@ internal sealed class Connection
     /// <summary>Requests running now: see <see cref="IsBusy"/>.</summary>
     private int _running;
 
+    /// <summary>Each server setting a conditional feature depends on, read once per session: on, off,
+    /// or null if it couldn't be read.</summary>
+    private readonly ConcurrentDictionary<string, Lazy<Task<bool?>>> _settings = new();
+
     public Connection(
         string root,
         Tm1Dialect dialect,
@@ -682,6 +686,108 @@ internal sealed class Connection
             .WaitAsync(ct)
             .ConfigureAwait(false);
     }
+
+    /// <summary>Checks calls to features against what the server's version does with them, as the
+    /// policy's mode says, as the Java client's <c>Connection.checkSupport</c>: throws the
+    /// <see cref="Tm1UnsupportedOperationException"/> of the first feature it refuses, or gives the
+    /// warnings for the call, which the listener has heard, each once. Unlike Java's, it logs
+    /// nothing: the .NET client never does (see ArchitectureTests), so the listener is the only way to
+    /// hear a warning. A conditional feature's setting is read the first time it's needed. A session that
+    /// doesn't check capabilities doesn't read <c>$metadata</c> for this either: the facts alone answer. Nothing calls
+    /// this before a request yet: requests don't carry their features (#494).</summary>
+    internal async Task<IReadOnlyList<Tm1SupportWarning>> CheckSupportAsync(IReadOnlyList<string> features, SupportPolicy policy, CancellationToken ct)
+    {
+        if (features.Count == 0)
+        {
+            return [];
+        }
+        // A session that doesn't check $metadata doesn't read it for this either: the facts alone answer
+        var capabilities = CheckCapabilities ? await CapabilitiesAsync(ct).ConfigureAwait(false) : null;
+        var version = capabilities is not null ? capabilities.ProductVersion : await VersionAsync(ct).ConfigureAwait(false);
+        var checkedOutcomes = new List<(Tm1Support Support, Tm1SupportOutcome Outcome)>();
+        foreach (var feature in features)
+        {
+            var support = capabilities is not null ? capabilities.Status(feature) : Tm1Support.Of(feature, version, Model.Tm1SupportFacts.All);
+            bool? setting = null;
+            if (support.Status == Tm1SupportStatus.Conditional && support.Fact?.Condition is { } condition && policy.Mode != Tm1SupportMode.Off)
+            {
+                setting = await SettingAsync(condition).WaitAsync(ct).ConfigureAwait(false);
+            }
+            checkedOutcomes.Add((support, policy.Mode.Outcome(support, setting)));
+        }
+        foreach (var (support, outcome) in checkedOutcomes)
+        {
+            if (outcome == Tm1SupportOutcome.Refuse)
+            {
+                throw Tm1SupportWarning.Of(support, version).Refusal();
+            }
+        }
+        var warnings = checkedOutcomes.Where(c => c.Outcome == Tm1SupportOutcome.Warn).Select(c => Tm1SupportWarning.Of(c.Support, version)).ToList();
+        foreach (var warning in warnings)
+        {
+            Warn(warning, policy.Listener);
+        }
+        return warnings;
+    }
+
+    private static void Warn(Tm1SupportWarning warning, Action<Tm1SupportWarning>? listener)
+    {
+        if (listener is null)
+        {
+            return;
+        }
+        try
+        {
+            listener(warning);
+        }
+        catch (Exception)
+        {
+            // The caller's listener can't fail the call: the warning is about the call. The client
+            // logs nothing (see ArchitectureTests), so there's nowhere else to report it.
+        }
+    }
+
+    /// <summary>Whether a server setting is on, read from <c>ActiveConfiguration</c> once per session,
+    /// with concurrent callers sharing the read: null if it couldn't be read, which isn't tried again.
+    /// A setting is off when it's unset (TM1 answers 204), null, false, 0 or empty, and on otherwise:
+    /// TM1 12's <c>Administration/LegacyTransactionLog</c> is a duration, such as <c>PT1H</c>.</summary>
+    internal Task<bool?> SettingAsync(string path) => _settings.GetOrAdd(path, p => new Lazy<Task<bool?>>(() => ReadSettingAsync(p))).Value;
+
+    private async Task<bool?> ReadSettingAsync(string path)
+    {
+        await Task.Yield();
+        var url = Root + "ActiveConfiguration/" + path;
+        try
+        {
+            var reply = Check(
+                "GET",
+                url,
+                await SendAsync("GET", url, null, null, new Dictionary<string, string>(), Json, null, CancellationToken.None).ConfigureAwait(false)
+            );
+            if (reply.Status == 204 || reply.Body.Length == 0)
+            {
+                return false;
+            }
+            using var doc = JsonDocument.Parse(reply.Body);
+            var value = doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("value", out var v) ? v : doc.RootElement;
+            return IsOn(value);
+        }
+        catch (Exception)
+        {
+            // Whatever it was, the setting is unreadable: a check never fails for it (#494)
+            return null;
+        }
+    }
+
+    private static bool IsOn(JsonElement value) =>
+        value.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.False => false,
+            JsonValueKind.True => true,
+            JsonValueKind.Number => value.GetDouble() != 0,
+            JsonValueKind.String => value.GetString() is { Length: > 0 },
+            _ => true,
+        };
 
     public Reply Check(string method, string url, Reply reply) =>
         reply.Status >= 400 ? throw Tm1ApiException.FromBody(reply.Status, reply.Body, method, url, Classifier) : reply;

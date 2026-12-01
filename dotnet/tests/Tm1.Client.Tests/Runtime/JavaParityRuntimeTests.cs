@@ -47,6 +47,8 @@ public partial class JavaParityRuntimeTests
         ["Tm1Dialect"] = ("version/Tm1Dialect.java", ["Version.Tm1Dialect"]),
         ["Tm1SupportFact"] = ("version/Tm1SupportFact.java", ["Version.Tm1SupportFact"]),
         ["Tm1Support"] = ("version/Tm1Support.java", ["Version.Tm1Support"]),
+        ["Tm1SupportMode"] = ("version/Tm1SupportMode.java", ["Version.Tm1SupportModes"]),
+        ["Tm1SupportWarning"] = ("version/Tm1SupportWarning.java", ["Version.Tm1SupportWarning"]),
         ["Tm1ErrorClassifier"] = ("error/Tm1ErrorClassifier.java", ["Errors.Tm1ErrorClassifier"]),
         ["Tm1ErrorClassifier.Rule"] = ("error/Tm1ErrorClassifier.java", ["Errors.Tm1ErrorClassifier+Rule"]),
         ["Tm1Exception"] = ("error/Tm1Exception.java", ["Errors.Tm1Exception"]),

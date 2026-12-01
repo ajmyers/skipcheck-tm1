@@ -1216,3 +1216,145 @@ public class Tm1SupportTest
             Tm1Support.Of("EntitySet Threads", Tm1Version.Parse("12.6.7"), [Threads])
         );
 }
+
+/// <summary>The Java client's <c>Tm1SupportModeTest</c>.</summary>
+public class Tm1SupportModeTest
+{
+    private static readonly Tm1Version V12 = Tm1Version.Parse("12.6.7");
+    private static readonly Tm1Version V13 = Tm1Version.Parse("13.0");
+    private const Tm1SupportOutcome Send = Tm1SupportOutcome.Send;
+    private const Tm1SupportOutcome Warn = Tm1SupportOutcome.Warn;
+    private const Tm1SupportOutcome Refuse = Tm1SupportOutcome.Refuse;
+
+    [Fact]
+    public void WarnsAboutWhatIsLostAndRefusesWhatWouldFail()
+    {
+        Assert.Equal([Warn, Refuse, Send], Outcomes(Fact("EntitySet Threads", Tm1SupportStatus.Inert), V12, null));
+        Assert.Equal([Warn, Refuse, Send], Outcomes(Fact("Patch Cube/Rules", Tm1SupportStatus.Ignored), V12, null));
+        Assert.Equal([Refuse, Refuse, Send], Outcomes(Fact("Patch User/Enabled", Tm1SupportStatus.Rejected), V12, null));
+        Assert.Equal([Refuse, Refuse, Send], Outcomes(Fact("Action Cube/Unload", Tm1SupportStatus.Unsupported), V12, null));
+    }
+
+    [Fact]
+    public void OnlyWarnsOfARefusalNotSeenOnTheVersion() =>
+        Assert.Equal([Warn, Refuse, Send], Outcomes(Fact("Patch User/Enabled", Tm1SupportStatus.Rejected), V13, null));
+
+    [Fact]
+    public void RefusesWhatTheMetadataLacksInEveryMode()
+    {
+        var missing = new Tm1Support("EntitySet Jobs", Tm1SupportStatus.Unsupported, null, true);
+        Assert.All(Enum.GetValues<Tm1SupportMode>(), mode => Assert.Equal(Refuse, mode.Outcome(missing, null)));
+    }
+
+    [Fact]
+    public void SendsWhatIsSupportedOrPartialInEveryMode()
+    {
+        Assert.All(Outcomes(Tm1Support.Of("EntitySet Cubes", V12, []), null), o => Assert.Equal(Send, o));
+        Assert.All(Outcomes(Fact("ActionImport ExecuteMDXStatement", Tm1SupportStatus.Partial), V12, null), o => Assert.Equal(Send, o));
+    }
+
+    [Fact]
+    public void HoldsAConditionalFeatureByItsSetting()
+    {
+        var conditional = new Tm1SupportFact(
+            "EntitySet TransactionLogEntries",
+            Tm1SupportStatus.Conditional,
+            Tm1Version.Parse("12.0"),
+            null,
+            [V12],
+            "Needs the setting.",
+            null,
+            "Administration/LegacyTransactionLog"
+        );
+        var support = Tm1Support.Of(conditional.Feature, V12, [conditional]);
+        Assert.All(Outcomes(support, true), o => Assert.Equal(Send, o));
+        Assert.Equal([Warn, Refuse, Send], Outcomes(support, false));
+        // A setting that can't be read is never a refusal
+        Assert.Equal([Warn, Warn, Send], Outcomes(support, null));
+    }
+
+    private static List<Tm1SupportOutcome> Outcomes(Tm1SupportFact fact, Tm1Version version, bool? setting) =>
+        Outcomes(Tm1Support.Of(fact.Feature, version, [fact]), setting);
+
+    private static List<Tm1SupportOutcome> Outcomes(Tm1Support support, bool? setting) =>
+        [Tm1SupportMode.Warn.Outcome(support, setting), Tm1SupportMode.Strict.Outcome(support, setting), Tm1SupportMode.Off.Outcome(support, setting)];
+
+    private static Tm1SupportFact Fact(string feature, Tm1SupportStatus status) => new(feature, status, Tm1Version.Parse("12.0"), null, [V12], "Because.");
+}
+
+/// <summary>The Java client's <c>Tm1SupportWarningTest</c>.</summary>
+public class Tm1SupportWarningTest
+{
+    private static readonly Tm1Version V12 = Tm1Version.Parse("12.6.7");
+
+    private static readonly Tm1SupportFact Threads = new(
+        "EntitySet Threads",
+        Tm1SupportStatus.Inert,
+        Tm1Version.Parse("12.0"),
+        null,
+        [V12],
+        "TM1 12 lists running work as jobs.",
+        "EntitySet Jobs"
+    );
+
+    [Fact]
+    public void CarriesTheFactsReasonReplacementAndCertification()
+    {
+        var warning = Tm1SupportWarning.Of(Tm1Support.Of("EntitySet Threads", V12, [Threads]), V12);
+        Assert.Equal(
+            new Tm1SupportWarning("EntitySet Threads", Tm1SupportStatus.Inert, V12, "TM1 12 lists running work as jobs.", "EntitySet Jobs", null, true),
+            warning
+        );
+        Assert.Equal("EntitySet Threads answers with nothing on TM1 12.6.7: TM1 12 lists running work as jobs. Use EntitySet Jobs instead.", warning.Message());
+    }
+
+    [Fact]
+    public void SaysWhenItWasntSeenOnTheVersion()
+    {
+        var v13 = Tm1Version.Parse("13.0");
+        var warning = Tm1SupportWarning.Of(Tm1Support.Of("EntitySet Threads", v13, [Threads]), v13);
+        Assert.False(warning.Certified);
+        Assert.Equal(
+            "EntitySet Threads answers with nothing on TM1 13.0 (seen on other versions, not this one): TM1 12 lists running work as jobs. Use EntitySet Jobs instead.",
+            warning.Message()
+        );
+    }
+
+    [Fact]
+    public void RefusesWithTheFeatureAsWhatIsMissing()
+    {
+        var enabled = new Tm1SupportFact(
+            "Patch User/Enabled",
+            Tm1SupportStatus.Rejected,
+            Tm1Version.Parse("12.0"),
+            null,
+            [V12],
+            "TM1 12 refuses it as deprecated."
+        );
+        var refusal = Tm1SupportWarning.Of(Tm1Support.Of("Patch User/Enabled", V12, [enabled]), V12).Refusal();
+        Assert.Equal("Patch User/Enabled", refusal.Missing);
+        Assert.Equal("Patch User/Enabled fails the request on TM1 12.6.7: TM1 12 refuses it as deprecated.", refusal.Message);
+        Assert.False(refusal.MayHaveApplied());
+    }
+
+    [Fact]
+    public void NamesTheSettingAConditionalFeatureDependsOn()
+    {
+        var log = new Tm1SupportFact(
+            "EntitySet TransactionLogEntries",
+            Tm1SupportStatus.Conditional,
+            Tm1Version.Parse("12.0"),
+            null,
+            [V12],
+            "Needs the setting.",
+            null,
+            "Administration/LegacyTransactionLog"
+        );
+        var warning = Tm1SupportWarning.Of(Tm1Support.Of(log.Feature, V12, [log]), V12);
+        Assert.Equal("Administration/LegacyTransactionLog", warning.Condition);
+        Assert.Equal(
+            "EntitySet TransactionLogEntries depends on the setting ActiveConfiguration/Administration/LegacyTransactionLog on TM1 12.6.7: Needs the setting.",
+            warning.Message()
+        );
+    }
+}
