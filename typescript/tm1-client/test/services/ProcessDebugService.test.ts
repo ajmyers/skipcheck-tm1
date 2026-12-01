@@ -201,7 +201,7 @@ describe("ProcessDebugService", () => {
     expect(sent(tm1.last)).toBe("POST ProcessDebugContexts('d1')/tm1.Continue");
   });
 
-  it("debugging finishes the run when it's left early, as a cancelled Flux", async () => {
+  it("debugging finishes the run when it's cancelled", async () => {
     const tm1 = debuggingTm1();
     async function* forever(): AsyncGenerator<number> {
       for (let i = 0; ; i++) yield i;

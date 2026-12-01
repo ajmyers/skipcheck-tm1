@@ -26,7 +26,7 @@ describe("ChangeSetService", () => {
     expect([tm1.last.method, tm1.last.target, tm1.last.text]).toEqual(["POST", "UndoChangeSet", '{"ChangeSetID":"7"}']);
   });
 
-  it("works within a change set", async () => {
+  it("works within a change set and ends it", async () => {
     const tm1 = fake();
     const client = tm1.client();
     let id: string | undefined;
@@ -85,7 +85,7 @@ describe("ChangeSetService", () => {
     expect(tm1.requests.map((r) => r.target)).toEqual(["BeginChangeSet"]);
   });
 
-  it("streams within a change set, and ends it however the stream ends", async () => {
+  it("streams within a change set and ends it", async () => {
     const tm1 = fake();
     const client = tm1.client();
     async function* numbers(session: Tm1Session): AsyncGenerator<number> {
@@ -94,8 +94,15 @@ describe("ChangeSetService", () => {
     }
     expect(await client.changeSets.within(numbers).toArray()).toEqual([1, 2, 3]);
     expect(tm1.requests.map((r) => r.target)).toEqual(["BeginChangeSet", "Cubes('Sales')/tm1.Update?!ChangeSet=7", "EndChangeSet"]);
+  });
 
-    tm1.requests.length = 0;
+  it("ends the change set when the work is cancelled", async () => {
+    const tm1 = fake();
+    const client = tm1.client();
+    async function* numbers(session: Tm1Session): AsyncGenerator<number> {
+      await write(session, 1);
+      yield* [1, 2, 3];
+    }
     for await (const n of client.changeSets.within(numbers)) {
       expect(n).toBe(1);
       break;

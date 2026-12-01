@@ -125,6 +125,7 @@ export class ElementService extends Tm1Service {
       return this.sendSetComponent(dimension, hierarchy, parent, child, before, weight, options);
     }
     if (typeof before === "number") return this.sendSetComponent(dimension, hierarchy, parent, child, undefined, before, weight as Tm1CallOptions | undefined);
+    if (typeof weight === "number" || before === null) throw new TypeError("before is required");
     return this.sendSetComponent(dimension, hierarchy, parent, child, undefined, undefined, before);
   }
 

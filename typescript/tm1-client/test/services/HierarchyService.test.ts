@@ -33,7 +33,7 @@ describe("HierarchyService", () => {
     expect([tm1.last.method, tm1.last.target]).toEqual(["DELETE", "Dimensions('Region')/Hierarchies('Leaves')"]);
   });
 
-  it("refuses an update with structure", () => {
+  it("an update with structure is refused", () => {
     const tm1 = new FakeTm1();
     const client = tm1.client();
     // HierarchyPatch offers neither: a PATCH with them replaces them, as replaceStructure does (#361)

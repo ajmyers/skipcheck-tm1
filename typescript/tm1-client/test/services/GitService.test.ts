@@ -63,10 +63,14 @@ describe("GitService", () => {
     expect([sent(tm1), tm1.last.text]).toEqual(["POST GitPlans('p1')/tm1.GitPushPlan/tm1.Execute", "{}"]);
     await client.git.execute(pull);
     expect(sent(tm1)).toBe("POST GitPlans('p2')/tm1.GitPullPlan/tm1.Execute");
-    const count = tm1.requests.length;
+  });
+
+  it("a plan of an unknown kind can't be executed", async () => {
+    const tm1 = new FakeTm1();
+    const client = tm1.client();
     await expect(client.git.execute({ ID: "p3" })).rejects.toBeInstanceOf(RangeError);
     await expect(client.git.execute({ "@odata.type": "#ibm.tm1.api.v1.GitPushPlan" })).rejects.toBeInstanceOf(TypeError);
-    expect(tm1.requests.length).toBe(count);
+    expect(tm1.requests).toEqual([]);
   });
 
   it("finds a plan in the list", async () => {
@@ -83,7 +87,7 @@ describe("GitService", () => {
     expect(await client.git.plan("gone")).toBeUndefined();
   });
 
-  it("keeps passwords out of toString, JSON and inspect", () => {
+  it("keeps the secrets out of toString", () => {
     const password = GitCredentials.password("me", "s3cret");
     expect(password.toString()).toBe("GitCredentials[username=me, password=***, sshKey=none]");
     const ssh = GitCredentials.sshKey("pub", "priv", "phrase");
@@ -103,8 +107,14 @@ describe("GitService", () => {
     }
     // The values are still there to send
     expect([password.username, password.password, ssh.publicKey, ssh.privateKey, ssh.passphrase]).toEqual(["me", "s3cret", "pub", "priv", "phrase"]);
+    expect(GitCredentials.none().toString()).toBe("GitCredentials[username=null, password=none, sshKey=none]");
     expect(GitCredentials.none().equals(new GitCredentials(null, null, null, null, null))).toBe(true);
-    expect(() => new GitCommitDetails("message", null as unknown as string, "a@example.com")).toThrow(TypeError);
+  });
+
+  it("a commit needs each part", () => {
+    expect(() => new GitCommitDetails(null as unknown as string, "a", "a@example.com")).toThrow(TypeError);
+    expect(() => new GitCommitDetails("m", null as unknown as string, "a@example.com")).toThrow(TypeError);
+    expect(() => new GitCommitDetails("m", "a", null as unknown as string)).toThrow(TypeError);
     expect([COMMIT.message, COMMIT.author, COMMIT.email]).toEqual(["Add a dimension", "tm1-client", "tm1-client@example.com"]);
   });
 });

@@ -183,7 +183,7 @@ describe("CellsetService", () => {
     expect(targets(tm1).at(-1)).toBe("DELETE Cellsets('c1')");
   });
 
-  it("makes no more requests for a stream that fits in one page", async () => {
+  it("gives the handler's result and deletes the cellset after", async () => {
     const tm1 = cellset(4, [2, 2], 10);
     const summary = await tm1
       .client()
@@ -208,19 +208,26 @@ describe("CellsetService", () => {
     expect(targets(tm1).filter((t) => t.includes("GetPartition")).length).toBe(9);
   });
 
-  it("deletes its cellset when abandoned or failed", async () => {
-    const tm1 = cellset(12, [3, 4], 3);
-    const client = tm1.client();
-    for await (const _ of client.cellsets.stream("SELECT", cells(), 3, (_, all) => all)) break;
-    expect(targets(tm1).at(-1)).toBe("DELETE Cellsets('c1')");
-    expect(tm1.requests.filter((r) => r.method === "DELETE").length).toBe(1);
-
-    tm1.requests.length = 0;
-    const failing = client.cellsets.stream<number>("SELECT", cells(), 3, () => {
+  it("deletes the cellset when the handler fails", async () => {
+    const tm1 = cellset(4, [2, 2], 10);
+    const failing = tm1.client().cellsets.stream<number>("SELECT", cells(), 10, () => {
       throw new Error("handler");
     });
     await expect(failing.toArray()).rejects.toThrow("handler");
     expect(targets(tm1).at(-1)).toBe("DELETE Cellsets('c1')");
+  });
+
+  it("deletes the cellset when the stream is cancelled", async () => {
+    const tm1 = cellset(12, [3, 4], 3);
+    const client = tm1.client();
+    const seen: number[] = [];
+    for await (const cell of client.cellsets.stream("SELECT", cells(), 3, (_, all) => all)) {
+      seen.push(cell.Ordinal!);
+      if (seen.length === 4) break;
+    }
+    expect(seen).toEqual([0, 1, 2, 3]);
+    expect(targets(tm1).at(-1)).toBe("DELETE Cellsets('c1')");
+    expect(tm1.requests.filter((r) => r.method === "DELETE").length).toBe(1);
 
     tm1.requests.length = 0;
     const abort = new AbortController();
