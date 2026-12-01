@@ -449,6 +449,10 @@ public class ConformanceLiveRunnerTests
         {
             return Reply(HttpStatusCode.OK, new JsonObject { ["value"] = "completed" });
         }
+        if (step["method"]?.GetValue<string>() == "reorderDimensions")
+        {
+            return Reply(HttpStatusCode.OK, new JsonObject { ["value"] = 0.0 });
+        }
         return new System.Net.Http.HttpResponseMessage(HttpStatusCode.NoContent);
     }
 
@@ -554,6 +558,8 @@ public class ConformanceLiveRunnerTests
         "settings",
         "writes",
         "writes-debug",
+        "cubes-operations",
+        "cellsets-navigations",
     ];
 
     private static readonly string[] OneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];

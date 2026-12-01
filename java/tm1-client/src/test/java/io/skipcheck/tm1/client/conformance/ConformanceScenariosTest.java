@@ -275,12 +275,15 @@ class ConformanceScenariosTest {
 		if ("completeMultipartUpload".equals(step.path("method").asString())) {
 			return json(200, "{\"value\":\"completed\"}");
 		}
+		if ("reorderDimensions".equals(step.path("method").asString())) {
+			return json(200, "{\"value\":0.0}");
+		}
 		return ClientResponse.create(HttpStatus.NO_CONTENT).build();
 	}
 
 	private static final List<String> ONE_REQUEST_V11 = List.of("subsets", "members", "edges", "member-sets", "content",
 			"encryption", "encryption-validated", "git", "users", "sessions", "attributes", "annotations", "processes",
-			"chores", "round-trips", "settings", "writes", "writes-debug");
+			"chores", "round-trips", "settings", "writes", "writes-debug", "cubes-operations", "cellsets-navigations");
 
 	private static final List<String> ONE_REQUEST_V12 = List.of("content-multipart", "content-v12", "jobs",
 			"round-trips-v12", "v12-operations", "writes-v12");

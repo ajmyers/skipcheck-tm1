@@ -288,6 +288,8 @@ def _expected(step: dict[str, Any], expect: dict[str, Any]) -> httpx2.Response:
         return httpx2.Response(200, json={"value": value})
     if step.get("method") == "completeMultipartUpload":
         return httpx2.Response(200, json={"value": "completed"})
+    if step.get("method") == "reorderDimensions":
+        return httpx2.Response(200, json={"value": 0.0})
     return httpx2.Response(204)
 
 
@@ -364,6 +366,8 @@ ONE_REQUEST_V11 = [
     "settings",
     "writes",
     "writes-debug",
+    "cubes-operations",
+    "cellsets-navigations",
 ]
 
 ONE_REQUEST_V12 = [
