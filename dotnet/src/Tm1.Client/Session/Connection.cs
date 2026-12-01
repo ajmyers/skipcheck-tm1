@@ -108,6 +108,7 @@ internal sealed class Connection
                 ?? new SocketsHttpHandler
                 {
                     UseCookies = false,
+                    AllowAutoRedirect = false,
                     ConnectTimeout = timeouts.Connect,
                     PooledConnectionIdleTimeout = MaxIdle,
                     AutomaticDecompression = DecompressionMethods.All,
@@ -352,6 +353,10 @@ internal sealed class Connection
             }
             throw error;
         }
+        if (reply.Status >= 300)
+        {
+            throw UnexpectedStatus(reply.Status, reply.Headers.GetValueOrDefault("location"), "GET", url);
+        }
         var cookie = SessionCookie(reply)
             ?? seedCookie
             ?? throw new Tm1ProtocolException($"TM1 accepted the login but set no {Cookie} cookie", null, "GET", url, null);
@@ -376,6 +381,10 @@ internal sealed class Connection
         {
             throw Tm1ApiException.FromBody(authReply.Status, authReply.Body, "POST", authUrl, Classifier);
         }
+        if (authReply.Status >= 300)
+        {
+            throw UnexpectedStatus(authReply.Status, authReply.Headers.GetValueOrDefault("location"), "POST", authUrl);
+        }
         var cookie = SessionCookie(authReply)
             ?? throw new Tm1ProtocolException($"TM1 accepted the application login but set no {Cookie} cookie", null, "POST", authUrl, null);
 
@@ -395,6 +404,10 @@ internal sealed class Connection
         if (activeReply.Status >= 400)
         {
             throw Tm1ApiException.FromBody(activeReply.Status, activeReply.Body, "GET", activeUrl, Classifier);
+        }
+        if (activeReply.Status >= 300)
+        {
+            throw UnexpectedStatus(activeReply.Status, activeReply.Headers.GetValueOrDefault("location"), "GET", activeUrl);
         }
         var effective = SessionCookie(activeReply) ?? cookie;
         return (effective, ParseSessionId(activeReply.Body, activeUrl));
@@ -873,8 +886,26 @@ internal sealed class Connection
             _ => true,
         };
 
-    public Reply Check(string method, string url, Reply reply) =>
-        reply.Status >= 400 ? throw Tm1ApiException.FromBody(reply.Status, reply.Body, method, url, Classifier) : reply;
+    public Reply Check(string method, string url, Reply reply)
+    {
+        if (reply.Status >= 400)
+        {
+            throw Tm1ApiException.FromBody(reply.Status, reply.Body, method, url, Classifier);
+        }
+        if (reply.Status >= 300)
+        {
+            throw UnexpectedStatus(reply.Status, reply.Headers.GetValueOrDefault("location"), method, url);
+        }
+        return reply;
+    }
+
+    private static Tm1ProtocolException UnexpectedStatus(int status, string? location, string method, string url)
+    {
+        var message = !string.IsNullOrWhiteSpace(location)
+            ? $"TM1 answered with unexpected redirect {status} to {location}"
+            : $"TM1 answered with unexpected status {status}";
+        return new Tm1ProtocolException(message, null, method, url, null);
+    }
 
     /// <summary>Closes the session on TM1 (waiting for a login under way) and refuses further
     /// requests; closing twice closes once. A session TM1 already dropped (401) is fine.</summary>
@@ -924,6 +955,10 @@ internal sealed class Connection
             if (reply.Status >= 400 && reply.Status != 401)
             {
                 throw Tm1ApiException.FromBody(reply.Status, reply.Body, "POST", url, Classifier);
+            }
+            if (reply.Status is >= 300 and < 400)
+            {
+                throw UnexpectedStatus(reply.Status, reply.Headers.GetValueOrDefault("location"), "POST", url);
             }
         }
         finally

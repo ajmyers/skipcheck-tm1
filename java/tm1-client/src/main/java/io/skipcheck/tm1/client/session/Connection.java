@@ -831,6 +831,11 @@ final class Connection {
 				if (status >= 400) {
 					return this.<R>error(response, method, uri).flux();
 				}
+				if (status >= 300) {
+					return response.releaseBody()
+						.thenMany(Flux.<R>error(unexpectedStatus(status,
+								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), method, uri)));
+				}
 				return onSuccess.apply(response);
 			});
 		})
@@ -1159,6 +1164,11 @@ final class Connection {
 				if (status >= 400) {
 					return error(response, "POST", authUri);
 				}
+				if (status >= 300) {
+					return response.releaseBody()
+						.then(Mono.error(unexpectedStatus(status,
+								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), "POST", authUri)));
+				}
 				String cookie = cookie(response);
 				return response.releaseBody().then(Mono.defer(() -> {
 					if (cookie == null) {
@@ -1191,6 +1201,11 @@ final class Connection {
 				}
 				if (status >= 400) {
 					return error(response, "GET", activeUri);
+				}
+				if (status >= 300) {
+					return response.releaseBody()
+						.then(Mono.error(unexpectedStatus(status,
+								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), "GET", activeUri)));
 				}
 				String refreshed = cookie(response);
 				String effective = refreshed != null ? refreshed : cookie;
@@ -1236,6 +1251,11 @@ final class Connection {
 				}
 				if (status >= 400) {
 					return errorOf(response, "GET", uri).flatMap(e -> Mono.error(impersonationError(e, uri)));
+				}
+				if (status >= 300) {
+					return response.releaseBody()
+						.then(Mono.error(unexpectedStatus(status,
+								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), "GET", uri)));
 				}
 				String cookie = cookie(response);
 				String value = cookie != null ? cookie : seedCookie;
@@ -1300,8 +1320,13 @@ final class Connection {
 				log.debug("Received {} for POST {}", status, uri);
 				// 401: the session was already gone (killed, or timed out), which is what
 				// close wants
-				if (status < 400 || status == 401) {
+				if (status < 300 || status == 401) {
 					return response.releaseBody();
+				}
+				if (status < 400) {
+					return response.releaseBody()
+						.then(Mono.error(unexpectedStatus(status,
+								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), "POST", uri)));
 				}
 				return error(response, "POST", uri);
 			})
@@ -1310,6 +1335,14 @@ final class Connection {
 			.doOnSuccess(v -> log.info("Closed TM1 session {} at {}", session.sessionId(), root))
 			.doOnError(
 					e -> log.warn("Couldn't close TM1 session {} at {}: {}", session.sessionId(), root, e.toString()));
+	}
+
+	private static Tm1ProtocolException unexpectedStatus(int status, @Nullable String location, String method,
+			URI uri) {
+		String message = location != null && !location.isBlank()
+				? "TM1 answered with unexpected redirect " + status + " to " + location
+				: "TM1 answered with unexpected status " + status;
+		return new Tm1ProtocolException(message, null, method, uri.toString(), null);
 	}
 
 	// Helpers

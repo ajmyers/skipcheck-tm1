@@ -2164,3 +2164,99 @@ def test_reports_protocol_error_when_application_login_sets_no_cookie(rt: Runtim
         .build()
     )
     rt.raises(Tm1ProtocolError, lambda: session.execute(SERVER))
+
+
+def test_does_not_follow_redirects(rt: Runtime) -> None:
+    redirect_login = True
+    redirected_hits = 0
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def _redirect_to(self, status: int) -> None:
+            self.send_response(status)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/redirected")  # type: ignore[attr-defined]
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def do_GET(self) -> None:  # noqa: N802
+            nonlocal redirected_hits
+            if self.path.startswith("/redirected"):
+                redirected_hits += 1
+                body = b'{"ID":99,"Name":"redirected"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Set-Cookie", "TM1SessionId=redirected; Path=/api/; HttpOnly")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path.startswith("/api/v1/ActiveSession"):
+                if redirect_login:
+                    self._redirect_to(302)
+                    return
+                body = b'{"ID":1}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Set-Cookie", "TM1SessionId=s1; Path=/api/; HttpOnly")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path.startswith("/api/v1/Server"):
+                self._redirect_to(302)
+                return
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_PUT(self) -> None:  # noqa: N802
+            nonlocal redirected_hits
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            if self.path.startswith("/redirected"):
+                redirected_hits += 1
+                self.send_response(201)
+                self.send_header("Set-Cookie", "cam_passport=redirected; Path=/; HttpOnly")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._redirect_to(307)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        login_redirect = rt.Session.builder().base_url(base + "/api/v1/").basic_auth("admin", "apple").build()
+        try:
+            rt.raises(Tm1ProtocolError, lambda: login_redirect.connect())
+        finally:
+            rt.run(login_redirect.close())
+
+        redirect_login = False
+        request_redirect = rt.Session.builder().base_url(base + "/api/v1/").basic_auth("admin", "apple").build()
+        try:
+            rt.raises(Tm1ProtocolError, lambda: request_redirect.execute(SERVER))
+        finally:
+            rt.run(request_redirect.close())
+
+        passports = auth.CognosPassports if rt.flavor == "sync" else aio_cognos.CognosPassports
+        rt.raises(Tm1ProtocolError, lambda: passports.password(base + "/cognos", "LDAP", "viewer", "viewerpw")())
+        assert redirected_hits == 0, "redirect target must never be requested"
+    finally:
+        srv.shutdown()
+        srv.server_close()

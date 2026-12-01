@@ -6,6 +6,7 @@ import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
+  CognosPassports,
   Json,
   ODataLiterals,
   ODataPath,
@@ -601,6 +602,71 @@ describe("Tm1Session", () => {
       .build();
 
     expect(await failure(session.execute(SERVER))).toBeInstanceOf(Tm1ProtocolException);
+  });
+
+  it("does not follow redirects", async () => {
+    let redirectLogin = true;
+    let redirectedHits = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      if (request.url?.startsWith("/redirected")) {
+        redirectedHits++;
+        response
+          .writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": ["TM1SessionId=redirected; Path=/api/; HttpOnly", "cam_passport=redirected; Path=/; HttpOnly"],
+          })
+          .end('{"ID":99,"Name":"redirected"}');
+        return;
+      }
+      if (request.url?.includes("tm1.Close")) {
+        response.writeHead(204).end();
+        return;
+      }
+      if (request.url?.startsWith("/api/v1/ActiveSession")) {
+        if (redirectLogin) {
+          response.writeHead(302, { Location: `${base}/redirected` }).end();
+          return;
+        }
+        response.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": "TM1SessionId=s1; Path=/api/; HttpOnly" }).end('{"ID":1}');
+        return;
+      }
+      if (request.url?.startsWith("/api/v1/Server")) {
+        response.writeHead(302, { Location: `${base}/redirected` }).end();
+        return;
+      }
+      if (request.url?.startsWith("/cognos/api/v1/session")) {
+        response.writeHead(307, { Location: `${base}/redirected` }).end();
+        return;
+      }
+      response.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const loginRedirect = Tm1Session.builder().baseUrl(`${base}/api/v1/`).basicAuth("admin", "apple").build();
+      try {
+        expect(await failure(loginRedirect.connect())).toBeInstanceOf(Tm1ProtocolException);
+      } finally {
+        await loginRedirect.close();
+      }
+
+      redirectLogin = false;
+      const requestRedirect = Tm1Session.builder().baseUrl(`${base}/api/v1/`).basicAuth("admin", "apple").build();
+      try {
+        expect(await failure(requestRedirect.execute(SERVER))).toBeInstanceOf(Tm1ProtocolException);
+      } finally {
+        await requestRedirect.close();
+      }
+
+      const cognos = CognosPassports.password(`${base}/cognos`, "LDAP", "viewer", "viewerpw");
+      expect(await failure(cognos())).toBeInstanceOf(Tm1ProtocolException);
+      expect(redirectedHits, "redirect target must never be requested").toBe(0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it("uses browser-managed cookies for application login when transport keeps cookies", async () => {

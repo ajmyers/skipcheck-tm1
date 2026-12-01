@@ -578,6 +578,114 @@ public class Tm1SessionTest
     }
 
     [Fact]
+    public async Task DoesNotFollowRedirects()
+    {
+        var redirectLogin = true;
+        var redirectedHits = 0;
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var baseUrl = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+        using var done = new CancellationTokenSource();
+        var accepting = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var client = await listener.AcceptTcpClientAsync(done.Token);
+                    _ = Task.Run(async () =>
+                    {
+                        using (client)
+                        {
+                            var stream = client.GetStream();
+                            try
+                            {
+                                var head = new StringBuilder();
+                                var one = new byte[1];
+                                while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, done.Token) == 1)
+                                {
+                                    head.Append((char)one[0]);
+                                }
+                                var firstLine = head.ToString().Split("\r\n")[0];
+                                string response;
+                                if (firstLine.Contains("/redirected", StringComparison.Ordinal))
+                                {
+                                    Interlocked.Increment(ref redirectedHits);
+                                    const string body = "{\"ID\":99,\"Name\":\"redirected\"}";
+                                    response =
+                                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                        + "Set-Cookie: TM1SessionId=redirected; Path=/api/; HttpOnly\r\n"
+                                        + "Set-Cookie: cam_passport=redirected; Path=/; HttpOnly\r\n"
+                                        + $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+                                }
+                                else if (firstLine.Contains("tm1.Close", StringComparison.Ordinal))
+                                {
+                                    response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                }
+                                else if (firstLine.Contains("/api/v1/ActiveSession", StringComparison.Ordinal))
+                                {
+                                    response = Volatile.Read(ref redirectLogin)
+                                        ? $"HTTP/1.1 302 Found\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                        : "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: TM1SessionId=s1; Path=/api/; HttpOnly\r\n"
+                                            + "Content-Length: 8\r\nConnection: close\r\n\r\n{\"ID\":1}";
+                                }
+                                else if (firstLine.Contains("/api/v1/Server", StringComparison.Ordinal))
+                                {
+                                    response = $"HTTP/1.1 302 Found\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                }
+                                else if (firstLine.Contains("/cognos/api/v1/session", StringComparison.Ordinal))
+                                {
+                                    response =
+                                        $"HTTP/1.1 307 Temporary Redirect\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                }
+                                else
+                                {
+                                    response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                }
+                                await stream.WriteAsync(Encoding.UTF8.GetBytes(response), done.Token);
+                                await stream.FlushAsync(done.Token);
+                            }
+                            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+                            {
+                                // The test ended or client closed
+                            }
+                        }
+                    });
+                }
+            }
+            catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException)
+            {
+                // Server stopped
+            }
+        });
+
+        try
+        {
+            await using (var loginRedirect = Tm1Session.Builder().BaseUrl(baseUrl + "/api/v1/").BasicAuth("admin", "apple").Build())
+            {
+                await Assert.ThrowsAsync<Tm1ProtocolException>(() => loginRedirect.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(10)));
+            }
+
+            Volatile.Write(ref redirectLogin, false);
+            await using (var requestRedirect = Tm1Session.Builder().BaseUrl(baseUrl + "/api/v1/").BasicAuth("admin", "apple").Build())
+            {
+                await Assert.ThrowsAsync<Tm1ProtocolException>(() => requestRedirect.ExecuteAsync(Server).WaitAsync(TimeSpan.FromSeconds(10)));
+            }
+
+            var cognos = CognosPassports.Password(baseUrl + "/cognos", "LDAP", "viewer", "viewerpw");
+            await Assert.ThrowsAsync<Tm1ProtocolException>(() => cognos(CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(10)));
+
+            Assert.Equal(0, Volatile.Read(ref redirectedHits));
+        }
+        finally
+        {
+            await done.CancelAsync();
+            listener.Stop();
+            await accepting;
+        }
+    }
+
+    [Fact]
     public void RefusesApplicationAuthWithoutTm112DialectOrWithImpersonate()
     {
         Assert.Throws<InvalidOperationException>(() =>

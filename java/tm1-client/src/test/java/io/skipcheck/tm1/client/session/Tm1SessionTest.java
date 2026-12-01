@@ -7,6 +7,8 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -14,6 +16,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -27,9 +30,11 @@ import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 
+import com.sun.net.httpserver.HttpServer;
 import io.micrometer.observation.tck.TestObservationRegistry;
 import io.micrometer.observation.tck.TestObservationRegistryAssert;
 import io.skipcheck.tm1.client.Tm1Request;
+import io.skipcheck.tm1.client.auth.CognosPassports;
 import io.skipcheck.tm1.client.auth.Tm1Authenticator;
 import io.skipcheck.tm1.client.error.Tm1ApiException;
 import io.skipcheck.tm1.client.error.Tm1AuthenticationException;
@@ -656,6 +661,90 @@ class Tm1SessionTest {
 			.verifyComplete();
 		assertThat(putBodies).containsExactly("hello world", "hello world", "", "part");
 		assertThat(contentTypes).containsOnly("application/octet-stream");
+	}
+
+	@Test
+	void doesNotFollowRedirects() throws IOException {
+		AtomicBoolean redirectLogin = new AtomicBoolean(true);
+		AtomicInteger redirectedHits = new AtomicInteger();
+		HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		String base = "http://127.0.0.1:" + server.getAddress().getPort();
+		server.createContext("/redirected", exchange -> {
+			redirectedHits.incrementAndGet();
+			byte[] ok = "{\"ID\":99,\"Name\":\"redirected\"}".getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().add("Content-Type", "application/json");
+			exchange.getResponseHeaders().add("Set-Cookie", "TM1SessionId=redirected; Path=/api/; HttpOnly");
+			exchange.getResponseHeaders().add("Set-Cookie", "cam_passport=redirected; Path=/; HttpOnly");
+			exchange.sendResponseHeaders(200, ok.length);
+			exchange.getResponseBody().write(ok);
+			exchange.close();
+		});
+		server.createContext("/api/v1/ActiveSession", exchange -> {
+			if (exchange.getRequestURI().getPath().endsWith("tm1.Close")) {
+				exchange.sendResponseHeaders(204, -1);
+			}
+			else if (redirectLogin.get()) {
+				exchange.getResponseHeaders().add("Location", base + "/redirected");
+				exchange.sendResponseHeaders(302, -1);
+			}
+			else {
+				byte[] login = "{\"ID\":1}".getBytes(StandardCharsets.UTF_8);
+				exchange.getResponseHeaders().add("Content-Type", "application/json");
+				exchange.getResponseHeaders().add("Set-Cookie", "TM1SessionId=s1; Path=/api/; HttpOnly");
+				exchange.sendResponseHeaders(200, login.length);
+				exchange.getResponseBody().write(login);
+			}
+			exchange.close();
+		});
+		server.createContext("/api/v1/Server", exchange -> {
+			exchange.getResponseHeaders().add("Location", base + "/redirected");
+			exchange.sendResponseHeaders(302, -1);
+			exchange.close();
+		});
+		server.createContext("/cognos/api/v1/session", exchange -> {
+			exchange.getRequestBody().readAllBytes();
+			exchange.getResponseHeaders().add("Location", base + "/redirected");
+			exchange.sendResponseHeaders(307, -1);
+			exchange.close();
+		});
+		server.start();
+		try {
+			Tm1Session loginRedirect = Tm1Session.builder()
+				.baseUrl(base + "/api/v1/")
+				.basicAuth("admin", "apple")
+				.build();
+			try {
+				StepVerifier.create(loginRedirect.connect())
+					.expectError(Tm1ProtocolException.class)
+					.verify(Duration.ofSeconds(10));
+			}
+			finally {
+				loginRedirect.close().block(Duration.ofSeconds(5));
+			}
+
+			redirectLogin.set(false);
+			Tm1Session requestRedirect = Tm1Session.builder()
+				.baseUrl(base + "/api/v1/")
+				.basicAuth("admin", "apple")
+				.build();
+			try {
+				StepVerifier.create(requestRedirect.execute(SERVER))
+					.expectError(Tm1ProtocolException.class)
+					.verify(Duration.ofSeconds(10));
+			}
+			finally {
+				requestRedirect.close().block(Duration.ofSeconds(5));
+			}
+
+			StepVerifier.create(CognosPassports.password(base + "/cognos", "LDAP", "viewer", "viewerpw").get())
+				.expectError(Tm1ProtocolException.class)
+				.verify(Duration.ofSeconds(10));
+
+			assertThat(redirectedHits.get()).as("redirect target must never be requested").isZero();
+		}
+		finally {
+			server.stop(0);
+		}
 	}
 
 	/** A body Jackson can't write: reading its property fails. */
