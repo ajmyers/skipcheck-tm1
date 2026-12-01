@@ -108,7 +108,9 @@ tasks.withType<Test>().configureEach {
 		"COGNOS_PRIVATE_IMAGE", "COGNOS_INSTALL_VOLUME", "COGNOS_ZIP_DIR", "COGNOS_ZIP", "COGNOS_ZIP_URL",
 		"COGNOS_ZIP_SHA256", "COGNOS_SERVER_IMAGE",
 		// Opt-in switches for tests that write files (see tm1-client's metadata tests)
-		"TM1_UPDATE_METADATA_SNAPSHOT", "TM1_UPDATE_VERSIONS_DOC", "TM1_PROBE",
+		"TM1_UPDATE_METADATA_SNAPSHOT", "TM1_UPDATE_VERSIONS_DOC", "TM1_PROBE", "TM1_CAPTURE_PAYLOADS",
+		// ...and the probe's settings (tools/tm1-probe)
+		"TM1_PROBE_SERVERS", "TM1_PROBE_ONLY",
 	)) {
 		inputs.property(name, providers.environmentVariable(name).orElse("").get())
 	}
@@ -118,6 +120,22 @@ tasks.withType<Test>().configureEach {
 	inputs.property("TM1_PASSWORD", providers.of(Sha256OfEnvironmentVariable::class) {
 		parameters.name = "TM1_PASSWORD"
 	}.orElse("").get())
+
+	// Which Docker the containers start on, and how Testcontainers uses it: docker-java and
+	// Testcontainers read these from the test JVM's environment, so they're stale in a reused
+	// configuration too (switching Docker daemons between runs kept the old one). Read for the
+	// configuration cache only, not declared as task inputs: they decide where a test's containers
+	// run, not what it checks, so a test that passed needn't run again for a different daemon.
+	// Testcontainers takes any TESTCONTAINERS_<property>, so those go by prefix; DOCKER_AUTH_CONFIG
+	// holds registry credentials, so only its hash. PATH stays out: it changes with every shell
+	// and tool manager, and would reconfigure the build for nothing.
+	for (name in listOf("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_CONFIG")) {
+		providers.environmentVariable(name).orNull
+	}
+	providers.of(Sha256OfEnvironmentVariable::class) {
+		parameters.name = "DOCKER_AUTH_CONFIG"
+	}.orNull
+	providers.environmentVariablesPrefixedBy("TESTCONTAINERS_").get()
 }
 
 dependencies {
