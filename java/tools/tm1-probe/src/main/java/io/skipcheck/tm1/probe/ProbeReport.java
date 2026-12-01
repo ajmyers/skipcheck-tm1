@@ -40,18 +40,33 @@ import tools.jackson.databind.node.ObjectNode;
  * @param targets per entity type, the undeclared properties that are navigations and
  * whose target the probe read by following them: a subset of {@code undeclared}'s
  * {@code navigation} ones
+ * @param subtypes per entity type that has a base type, the base, and whether its names
+ * were checked: at an entity of it, where TM1 checks the entity's own type. A subtype is
+ * in neither {@code unverifiable} nor {@code unreached}
  */
 public record ProbeReport(String productVersion, String schemaVersion, String binarySha256, int candidates,
 		NavigableMap<String, NavigableMap<String, String>> undeclared,
 		NavigableMap<String, NavigableSet<String>> declaredRefused, NavigableSet<String> unverifiable,
 		NavigableSet<String> unreached, NavigableMap<String, JsonNode> writes,
-		NavigableMap<String, JsonNode> collections, NavigableMap<String, NavigableMap<String, Navigation>> targets) {
+		NavigableMap<String, JsonNode> collections, NavigableMap<String, NavigableMap<String, Navigation>> targets,
+		NavigableMap<String, Subtype> subtypes) {
 
 	/**
 	 * The format's version; a reader refuses one it doesn't know. Version 3 added an
-	 * undeclared navigation's target ({@link Navigation}).
+	 * undeclared navigation's target ({@link Navigation}), and version 4 the subtypes
+	 * ({@link Subtype}), which {@code unverifiable} and {@code unreached} no longer list.
 	 */
-	public static final int PROBE_VERSION = 3;
+	public static final int PROBE_VERSION = 4;
+
+	/**
+	 * A subtype: an entity type with a base type in {@code $metadata}.
+	 *
+	 * @param base the base type's simple name, such as {@code Entry}
+	 * @param checked whether TM1 checked names at a path of it, so that its undeclared
+	 * properties are in {@code undeclared}
+	 */
+	public record Subtype(String base, boolean checked) {
+	}
 
 	/**
 	 * Where an undeclared navigation leads, read by following it.
@@ -85,14 +100,44 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 				unreached, writes, collections, new TreeMap<>());
 	}
 
+	/**
+	 * A report without subtypes.
+	 * @param productVersion the server's {@code ProductVersion}
+	 * @param schemaVersion its {@code $metadata}'s {@code Core.SchemaVersion}
+	 * @param binarySha256 the SHA-256 of the binary the candidates came from
+	 * @param candidates how many candidate names were tried
+	 * @param undeclared per entity type, the undeclared properties and their kinds
+	 * @param declaredRefused per entity type, declared properties TM1 refused
+	 * @param unverifiable entity types TM1 doesn't check names for
+	 * @param unreached entity types the probe found no path to
+	 * @param writes per write case, its outcomes
+	 * @param collections per collection case, what a PATCH of it does
+	 * @param targets per entity type, where its followed undeclared navigations lead
+	 */
+	public ProbeReport(String productVersion, String schemaVersion, String binarySha256, int candidates,
+			NavigableMap<String, NavigableMap<String, String>> undeclared,
+			NavigableMap<String, NavigableSet<String>> declaredRefused, NavigableSet<String> unverifiable,
+			NavigableSet<String> unreached, NavigableMap<String, JsonNode> writes,
+			NavigableMap<String, JsonNode> collections,
+			NavigableMap<String, NavigableMap<String, Navigation>> targets) {
+		this(productVersion, schemaVersion, binarySha256, candidates, undeclared, declaredRefused, unverifiable,
+				unreached, writes, collections, targets, new TreeMap<>());
+	}
+
 	private static final JsonMapper JSON = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build();
 
 	/**
 	 * Copies the collections, sorted.
 	 * @throws IllegalArgumentException if a target isn't an undeclared property read as a
-	 * {@code navigation}
+	 * {@code navigation}, or a subtype is listed as unverifiable or unreached
 	 */
 	public ProbeReport {
+		for (String subtype : subtypes.keySet()) {
+			if (unverifiable.contains(subtype) || unreached.contains(subtype)) {
+				throw new IllegalArgumentException(
+						subtype + " is a subtype, reported under subtypes, not as unverifiable or unreached");
+			}
+		}
 		for (Map.Entry<String, NavigableMap<String, Navigation>> led : targets.entrySet()) {
 			String t = led.getKey();
 			Map<String, String> kinds = undeclared.get(t);
@@ -117,6 +162,7 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 		NavigableMap<String, NavigableMap<String, Navigation>> n = new TreeMap<>();
 		targets.forEach((t, p) -> n.put(t, Collections.unmodifiableNavigableMap(new TreeMap<>(p))));
 		targets = Collections.unmodifiableNavigableMap(n);
+		subtypes = Collections.unmodifiableNavigableMap(new TreeMap<>(subtypes));
 	}
 
 	/**
@@ -160,6 +206,9 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 		declaredRefused.forEach((type, names) -> names.forEach(r.putArray(type)::add));
 		unverifiable.forEach(root.putArray("unverifiable")::add);
 		unreached.forEach(root.putArray("unreached")::add);
+		ObjectNode s = root.putObject("subtypes");
+		subtypes.forEach(
+				(type, subtype) -> s.putObject(type).put("base", subtype.base()).put("checked", subtype.checked()));
 		ObjectNode w = root.putObject("writes");
 		writes.forEach(w::set);
 		ObjectNode c = root.putObject("collections");
@@ -173,8 +222,9 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	 * @param json a report file's content
 	 * @return the report
 	 * @throws IllegalArgumentException if the file's {@code probeVersion} isn't this one:
-	 * an older file lacks what this version records (version 2, the navigations'
-	 * targets), so its writes can't be probed again alone; probe the names first
+	 * an older file lacks what this version records (version 2, the navigations' targets;
+	 * version 3, the subtypes), so its writes can't be probed again alone; probe the
+	 * names first
 	 */
 	public static ProbeReport fromJson(String json) {
 		JsonNode root = JSON.readTree(json);
@@ -211,6 +261,11 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 		root.path("unverifiable").forEach(n -> unverifiable.add(n.asString()));
 		NavigableSet<String> unreached = new TreeSet<>();
 		root.path("unreached").forEach(n -> unreached.add(n.asString()));
+		NavigableMap<String, Subtype> subtypes = new TreeMap<>();
+		root.path("subtypes")
+			.properties()
+			.forEach(e -> subtypes.put(e.getKey(),
+					new Subtype(e.getValue().path("base").asString(), e.getValue().path("checked").asBoolean())));
 		NavigableMap<String, JsonNode> writes = new TreeMap<>();
 		root.path("writes").properties().forEach(e -> writes.put(e.getKey(), e.getValue()));
 		NavigableMap<String, JsonNode> collections = new TreeMap<>();
@@ -219,7 +274,7 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 		JsonNode binary = root.path("binary");
 		return new ProbeReport(server.path("productVersion").asString(), server.path("schemaVersion").asString(),
 				binary.path("sha256").asString(), binary.path("candidates").asInt(), undeclared, refused, unverifiable,
-				unreached, writes, collections, targets);
+				unreached, writes, collections, targets, subtypes);
 	}
 
 	/**
@@ -229,7 +284,7 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	 */
 	public ProbeReport withWrites(WriteProbe.Result result) {
 		return new ProbeReport(productVersion, schemaVersion, binarySha256, candidates, undeclared, declaredRefused,
-				unverifiable, unreached, result.writes(), result.collections(), targets);
+				unverifiable, unreached, result.writes(), result.collections(), targets, subtypes);
 	}
 
 	/**
@@ -242,8 +297,8 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	public static NavigableSet<String> undeclaredNames(String json) {
 		JsonNode root = JSON.readTree(json);
 		int version = root.path("probeVersion").asInt();
-		// Version 1 had no writes, and versions before 3 no navigation targets; their
-		// undeclared properties read the same
+		// Version 1 had no writes, versions before 3 no navigation targets, and before 4
+		// no subtypes; their undeclared properties read the same
 		if (version < 1 || version > PROBE_VERSION) {
 			throw new IllegalArgumentException(
 					"Unknown probeVersion " + version + "; this reads 1 to " + PROBE_VERSION);

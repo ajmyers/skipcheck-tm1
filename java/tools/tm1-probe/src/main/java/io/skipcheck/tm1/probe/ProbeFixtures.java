@@ -5,6 +5,7 @@ package io.skipcheck.tm1.probe;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 import tools.jackson.databind.JsonNode;
 
@@ -15,6 +16,14 @@ import tools.jackson.databind.JsonNode;
  * of view; processes with an ASCII and a view data source; a chore with a task; a group
  * and a user; cube and process attributes; a sandbox; an annotation; a cellset. Every
  * name starts with {@value #PREFIX}, and {@link #delete} removes them all.
+ *
+ * <p>
+ * Then, for types the walk through {@code $metadata}'s navigations doesn't reach, the
+ * entities to start from ({@link #create}'s seeds): a paused debug context, with a
+ * breakpoint of each kind, a cell with a cube and a relational drillthrough, and an
+ * entity of each kind of content. A seed of a subtype is an entity of it, where TM1
+ * checks names against the entity's own type. A debug context holds its process locked
+ * until it ends: {@link #release} ends it, before anything else touches the fixtures.
  */
 public final class ProbeFixtures {
 
@@ -103,6 +112,10 @@ public final class ProbeFixtures {
 			// A process to debug, for breakpoints
 			step("POST", "Processes", """
 					{"Name": "%1$sDebug", "PrologProcedure": "x = 1;\\r\\ny = 2;\\r\\nz = 3;\\r\\n"}"""),
+			// Another, paused in a debug context while the names are probed, that nothing
+			// else touches: the context holds it locked
+			step("POST", "Processes", """
+					{"Name": "%1$sPaused", "PrologProcedure": "x = 1;\\r\\ny = 2;\\r\\nz = 3;\\r\\n"}"""),
 			step("POST", "Processes", """
 					{"Name": "%1$sFail", "PrologProcedure": "ProcessError;\\r\\n"}"""),
 			step("POST", "Processes('%1$sFail')/tm1.ExecuteWithReturn", "{}"),
@@ -163,8 +176,9 @@ public final class ProbeFixtures {
 
 	private static final List<String> DELETES = List.of("Chores('%1$sChore')", "Chores('%1$sChore2')",
 			"Processes('%1$sAscii')", "Processes('%1$sView')", "Processes('%1$sFail')", "Processes('%1$sDebug')",
-			"Cubes('%1$sCube')", "Cubes('%1$sTitled')", "Dimensions('%1$sDim')", "Dimensions('%1$sMeasures')",
-			"Dimensions('%1$sOther')", "Users('%1$sUser')", "Groups('%1$sGroup')",
+			"Processes('%1$sPaused')", "Cubes('%1$sCube')", "Cubes('%1$sTitled')", "Cubes('%1$sDrill')",
+			"Processes('}Drill_%1$sToCube')", "Processes('}Drill_%1$sToSql')", "Dimensions('%1$sDim')",
+			"Dimensions('%1$sMeasures')", "Dimensions('%1$sOther')", "Users('%1$sUser')", "Groups('%1$sGroup')",
 			"CubeAttributes('%1$sCubeAttribute')", "ProcessAttributes('%1$sProcessAttribute')",
 			"Sandboxes('%1$sSandbox')", // TM1
 										// gives
@@ -188,14 +202,63 @@ public final class ProbeFixtures {
 		return new String[] { method, path, body };
 	}
 
+	/** The seed of the paused debug context, which {@link #release} ends. */
+	static final String DEBUG_CONTEXT = "ibm.tm1.api.v1.ProcessDebugContext";
+
+	/** A breakpoint of each kind, each with its own ID: two without one conflict. */
+	private static final List<String> BREAKPOINTS = List.of("""
+			{"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", "ID": 1, "Enabled": true,
+			 "ProcessName": "%1$sPaused", "Procedure": "Prolog", "LineNumber": 2}""", """
+			{"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint", "ID": 2, "Enabled": true,
+			 "VariableName": "y"}""", """
+			{"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint", "ID": 3, "Enabled": true,
+			 "ObjectName": "%1$sPaused", "ObjectType": "Process", "LockMode": "Write"}""");
+
 	/**
-	 * Creates the fixtures, after deleting any a previous run left.
+	 * A cube whose cells drill through to a cube view (A) and to a relational source (B),
+	 * for a cell's scripts to be one of each kind. Its own cube, as the cases read the
+	 * other cubes. The relational one is never run: that needs an ODBC source.
+	 */
+	private static final List<String[]> DRILLS = List.of(step("POST", "Processes", """
+			{"Name": "}Drill_%1$sToCube", "EpilogProcedure": "ReturnViewHandle('%1$sCube', '%1$sNative');\\r\\n"}"""),
+			step("POST", "Processes", """
+					{"Name": "}Drill_%1$sToSql", "DataSource": {"Type": "ODBC", "dataSourceNameForServer": "%1$sNone",
+					 "query": "SELECT 1"}, "EpilogProcedure": "ReturnSQLTableHandle;\\r\\n"}"""), step("POST", "Cubes",
+					"""
+							{"Name": "%1$sDrill", "Dimensions@odata.bind": ["Dimensions('%1$sDim')", "Dimensions('%1$sMeasures')"],
+							 "DrillthroughRules": "['%1$sA'] = S: '%1$sToCube';\\r\\n['%1$sB'] = S: '%1$sToSql';\\r\\n"}"""));
+
+	/**
+	 * Entities for the walk to start from ({@link ProbePaths#find(Map, Map)}), by
+	 * qualified type name.
+	 *
+	 * @param start what TM1 doesn't list, to walk from with the entity sets: the cellset
+	 * @param later what the walk goes on from once it's done, for types it didn't reach:
+	 * the debug context, and an entity of each subtype the fixtures hold
+	 */
+	public record Seeds(Map<String, String> start, Map<String, String> later) {
+
+		/**
+		 * Copies the maps.
+		 */
+		public Seeds {
+			start = Map.copyOf(start);
+			later = Map.copyOf(later);
+		}
+
+	}
+
+	/**
+	 * Creates the fixtures, after deleting any a previous run left, and what the walk
+	 * starts from for the types it doesn't reach: a debug context, left paused until
+	 * {@link #release}, and an entity of each subtype the fixtures hold. Those are made
+	 * where TM1 allows: one it refuses is logged, and its types go unchecked.
 	 * @param client the server's client
-	 * @return entities to start walking from that TM1 doesn't list, by qualified type
-	 * name: the cellset
+	 * @param log where a refusal of what's made for the seeds goes
+	 * @return the entities to start walking from
 	 * @throws IllegalStateException if TM1 refuses a fixture
 	 */
-	public static Map<String, String> create(ProbeClient client) {
+	public static Seeds create(ProbeClient client, Consumer<String> log) {
 		delete(client);
 		for (String[] step : STEPS) {
 			String path = step[1].formatted(PREFIX);
@@ -216,9 +279,151 @@ public final class ProbeFixtures {
 			throw new IllegalStateException(
 					"TM1 refused the fixture cellset: " + cellset.status() + ": " + cellset.body());
 		}
-		Map<String, String> seeds = new TreeMap<>();
-		seeds.put("ibm.tm1.api.v1.Cellset", "Cellsets('" + id.asString() + "')");
-		return seeds;
+		Map<String, String> later = new TreeMap<>();
+		// TM1 11 finds a content by its ID (x.process), TM1 12 by its name, and lists no
+		// ID
+		bySubtype(client, "Contents('Applications')/Contents('" + PREFIX + "Folder')/Contents", List.of("ID", "Name"),
+				later, log);
+		drills(client, later, log);
+		debug(client, later, log);
+		return new Seeds(Map.of("ibm.tm1.api.v1.Cellset", "Cellsets('" + id.asString() + "')"), later);
+	}
+
+	/**
+	 * Ends the paused debug context, if {@link #create} started one: deletes its
+	 * breakpoints, then continues it until it's complete. Only that releases its process:
+	 * closing the session doesn't, and a later change of the process waits until TM1
+	 * restarts.
+	 * @param client the server's client
+	 * @param seeds what {@link #create} returned
+	 * @throws IllegalStateException if the context doesn't complete
+	 */
+	public static void release(ProbeClient client, Seeds seeds) {
+		String context = seeds.later().get(DEBUG_CONTEXT);
+		if (context == null) {
+			return;
+		}
+		ProbeClient.Answer breakpoints = client.get(context + "/Breakpoints?$select=ID");
+		if (breakpoints.ok() && breakpoints.body() != null) {
+			for (JsonNode breakpoint : breakpoints.body().path("value")) {
+				client.send("DELETE", context + "/Breakpoints(" + breakpoint.path("ID").asString() + ")", null);
+			}
+		}
+		for (int attempt = 0; attempt < 100; attempt++) {
+			ProbeClient.Answer status = client.get(context + "?$select=Status");
+			// Gone, or complete
+			if (status.status() == 404 || (status.ok() && status.body() != null
+					&& "Complete".equals(status.body().path("Status").asString("")))) {
+				return;
+			}
+			client.send("POST", context + "/tm1.Continue", ProbeClient.JSON.createObjectNode());
+			try {
+				Thread.sleep(100);
+			}
+			catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("Interrupted ending the debug context " + context, e);
+			}
+		}
+		throw new IllegalStateException("The debug context " + context + " didn't complete: " + PREFIX
+				+ "Paused stays locked until TM1 restarts");
+	}
+
+	/** A cell's drillthrough scripts, one of each kind. */
+	private static void drills(ProbeClient client, Map<String, String> seeds, Consumer<String> log) {
+		for (String[] step : DRILLS) {
+			if (!sent(client, step[0], step[1].formatted(PREFIX), step[2].formatted(PREFIX), log)) {
+				return;
+			}
+		}
+		ProbeClient.Answer cellset = client.send("POST", "ExecuteMDX",
+				ProbeClient.JSON.readTree(
+						"""
+								{"MDX": "SELECT {[%1$sDim].[%1$sDim].[%1$sA], [%1$sDim].[%1$sDim].[%1$sB]} ON 0, {[%1$sMeasures].[%1$sValue]} ON 1 FROM [%1$sDrill]"}"""
+							.formatted(PREFIX)));
+		JsonNode id = cellset.body() == null ? null : cellset.body().get("ID");
+		if (!cellset.ok() || id == null) {
+			log.accept("TM1 refused the drillthrough cellset: " + cellset.status() + ": " + cellset.body());
+			return;
+		}
+		String cells = "Cellsets('" + id.asString() + "')/Cells";
+		ProbeClient.Answer answer = client.get(cells + "?$select=Ordinal&$expand=DrillthroughScripts($select=Name)");
+		if (!answer.ok() || answer.body() == null) {
+			log.accept("TM1 didn't list the drillthrough cells: " + answer.status() + ": " + answer.body());
+			return;
+		}
+		for (JsonNode cell : answer.body().path("value")) {
+			for (JsonNode script : cell.path("DrillthroughScripts")) {
+				seed(seeds, script.path("@odata.type").asString(""), cells + "(" + cell.path("Ordinal").asString()
+						+ ")/DrillthroughScripts('" + script.path("Name").asString().replace("'", "''") + "')");
+			}
+		}
+	}
+
+	/** A paused debug context, and a breakpoint of each kind in it. */
+	private static void debug(ProbeClient client, Map<String, String> seeds, Consumer<String> log) {
+		ProbeClient.Answer started = client.send("POST", "Processes('" + PREFIX + "Paused')/tm1.Debug",
+				ProbeClient.JSON.createObjectNode());
+		JsonNode id = started.body() == null ? null : started.body().get("ID");
+		if (!started.ok() || id == null) {
+			log.accept("TM1 refused a debug context: " + started.status() + ": " + started.body());
+			return;
+		}
+		String context = "ProcessDebugContexts('" + id.asString() + "')";
+		// Before the breakpoints, so a refused one still ends the context
+		seeds.put(DEBUG_CONTEXT, context);
+		for (String breakpoint : BREAKPOINTS) {
+			sent(client, "POST", context + "/Breakpoints", breakpoint.formatted(PREFIX), log);
+		}
+		bySubtype(client, context + "/Breakpoints", List.of("ID"), seeds, log);
+	}
+
+	/** Whether TM1 took a request; one it refused is logged. */
+	private static boolean sent(ProbeClient client, String method, String path, String body, Consumer<String> log) {
+		ProbeClient.Answer answer = client.send(method, path, ProbeClient.JSON.readTree(body));
+		if (!answer.ok()) {
+			log.accept("TM1 refused " + method + " " + path + " (" + answer.status() + ": " + answer.body()
+					+ "): its types go unchecked");
+		}
+		return answer.ok();
+	}
+
+	/**
+	 * Seeds a member of a collection per {@code @odata.type} it lists, by the first of
+	 * {@code keys} it has: the first in key order, so the same server gives the same
+	 * paths.
+	 */
+	private static void bySubtype(ProbeClient client, String collection, List<String> keys, Map<String, String> seeds,
+			Consumer<String> log) {
+		record Member(String path, String type) {
+		}
+		ProbeClient.Answer answer = client.get(collection);
+		if (!answer.ok() || answer.body() == null) {
+			log.accept("TM1 didn't list " + collection + " (" + answer.status() + ": " + answer.body()
+					+ "): its types go unchecked");
+			return;
+		}
+		Map<String, Member> sorted = new TreeMap<>();
+		for (JsonNode member : answer.body().path("value")) {
+			JsonNode value = keys.stream()
+				.map(member::get)
+				.filter(v -> v != null && !v.isNull())
+				.findFirst()
+				.orElse(null);
+			if (value != null) {
+				String literal = value.isString() ? "'" + value.asString().replace("'", "''") + "'" : value.asString();
+				sorted.put(value.asString(),
+						new Member(collection + "(" + literal + ")", member.path("@odata.type").asString("")));
+			}
+		}
+		sorted.values().forEach(m -> seed(seeds, m.type(), m.path()));
+	}
+
+	/** An entity to start from for its type, the first given. */
+	private static void seed(Map<String, String> seeds, String odataType, String path) {
+		if (!odataType.isEmpty()) {
+			seeds.putIfAbsent(odataType.startsWith("#") ? odataType.substring(1) : odataType, path);
+		}
 	}
 
 	/**

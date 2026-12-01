@@ -149,16 +149,27 @@ public final class Tm1Probe {
 		NavigableMap<String, NavigableSet<String>> refused = new ConcurrentSkipListMap<>();
 		NavigableSet<String> unverifiable = new ConcurrentSkipListSet<>();
 		NavigableSet<String> unreached = new ConcurrentSkipListSet<>();
+		NavigableSet<String> checked = new ConcurrentSkipListSet<>();
 		NavigableMap<String, NavigableMap<String, ProbeReport.Navigation>> navigations = new ConcurrentSkipListMap<>();
 		WriteProbe.Result writes;
-		List<Map<String, String>> seeds = onEachServer(ProbeFixtures::create);
+		List<ProbeFixtures.Seeds> seeds = onEachServer(client -> ProbeFixtures.create(client, log));
 		Throwable failure = null;
 		try {
-			onEachServer(client -> {
-				int share = servers.indexOf(client);
-				probe(share, seeds.get(share), candidates, undeclared, navigations, refused, unverifiable, unreached);
-				return Boolean.TRUE;
-			});
+			try {
+				onEachServer(client -> {
+					int share = servers.indexOf(client);
+					probe(share, seeds.get(share), candidates, undeclared, navigations, refused, unverifiable,
+							unreached, checked);
+					return Boolean.TRUE;
+				});
+			}
+			catch (Throwable t) {
+				release(seeds, t);
+				throw t;
+			}
+			// Before anything else touches the fixtures: the paused process is locked
+			release(seeds, null);
+			inherited(undeclared, navigations);
 			// After the names: the writes select the undeclared properties too
 			writes = new WriteProbe(servers.get(0), metadata, undeclared, navigations, WriteProbe.bundledCases(),
 					ProbeFixtures.PREFIX, log)
@@ -192,7 +203,93 @@ public final class Tm1Probe {
 			}
 		}
 		return new ProbeReport(productVersion, schemaVersion, sha256(binary), candidates.size(), undeclared, refused,
-				unverifiable, unreached, writes.writes(), writes.collections(), navigations);
+				unverifiable, unreached, writes.writes(), writes.collections(), navigations, subtypes(checked));
+	}
+
+	/**
+	 * Ends each server's paused debug context, every one tried whatever another does.
+	 * @param failure what's already failing, to add a failure here to, or null to throw
+	 * the first
+	 */
+	private void release(List<ProbeFixtures.Seeds> seeds, @Nullable Throwable failure) {
+		RuntimeException first = null;
+		for (int s = 0; s < servers.size(); s++) {
+			try {
+				ProbeFixtures.release(servers.get(s), seeds.get(s));
+			}
+			catch (RuntimeException e) {
+				if (failure != null) {
+					failure.addSuppressed(e);
+				}
+				else if (first == null) {
+					first = e;
+				}
+				else {
+					first.addSuppressed(e);
+				}
+			}
+		}
+		if (first != null) {
+			throw first;
+		}
+	}
+
+	/**
+	 * Every entity type with a base type, its base, and whether its names were checked.
+	 * @param checked the types whose names were checked
+	 */
+	NavigableMap<String, ProbeReport.Subtype> subtypes(Set<String> checked) {
+		NavigableMap<String, ProbeReport.Subtype> subtypes = new TreeMap<>();
+		metadata.structuredTypes().forEach(t -> {
+			if (t instanceof CsdlEntityType entity && entity.baseType() != null) {
+				String base = entity.baseType();
+				subtypes.put(entity.name(), new ProbeReport.Subtype(base.substring(base.lastIndexOf('.') + 1),
+						checked.contains(entity.name())));
+			}
+		});
+		return subtypes;
+	}
+
+	/**
+	 * Drops from each subtype what a type it derives from has: TM1 accepts a base type's
+	 * undeclared names at a subtype's path too, and they're the base's. Done once every
+	 * server's share is in, as a base and its subtype can be on different servers.
+	 */
+	void inherited(Map<String, NavigableMap<String, String>> undeclared,
+			Map<String, NavigableMap<String, ProbeReport.Navigation>> navigations) {
+		for (String type : List.copyOf(undeclared.keySet())) {
+			Set<String> bases = new TreeSet<>();
+			metadata.structuredTypes()
+				.filter(t -> t instanceof CsdlEntityType && t.name().equals(type))
+				.findFirst()
+				.map(t -> metadata.typeHierarchy(metadata.qualifiedName(t).orElse(t.name())))
+				.orElse(List.of())
+				.stream()
+				.filter(t -> !t.name().equals(type))
+				.forEach(t -> bases.addAll(undeclared.getOrDefault(t.name(), new TreeMap<>()).keySet()));
+			if (bases.isEmpty()) {
+				continue;
+			}
+			NavigableMap<String, String> own = new TreeMap<>(undeclared.get(type));
+			own.keySet().removeAll(bases);
+			if (own.isEmpty()) {
+				undeclared.remove(type);
+			}
+			else {
+				undeclared.put(type, own);
+			}
+			NavigableMap<String, ProbeReport.Navigation> led = navigations.get(type);
+			if (led != null) {
+				NavigableMap<String, ProbeReport.Navigation> kept = new TreeMap<>(led);
+				kept.keySet().removeAll(bases);
+				if (kept.isEmpty()) {
+					navigations.remove(type);
+				}
+				else {
+					navigations.put(type, kept);
+				}
+			}
+		}
 	}
 
 	/**
@@ -205,7 +302,7 @@ public final class Tm1Probe {
 	 */
 	public ProbeReport runWrites(ProbeReport earlier) {
 		ProbeClient first = servers.get(0);
-		ProbeFixtures.create(first);
+		ProbeFixtures.release(first, ProbeFixtures.create(first, log));
 		try {
 			return earlier.withWrites(new WriteProbe(first, metadata, earlier.undeclared(), earlier.targets(),
 					WriteProbe.bundledCases(), ProbeFixtures.PREFIX, log)
@@ -269,14 +366,15 @@ public final class Tm1Probe {
 	 * One server's share of the names: the types whose index, in name order, is
 	 * {@code share} modulo the servers.
 	 */
-	private void probe(int share, Map<String, String> seeds, Set<String> candidates,
+	private void probe(int share, ProbeFixtures.Seeds seeds, Set<String> candidates,
 			Map<String, NavigableMap<String, String>> undeclared,
 			Map<String, NavigableMap<String, ProbeReport.Navigation>> navigations,
-			Map<String, NavigableSet<String>> refused, Set<String> unverifiable, Set<String> unreached) {
+			Map<String, NavigableSet<String>> refused, Set<String> unverifiable, Set<String> unreached,
+			Set<String> checked) {
 		ProbeClient client = servers.get(share);
 		PropertyNameOracle oracle = new PropertyNameOracle(client, parallelism, batchSize);
 		NavigableMap<String, ProbePaths.Reach> reach = new ProbePaths(metadata, client, oracle, ProbeFixtures.PREFIX)
-			.find(seeds);
+			.find(seeds.start(), seeds.later());
 		List<Map.Entry<String, ProbePaths.Reach>> types = List.copyOf(reach.entrySet());
 		long verifiable = types.stream().filter(e -> e.getValue().path() != null).count();
 		if (share == 0) {
@@ -286,11 +384,16 @@ public final class Tm1Probe {
 			String type = types.get(t).getKey();
 			ProbePaths.Reach where = types.get(t).getValue();
 			String path = where.path();
+			boolean found = where.entity() != null || where.answered();
 			if (path == null) {
-				(where.entity() == null ? unreached : unverifiable).add(type);
-				log.accept(type + ": " + (where.entity() == null ? "no path found" : "TM1 doesn't check names"));
+				// A subtype is reported under subtypes, checked or not
+				if (!subtype(type)) {
+					(found ? unverifiable : unreached).add(type);
+				}
+				log.accept(type + ": " + (found ? "TM1 doesn't check names" : "no path found"));
 				continue;
 			}
+			checked.add(type);
 			long started = System.nanoTime();
 			Set<String> declared = declared(type);
 			NavigableSet<String> accepted = oracle.accepted(path, candidates);
@@ -464,6 +567,11 @@ public final class Tm1Probe {
 			return "number";
 		}
 		return value.isArray() ? "array" : "object";
+	}
+
+	private boolean subtype(String simpleName) {
+		return metadata.structuredTypes()
+			.anyMatch(t -> t instanceof CsdlEntityType e && e.name().equals(simpleName) && e.baseType() != null);
 	}
 
 	private Set<String> declared(String simpleName) {

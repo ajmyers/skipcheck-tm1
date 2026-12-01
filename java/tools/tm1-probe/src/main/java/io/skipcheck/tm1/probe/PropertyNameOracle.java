@@ -33,6 +33,12 @@ import java.util.concurrent.TimeUnit;
  */
 public final class PropertyNameOracle {
 
+	/**
+	 * Where a path takes the name to select, when it's in a {@code $expand} rather than
+	 * the path's own {@code $select}: {@code Coll?$expand=Nav($select={name})}.
+	 */
+	public static final String NAME = "{name}";
+
 	/** A name no type has, to tell whether TM1 checks names at a path. */
 	public static final String NO_SUCH_PROPERTY = "SkipcheckProbeNoSuchProperty";
 
@@ -146,6 +152,9 @@ public final class PropertyNameOracle {
 	}
 
 	static String select(String path, String name) {
+		if (path.contains(NAME)) {
+			return path.replace(NAME, name);
+		}
 		return path + (path.contains("?") ? "&" : "?") + "$select=" + name;
 	}
 

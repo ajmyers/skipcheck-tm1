@@ -122,6 +122,48 @@ class ProbeReportTest {
 	}
 
 	@Test
+	void writesTheSubtypesApartFromWhatWasntReached() {
+		NavigableMap<String, ProbeReport.Subtype> subtypes = new TreeMap<>(Map.of("ProcessReference",
+				new ProbeReport.Subtype("Entry", true), "NativeView", new ProbeReport.Subtype("View", false)));
+		ProbeReport withSubtypes = new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3, report().undeclared(),
+				new TreeMap<>(), new TreeSet<>(Set.of("View")), new TreeSet<>(Set.of("GitPlan")), new TreeMap<>(),
+				new TreeMap<>(), new TreeMap<>(), subtypes);
+		String json = withSubtypes.toJson();
+		JsonNode root = ProbeClient.JSON.readTree(json);
+		assertThat(root.path("subtypes").propertyNames()).containsExactly("NativeView", "ProcessReference");
+		assertThat(root.path("subtypes").path("ProcessReference").path("base").asString()).isEqualTo("Entry");
+		assertThat(root.path("subtypes").path("ProcessReference").path("checked").asBoolean()).isTrue();
+		assertThat(root.path("subtypes").path("NativeView").path("checked").asBoolean(true)).isFalse();
+		ProbeReport read = ProbeReport.fromJson(json);
+		assertThat(read.subtypes()).isEqualTo(subtypes);
+		assertThat(read.toJson()).isEqualTo(json);
+		assertThat(read.withWrites(new WriteProbe.Result(new TreeMap<>(), new TreeMap<>())).subtypes())
+			.isEqualTo(subtypes);
+		// A subtype is listed once, under subtypes
+		assertThatThrownBy(() -> new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3, report().undeclared(),
+				new TreeMap<>(), new TreeSet<>(Set.of("NativeView")), new TreeSet<>(), new TreeMap<>(), new TreeMap<>(),
+				new TreeMap<>(), subtypes))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("NativeView");
+		assertThatThrownBy(() -> new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3, report().undeclared(),
+				new TreeMap<>(), new TreeSet<>(), new TreeSet<>(Set.of("ProcessReference")), new TreeMap<>(),
+				new TreeMap<>(), new TreeMap<>(), subtypes))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("ProcessReference");
+	}
+
+	@Test
+	void refusesToProbeTheWritesAloneOnAVersion3Report() {
+		// It has no subtypes: written as version 4, they'd read as none
+		String v3 = report().toJson()
+			.replace("\"probeVersion\" : " + ProbeReport.PROBE_VERSION, "\"probeVersion\" : 3");
+		assertThat(v3).contains("\"probeVersion\" : 3");
+		assertThatThrownBy(() -> ProbeReport.fromJson(v3)).isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("TM1_PROBE_ONLY=known");
+		assertThat(Tm1Probe.earlierNames(List.of(v3))).containsExactly("Alias", "ExpandAbove", "UIData");
+	}
+
+	@Test
 	void namesTheFileByTheSchemaVersion() {
 		assertThat(ProbeReport.fileName("11.8.35")).isEqualTo("tm1-probe-11.8.35.json");
 	}

@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -34,6 +35,13 @@ import tools.jackson.databind.JsonNode;
  * {@code $metadata} declares, breadth first and in name order, so the same server gives
  * the same paths. Through a collection it picks an entity named with the fixtures' prefix
  * first, then any but a control object ({@code }Cubes}), then a control object.
+ *
+ * <p>
+ * A type the walk found no checked path to is then tried in a {@code $expand} from a
+ * collection of the type that holds it
+ * ({@code AuditLogEntries?$top=1&$expand=AuditDetails($select=…)}): TM1 checks names
+ * there too, and answers it where an entity of the collection can't be addressed
+ * ({@code AuditLogEntries(1)} is 501) or the collection is empty.
  */
 public final class ProbePaths {
 
@@ -54,8 +62,21 @@ public final class ProbePaths {
 	 * @param path a path where TM1 checks {@code $select} names, or null if none was
 	 * found
 	 * @param entity a path to one entity of the type, or null if none was found
+	 * @param answered whether TM1 answered a {@code $select} at some path of the type
+	 * without checking its names, though no entity was found: in a {@code $expand} of an
+	 * open type ({@code Rowsets?$expand=Rows($select=…)})
 	 */
-	public record Reach(@Nullable String path, @Nullable String entity) {
+	public record Reach(@Nullable String path, @Nullable String entity, boolean answered) {
+
+		/**
+		 * Where to probe a type, as the walk through entities finds it.
+		 * @param path a path where TM1 checks {@code $select} names, or null if none
+		 * @param entity a path to one entity of the type, or null if none was found
+		 */
+		public Reach(@Nullable String path, @Nullable String entity) {
+			this(path, entity, false);
+		}
+
 	}
 
 	/**
@@ -83,6 +104,22 @@ public final class ProbePaths {
 	 * {@code $metadata} defines
 	 */
 	public NavigableMap<String, Reach> find(Map<String, String> seeds) {
+		return find(seeds, Map.of());
+	}
+
+	/**
+	 * Walks the server, then on from more entities, for the types the walk didn't find.
+	 * What the first walk found stays as it was: an entity to start from doesn't change
+	 * the path to a type it also leads to.
+	 * @param seeds entities to start from, by qualified type name, such as a cellset the
+	 * fixtures made (TM1 lists none)
+	 * @param later entities to walk on from once the walk from {@code seeds} and the
+	 * entity sets is done, by qualified type name: a subtype's entity (an entity of a
+	 * subtype is checked against its own type), or one TM1 doesn't list (a debug context)
+	 * @return what was found, by the type's simple name, for every entity type
+	 * {@code $metadata} defines
+	 */
+	public NavigableMap<String, Reach> find(Map<String, String> seeds, Map<String, String> later) {
 		Deque<Step> queue = new ArrayDeque<>();
 		new TreeMap<>(seeds).forEach((type, path) -> queue.add(new Step(path, metadata.qualify(type), false)));
 		CsdlEntityContainer container = metadata.entityContainer()
@@ -98,7 +135,18 @@ public final class ProbePaths {
 
 		Map<String, String> checked = new TreeMap<>();
 		Map<String, String> entities = new TreeMap<>();
+		// Per type, where it's held in a $expand, in the order the walk found them
+		Map<String, Set<String>> expands = new TreeMap<>();
 		Set<String> tried = new HashSet<>();
+		walk(queue, checked, entities, expands, tried);
+		new TreeMap<>(later).forEach((type, path) -> queue.add(new Step(path, metadata.qualify(type), false)));
+		walk(queue, checked, entities, expands, tried);
+		return reach(checked, entities, expands);
+	}
+
+	/** Walks from what's queued, breadth first, until nothing is. */
+	private void walk(Deque<Step> queue, Map<String, String> checked, Map<String, String> entities,
+			Map<String, Set<String>> expands, Set<String> tried) {
 		while (!queue.isEmpty()) {
 			Step step = queue.poll();
 			String type = step.type();
@@ -110,6 +158,12 @@ public final class ProbePaths {
 				continue;
 			}
 			String entity = step.collection() ? pick(step.path(), type) : exists(step.path()) ? step.path() : null;
+			if (step.collection()) {
+				for (CsdlNavigationProperty navigation : navigations(type)) {
+					expands.computeIfAbsent(metadata.qualify(navigation.type().name()), k -> new LinkedHashSet<>())
+						.add(expand(step.path(), type, navigation.name()));
+				}
+			}
 			if (entity == null) {
 				continue;
 			}
@@ -124,13 +178,52 @@ public final class ProbePaths {
 				}
 			}
 		}
+	}
+
+	/**
+	 * What the walks found, and a {@code $expand} path for what they found no checked
+	 * path to: only for those, so what they found stays as it was.
+	 */
+	private NavigableMap<String, Reach> reach(Map<String, String> checked, Map<String, String> entities,
+			Map<String, Set<String>> expands) {
+		Set<String> answered = new HashSet<>();
+		expands.forEach((type, paths) -> {
+			if (checked.containsKey(type)) {
+				return;
+			}
+			for (String path : paths) {
+				Optional<String> known = known(type);
+				if (known.isEmpty()) {
+					return;
+				}
+				if (client.get(PropertyNameOracle.select(path, known.get())).ok()) {
+					if (!client.get(PropertyNameOracle.select(path, PropertyNameOracle.NO_SUCH_PROPERTY)).ok()) {
+						checked.put(type, path);
+						return;
+					}
+					answered.add(type);
+				}
+			}
+		});
 
 		NavigableMap<String, Reach> reach = new TreeMap<>();
 		metadata.schemas().forEach(schema -> schema.entityTypes().forEach(t -> {
 			String qualified = schema.namespace() + "." + t.name();
-			reach.put(t.name(), new Reach(checked.get(qualified), entities.get(qualified)));
+			String path = checked.get(qualified);
+			reach.put(t.name(), new Reach(path, entities.get(qualified), path == null && answered.contains(qualified)));
 		}));
 		return Collections.unmodifiableNavigableMap(reach);
+	}
+
+	/**
+	 * A path where TM1 reads a navigation's names in a {@code $expand} of the first
+	 * member of a collection: {@code Coll?$top=1&$select=Key&$expand=Nav($select=…)}, the
+	 * place of the name {@link PropertyNameOracle#NAME}.
+	 */
+	private String expand(String collection, String type, String navigation) {
+		List<String> keys = keys(type);
+		return collection + "?$top=1" + (keys.isEmpty() ? "" : "&$select=" + keys.get(0)) + "&$expand=" + navigation
+				+ "($select=" + PropertyNameOracle.NAME + ")";
 	}
 
 	/** A property the type declares, to check TM1 accepts a real name at a path. */
