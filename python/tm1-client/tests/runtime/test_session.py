@@ -264,6 +264,45 @@ def test_streams_collections_across_next_links(rt: Runtime) -> None:
         assert rt.run(streamed()) == ["a", "b", "c"]
 
 
+NEXT_PAGE = "GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2"
+
+
+def check_feeders() -> Tm1Request[Any]:
+    """A paged action, with headers a next page keeps (X-Trace) and leaves off, and a timeout of its own."""
+    return (
+        Tm1Request.post_list(ODataPath.of("Cubes").key("Sales").action("tm1.CheckFeeders"), {}, dict)
+        .with_header("X-Trace", "t1")
+        .with_header("If-Match", "*")
+        .with_header("Content-Type", "application/json")
+        .with_timeout(10)
+    )
+
+
+def assert_next_page(nxt: httpx2.Request) -> None:
+    assert nxt.content == b""
+    assert "content-type" not in nxt.headers
+    assert "if-match" not in nxt.headers
+    assert nxt.headers["x-trace"] == "t1"
+    assert nxt.extensions["timeout"]["read"] == 10, "the request's own timeout"
+
+
+def test_follows_a_next_link_with_a_get_without_the_body(rt: Runtime) -> None:
+    """A next link names a page to read: it's followed with a GET, with no body, whatever the
+    request was. Sending the original POST to it would run the action again, or be refused. The
+    request's own headers and timeout go with it, but those about a body and the conditions on the
+    first request's resource."""
+    pages = {
+        "POST Cubes('Sales')/tm1.CheckFeeders": {"value": [{"Name": "a"}], "@odata.nextLink": "Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2"},
+        NEXT_PAGE: {"value": [{"Name": "b"}]},
+    }
+    rt.fake.respond = lambda r: pages[target(r)]
+
+    assert [d["Name"] for d in rt.run(rt.session().collect(check_feeders()))] == ["a", "b"]
+
+    assert [target(r) for r in rt.fake.requests] == ["POST Cubes('Sales')/tm1.CheckFeeders", NEXT_PAGE]
+    assert_next_page(rt.fake.requests[1])
+
+
 def test_refuses_to_stream_a_single_response(rt: Runtime) -> None:
     with pytest.raises(ValueError):
         rt.session().stream(SERVER)
@@ -766,6 +805,26 @@ def test_follows_a_next_link_in_an_answer(rt: Runtime) -> None:
     rt.run(batch.run())
     assert [cube["Name"] for cube in names.result()] == ["a", "b"]
     assert [target(r) for r in rt.fake.requests] == ["POST $batch", "GET Cubes?$skiptoken=2"], "the link is followed as TM1 gave it"
+
+
+def test_follows_a_next_link_in_a_batch_with_a_get_without_the_body(rt: Runtime) -> None:
+    """A next link in a batch's answer is followed outside the batch, as in
+    test_follows_a_next_link_with_a_get_without_the_body."""
+    answers(
+        rt,
+        {
+            "POST $batch": {
+                "responses": [{"id": "1", "status": 200, "body": {"value": [{"Name": "a"}], "@odata.nextLink": "Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2"}}]
+            },
+            NEXT_PAGE: {"value": [{"Name": "b"}]},
+        },
+    )
+    batch = rt.session().batch()
+    names = rt.run(batch.session.collect(check_feeders()))
+    rt.run(batch.run())
+    assert [d["Name"] for d in names.result()] == ["a", "b"]
+    assert [target(r) for r in rt.fake.requests] == ["POST $batch", NEXT_PAGE]
+    assert_next_page(rt.fake.requests[1])
 
 
 def test_fails_a_call_whose_later_page_fails(rt: Runtime) -> None:

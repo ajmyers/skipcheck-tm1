@@ -731,9 +731,34 @@ final class Connection {
 			});
 			// Next links are opaque: resolved against the service root, never changed
 			// (OData Part 1 §11.2.6.7)
-			return items.concatWith(Flux
-				.defer(() -> next[0] == null ? Flux.empty() : page(request, URI.create(root).resolve(next[0]))));
+			return items.concatWith(Flux.defer(
+					() -> next[0] == null ? Flux.empty() : page(nextPage(request), URI.create(root).resolve(next[0]))));
 		});
+	}
+
+	/**
+	 * The headers of a request that a collection's next page leaves off, in lower case:
+	 * those about a body, which the page's GET doesn't have, and the conditions on the
+	 * first request's resource (RFC 9110 §13.1), which aren't about the page. Every
+	 * client leaves off the same ones.
+	 */
+	private static final Set<String> NOT_ON_A_NEXT_PAGE = Set.of("content-type", "content-length", "if-match",
+			"if-none-match", "if-modified-since", "if-unmodified-since", "if-range");
+
+	/**
+	 * What follows a page's next link: a GET with no body, whatever the first request
+	 * was, with its timeout and its headers but those in {@link #NOT_ON_A_NEXT_PAGE}. The
+	 * link names a page to read; sending an action's POST to it would run the action
+	 * again, or be refused (#414).
+	 */
+	private static <T> Tm1Request<T> nextPage(Tm1Request<T> request) {
+		Tm1Request<T> next = Tm1Request.list(request.path(), ODataQuery.none(), request.type());
+		for (Map.Entry<String, String> header : request.headers().entrySet()) {
+			if (!NOT_ON_A_NEXT_PAGE.contains(header.getKey().toLowerCase(Locale.ROOT))) {
+				next = next.withHeader(header.getKey(), header.getValue());
+			}
+		}
+		return request.timeout().map(next::withTimeout).orElse(next);
 	}
 
 	/**

@@ -153,6 +153,54 @@ public class Tm1SessionTest
         Assert.Equal(["a", "b", "c"], names);
     }
 
+    /// <summary>A next link names a page to read: it's followed with a GET, with no body, whatever the
+    /// request was. Sending the original POST to it would run the action again, or be refused. The
+    /// request's own headers and timeout go with it, but those about a body and the conditions on the
+    /// first request's resource.</summary>
+    [Fact]
+    public async Task FollowsANextLinkWithAGetWithoutTheBody()
+    {
+        _tm1.On("POST Cubes('Sales')/tm1.CheckFeeders", _ =>
+            ScriptedTm1.Json(200, "{\"value\":[{\"Name\":\"a\"}],\"@odata.nextLink\":\"Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2\"}")
+        );
+        _tm1.On("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2", SlowerThanTheSessionsTimeout("{\"value\":[{\"Name\":\"b\"}]}"));
+        var session = _tm1.Session(b => b.Timeouts(Tm1Timeouts.Builder().Request(TimeSpan.FromMilliseconds(100)).Build()));
+
+        var names = await session.StreamAsync(CheckFeeders()).Select(d => d.GetProperty("Name").GetString()).ToListAsync();
+
+        Assert.Equal(["a", "b"], names);
+        Assert.Single(_tm1.Requests("POST Cubes('Sales')/tm1.CheckFeeders"));
+        AssertNextPage(Assert.Single(_tm1.Requests("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2")));
+    }
+
+    /// <summary>A paged action, with headers a next page keeps (<c>X-Trace</c>) and leaves off, and a
+    /// timeout of its own, longer than the sessions of the next-page tests.</summary>
+    internal static Tm1Request<JsonElement> CheckFeeders() =>
+        Tm1Request
+            .PostList<JsonElement>(ODataPath.Of("Cubes").Key("Sales").Action("tm1.CheckFeeders"), new Dictionary<string, object?>())
+            .WithHeader("X-Trace", "t1")
+            .WithHeader("If-Match", "*")
+            .WithHeader("Content-Type", "application/json")
+            .WithTimeout(TimeSpan.FromSeconds(10));
+
+    /// <summary>Answers after 500 ms, past a session's timeout of 100 ms: only a request that keeps its own
+    /// timeout gets the answer. (Java checks the timeout set on the request instead, which its fake can
+    /// read.)</summary>
+    internal static Func<ScriptedTm1.Request, Task<HttpResponseMessage>> SlowerThanTheSessionsTimeout(string body) =>
+        async _ =>
+        {
+            await Task.Delay(500);
+            return ScriptedTm1.Json(200, body);
+        };
+
+    internal static void AssertNextPage(ScriptedTm1.Request next)
+    {
+        Assert.Empty(next.Body);
+        Assert.Null(next.Header("Content-Type"));
+        Assert.Null(next.Header("If-Match"));
+        Assert.Equal("t1", next.Header("X-Trace"));
+    }
+
     /// <summary>Java's <c>releasesBuffersItHasntReadWhenCancelled</c>, for what .NET holds instead of
     /// pooled buffers: the response, and with it the connection, of a body that was still arriving.</summary>
     [Fact]
@@ -1077,6 +1125,33 @@ public class Tm1SessionBatchTest
     private sealed class Unwritable
     {
         public string Name => throw new NotSupportedException("not readable");
+    }
+
+    /// <summary>A next link in a batch's answer is followed outside the batch, as in
+    /// <see cref="Tm1SessionTest.FollowsANextLinkWithAGetWithoutTheBody"/>.</summary>
+    [Fact]
+    public async Task FollowsANextLinkInABatchWithAGetWithoutTheBody()
+    {
+        var next = "GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2";
+        var tm1 = new ScriptedTm1()
+            .On(BatchKey, _ =>
+                ScriptedTm1.Json(
+                    200,
+                    """
+                    {"responses":[
+                     {"id":"1","status":200,"body":{"value":[{"Name":"a"}],"@odata.nextLink":"Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2"}}
+                    ]}
+                    """
+                )
+            )
+            .On(next, Tm1SessionTest.SlowerThanTheSessionsTimeout("{\"value\":[{\"Name\":\"b\"}]}"));
+        var batch = tm1.Session(b => b.Timeouts(Tm1Timeouts.Builder().Request(TimeSpan.FromMilliseconds(100)).Build())).Batch();
+        var names = batch.Session.StreamAsync(Tm1SessionTest.CheckFeeders()).Select(d => d.GetProperty("Name").GetString()).ToListAsync().AsTask();
+
+        await batch.RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["a", "b"], await names.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal([BatchKey, next], tm1.Requests().Select(r => r.Key).Where(k => k != ScriptedTm1.Login));
+        Tm1SessionTest.AssertNextPage(tm1.Requests(next)[0]);
     }
 
     [Fact]

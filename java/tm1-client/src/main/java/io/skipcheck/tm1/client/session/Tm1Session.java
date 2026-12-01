@@ -144,8 +144,9 @@ public final class Tm1Session {
 	/**
 	 * Sends a {@link Tm1Request.Response#COLLECTION} request and streams its items as
 	 * they're decoded, never holding the whole response. Follows {@code @odata.nextLink}
-	 * if TM1 pages. A {@link Tm1Request.Response#BYTES} request streams the body's
-	 * buffers as they arrive.
+	 * if TM1 pages, with a {@code GET} and no body, also after an action's {@code POST}.
+	 * A {@link Tm1Request.Response#BYTES} request streams the body's buffers as they
+	 * arrive.
 	 * @param <T> the type of each item
 	 * @param request the collection request to send
 	 * @return the items, or an {@link IllegalArgumentException} for a request that isn't

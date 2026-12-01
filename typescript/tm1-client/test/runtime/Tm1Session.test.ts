@@ -31,12 +31,13 @@ import {
   Tm1UnsupportedOperationException,
   Tm1Version,
   type Tm1Exception,
+  type Tm1HttpResponse,
 } from "../../src/index.js";
 import { CheckFeedersSelection, Tm1Operations, Tm1SupportFacts } from "../../src/generated/index.js";
 import { CubeService } from "../../src/services/cube/CubeService.js";
 import { asyncResult } from "../../src/session/connection.js";
 import { Repo } from "../support/repo.js";
-import { eventually, Pending, ScriptedTm1, seeded, settle } from "../support/scripted-tm1.js";
+import { eventually, Pending, type ScriptedRequest, ScriptedTm1, seeded, settle } from "../support/scripted-tm1.js";
 
 const { LOGIN, CLOSE, ROOT } = ScriptedTm1;
 const SNAPSHOT = readFileSync(Repo.snapshot, "utf8");
@@ -55,6 +56,32 @@ function systemError(code: string, message: string): Error {
 }
 
 /** The Java client's `Tm1SessionTest`: login, cookie, errors, reading, streaming and closing. */
+/** A paged action, with headers a next page keeps (`X-Trace`) and leaves off, and a timeout of its
+ * own, longer than the sessions of the next-page tests. */
+function checkFeeders(): Tm1Request<{ Name: string }> {
+  return Tm1Request.postList<{ Name: string }>(ODataPath.of("Cubes").key("Sales").action("tm1.CheckFeeders"), {})
+    .withHeader("X-Trace", "t1")
+    .withHeader("If-Match", "*")
+    .withHeader("Content-Type", "application/json")
+    .withTimeout(10_000);
+}
+
+/** Answers after 500 ms, past a session's timeout of 100 ms: only a request that keeps its own timeout
+ * gets the answer. (Java checks the timeout set on the request instead, which its fake can read.) */
+function slowerThanTheSessionsTimeout(body: string): () => Promise<Tm1HttpResponse> {
+  return async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return ScriptedTm1.json(200, body);
+  };
+}
+
+function expectNextPage(next: ScriptedRequest): void {
+  expect(next.text).toBe("");
+  expect(next.header("Content-Type")).toBeUndefined();
+  expect(next.header("If-Match")).toBeUndefined();
+  expect(next.header("X-Trace")).toBe("t1");
+}
+
 describe("Tm1Session", () => {
   const SERVER = Tm1Request.get(ODataPath.of("Server"), ODataQuery.none().select("Name"));
   const scripted = (): ScriptedTm1 => new ScriptedTm1().on("GET Server?$select=Name", () => ScriptedTm1.json(200, '{"Name":"tm1"}'));
@@ -185,6 +212,29 @@ describe("Tm1Session", () => {
       .map((d) => d.Name)
       .toArray();
     expect(names).toEqual(["a", "b", "c"]);
+  });
+
+  // A next link names a page to read: it's followed with a GET, with no body, whatever the request
+  // was. Sending the original POST to it would run the action again, or be refused. The request's
+  // own headers and timeout go with it, but those about a body and the conditions on the first
+  // request's resource.
+  it("follows a next link with a get without the body", async () => {
+    const next = "GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2";
+    const tm1 = scripted()
+      .on("POST Cubes('Sales')/tm1.CheckFeeders", () =>
+        ScriptedTm1.json(200, '{"value":[{"Name":"a"}],"@odata.nextLink":"Cubes(\'Sales\')/tm1.CheckFeeders?$skiptoken=2"}'),
+      )
+      .on(next, slowerThanTheSessionsTimeout('{"value":[{"Name":"b"}]}'));
+
+    const names = await tm1
+      .session((b) => b.timeouts(Tm1Timeouts.builder().request(100).build()))
+      .stream(checkFeeders())
+      .map((d) => d.Name)
+      .toArray();
+
+    expect(names).toEqual(["a", "b"]);
+    expect(tm1.requests("POST Cubes('Sales')/tm1.CheckFeeders")).toHaveLength(1);
+    expectNextPage(tm1.requests(next)[0]!);
   });
 
   it("refuses to stream a single response", () => {
@@ -1041,6 +1091,35 @@ describe("Tm1Session batches", () => {
     await batch.run();
     expect(await names).toEqual(["a", "b"]);
     expect(tm1.requests(BATCH), "the pages after it aren't part of the batch").toHaveLength(1);
+  });
+
+  // A next link in a batch's answer is followed outside the batch, as in "follows a next link with a
+  // get without the body"
+  it("follows a next link in a batch with a get without the body", async () => {
+    const next = "GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2";
+    const tm1 = new ScriptedTm1()
+      .on(BATCH, () =>
+        ScriptedTm1.json(
+          200,
+          '{"responses":[{"id":"1","status":200,"body":{"value":[{"Name":"a"}],"@odata.nextLink":"Cubes(\'Sales\')/tm1.CheckFeeders?$skiptoken=2"}}]}',
+        ),
+      )
+      .on(next, slowerThanTheSessionsTimeout('{"value":[{"Name":"b"}]}'));
+    const batch = tm1.session((b) => b.timeouts(Tm1Timeouts.builder().request(100).build())).batch();
+    const names = batch.session
+      .stream(checkFeeders())
+      .map((d) => d.Name)
+      .toArray();
+
+    await batch.run();
+    expect(await names).toEqual(["a", "b"]);
+    expect(
+      tm1
+        .requests()
+        .map((r) => r.key)
+        .filter((k) => k !== ScriptedTm1.LOGIN),
+    ).toEqual([BATCH, next]);
+    expectNextPage(tm1.requests(next)[0]!);
   });
 
   it("splits a big queue", async () => {
