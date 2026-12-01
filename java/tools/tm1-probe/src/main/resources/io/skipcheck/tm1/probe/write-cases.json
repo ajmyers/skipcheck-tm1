@@ -446,7 +446,7 @@
 				"ComponentsSortSense": "Descending"
 			},
 			"nest": {
-				"$comment": "A new hierarchy's edges join elements in the same body: TM1 refuses one whose elements it hasn't",
+				"$comment": "A new hierarchy's edges join elements in the same body: TM1 refuses one whose elements it hasn't. A PATCH's hierarchy starts with an edge of its own (start), so the PATCH shows whether it adds or replaces",
 				"Edges": {
 					"body": {
 						"ParentName": "{p}Top",
@@ -462,6 +462,29 @@
 							{
 								"Name": "{p}One",
 								"Type": "Numeric"
+							}
+						]
+					},
+					"start": {
+						"Elements": [
+							{
+								"Name": "{p}Top",
+								"Type": "Consolidated"
+							},
+							{
+								"Name": "{p}One",
+								"Type": "Numeric"
+							},
+							{
+								"Name": "{p}Two",
+								"Type": "Numeric"
+							}
+						],
+						"Edges": [
+							{
+								"ParentName": "{p}Top",
+								"ComponentName": "{p}Two",
+								"Weight": 1
 							}
 						]
 					}

@@ -2435,7 +2435,7 @@
               "message" : "Unexpected value type encountered in the payload while processing \"Edge\". Expecting type \"Object\" but was \"EntityBind\"."
             },
             "nested" : {
-              "outcome" : "applied"
+              "outcome" : "replaces"
             }
           }
         },
