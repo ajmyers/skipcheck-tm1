@@ -697,7 +697,7 @@
 			}
 		},
 		{
-			"id": "a chore task's create copies its parameters with their names, a string's value and a number's",
+			"id": "a chore task's create copies its parameters with their names, a string's value and a number's (#360)",
 			"type": "ChoreTask",
 			"write": "create",
 			"read": {
@@ -773,7 +773,7 @@
 			}
 		},
 		{
-			"id": "a server settings patch copies a nested RetainNonCAMGroupMembership through its holders",
+			"id": "a server settings patch copies a nested RetainNonCAMGroupMembership through its holders (#360)",
 			"type": "ServerSettings",
 			"write": "patch",
 			"read": {
@@ -790,6 +790,40 @@
 						"RetainNonCAMGroupMembership": false
 					}
 				}
+			}
+		},
+		{
+			"id": "a chore task's patch from a read holding its process binds it and copies its named parameters (#360)",
+			"type": "ChoreTask",
+			"write": "patch",
+			"read": {
+				"Step": 1,
+				"Process": {
+					"Name": "Load"
+				},
+				"Parameters": [
+					{
+						"Name": "pRegion",
+						"Value": "North"
+					},
+					{
+						"Name": "pYear",
+						"Value": 2026
+					}
+				]
+			},
+			"expect": {
+				"Process@odata.bind": "Processes('Load')",
+				"Parameters": [
+					{
+						"Name": "pRegion",
+						"Value": "North"
+					},
+					{
+						"Name": "pYear",
+						"Value": 2026
+					}
+				]
 			}
 		}
 	]
