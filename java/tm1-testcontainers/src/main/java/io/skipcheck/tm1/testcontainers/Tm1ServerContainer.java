@@ -73,6 +73,9 @@ import io.skipcheck.tm1.client.version.Tm1Version;
  */
 public class Tm1ServerContainer extends GenericContainer<Tm1ServerContainer> {
 
+	// A network an engine left under it, removed once it stops
+	final AfterStop afterStop = new AfterStop();
+
 	/** The {@code tm1-server} image, without a tag. */
 	public static final DockerImageName DEFAULT_IMAGE = DockerImageName.parse("ghcr.io/ajmyers/tm1-server");
 
@@ -610,6 +613,20 @@ public class Tm1ServerContainer extends GenericContainer<Tm1ServerContainer> {
 		}
 		catch (IOException e) {
 			throw new UncheckedIOException(e);
+		}
+	}
+
+	/**
+	 * Stops the server, then removes a network a {@link Tm1EngineContainer} made and left
+	 * under it, if nothing else of yours is still on it.
+	 */
+	@Override
+	public void stop() {
+		try {
+			super.stop();
+		}
+		finally {
+			afterStop.run();
 		}
 	}
 

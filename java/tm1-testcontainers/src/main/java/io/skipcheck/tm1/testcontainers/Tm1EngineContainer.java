@@ -13,6 +13,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -181,6 +183,11 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 
 	private @Nullable Tm1Version version;
 
+	// The network the engine made for itself and its datastore, which it removes when it
+	// stops; not one it was given, which is the giver's. Not final: a test puts one there
+	// that records being removed
+	Network ownNetwork = Network.newNetwork();
+
 	/**
 	 * A container that gets TM1 from {@code source}, with the default image for it.
 	 * @param source where TM1 comes from
@@ -226,13 +233,14 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 				"mongodb://" + DATASTORE_USER + ":" + DATASTORE_PASSWORD + "@" + DATASTORE_ALIAS + ":27017");
 		dependsOn(datastore);
 		// A network of their own unless one is given. It's made in Docker only when used.
-		withNetwork(Network.newNetwork());
+		withNetwork(ownNetwork);
 		mountSource();
 	}
 
 	/**
 	 * Puts the engine, and its datastore with it, on a network. They have one of their
-	 * own unless this is called.
+	 * own unless this is called, which the engine removes when it stops; a network that's
+	 * given is never removed by the engine.
 	 * @param network the network
 	 * @return this container
 	 */
@@ -822,18 +830,24 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 		}
 		catch (Throwable e) {
 			// Testcontainers stops the engine it couldn't start, not what it depends on.
-			// Any
-			// failure: one of what it depends on comes as a checked exception, thrown
-			// unchecked
-			datastore.stop();
+			// Any failure: one of what it depends on comes as a checked exception, thrown
+			// unchecked. Stopped as a whole: the datastore, and the network the engine
+			// made, which a TM1 server or a Keycloak it started takes with it when
+			// stopped
+			try {
+				stop();
+			}
+			catch (RuntimeException suppressed) {
+				e.addSuppressed(suppressed);
+			}
 			throw e;
 		}
 	}
 
-	/** Puts the engine and its datastore on one network: the one given, or a new one. */
+	/** Puts the engine and its datastore on one network: the one given, or its own. */
 	private void joinNetwork() {
 		if (getNetwork() == null) {
-			withNetwork(Network.newNetwork());
+			withNetwork(ownNetwork);
 		}
 		datastore.withNetwork(getNetwork());
 		KeycloakContainer joined = keycloak;
@@ -936,14 +950,108 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 		logger().info("TM1 {} is up at {} ({}), with {}", version, getUrl(), source.describe(), databases());
 	}
 
+	/**
+	 * Stops the engine, then its datastore, and removes the network if the engine made
+	 * it. A Keycloak or a TM1 server of yours that's still on that network keeps it until
+	 * it's stopped, and removes it then.
+	 */
 	@Override
 	public void stop() {
-		super.stop();
-		// Not a dependent: Testcontainers starts what this depends on, and leaves
-		// stopping to us
-		datastore.stop();
-		forgetCredentials();
-		version = null;
+		try {
+			super.stop();
+		}
+		finally {
+			// Whatever removing the engine said: its datastore and its network aren't
+			// left behind
+			try {
+				// Not a dependent: Testcontainers starts what this depends on, and leaves
+				// stopping to us
+				datastore.stop();
+			}
+			finally {
+				forgetCredentials();
+				version = null;
+				releaseNetwork();
+			}
+		}
+	}
+
+	/**
+	 * Removes the network the engine made, now that it's stopped. Only its own: a network
+	 * it was given is whoever gave it's to remove. And not from under a Keycloak or a TM1
+	 * server that's still on it, which is the caller's to stop: Docker would refuse.
+	 * Whichever of them stops last removes it then.
+	 */
+	private void releaseNetwork() {
+		Network own = ownNetwork;
+		if (!Objects.equals(getNetwork(), own)) {
+			return;
+		}
+		List<GenericContainer<?>> left = stillOn(own);
+		if (left.isEmpty()) {
+			own.close();
+		}
+		for (GenericContainer<?> container : left) {
+			AfterStop after = afterStopOf(container);
+			if (after != null) {
+				// Once for a network, however often the engine is stopped
+				after.put(own, () -> removeLeft(own));
+			}
+		}
+	}
+
+	/**
+	 * The containers the engine depends on, and theirs (a TM1 server's Cognos), that are
+	 * the caller's to stop and still there on a network. Not the datastore, which the
+	 * engine stops.
+	 */
+	private List<GenericContainer<?>> stillOn(Network network) {
+		List<GenericContainer<?>> found = new ArrayList<>();
+		Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		seen.add(this);
+		seen.add(datastore);
+		List<Object> waiting = new ArrayList<>(getDependencies());
+		while (!waiting.isEmpty()) {
+			Object next = waiting.remove(waiting.size() - 1);
+			if (!seen.add(next) || !(next instanceof GenericContainer<?> container)) {
+				continue;
+			}
+			waiting.addAll(container.getDependencies());
+			// Created, running or not: Docker won't remove a network a container is on
+			if (Objects.equals(container.getNetwork(), network) && container.getContainerId() != null) {
+				found.add(container);
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * Removes a network the engine made and left under a container of the caller's, now
+	 * that one has stopped: unless another is still on it, whose stop comes here again,
+	 * or the engine was started on it again, whose own stop removes it.
+	 */
+	private void removeLeft(Network network) {
+		if ((getContainerId() != null || datastore.getContainerId() != null) && Objects.equals(getNetwork(), network)) {
+			return;
+		}
+		if (stillOn(network).isEmpty()) {
+			network.close();
+		}
+	}
+
+	/** Where a container of this library's keeps what's left to do when it stops. */
+	private static @Nullable AfterStop afterStopOf(GenericContainer<?> container) {
+		if (container instanceof Tm1ServerContainer server) {
+			return server.afterStop;
+		}
+		if (container instanceof KeycloakContainer keycloak) {
+			return keycloak.afterStop;
+		}
+		if (container instanceof CognosContainer cognos) {
+			return cognos.afterStop;
+		}
+		// Someone else's: the network stays until Testcontainers removes it after the run
+		return null;
 	}
 
 	/**

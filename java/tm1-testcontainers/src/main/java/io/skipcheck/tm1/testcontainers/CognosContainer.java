@@ -52,6 +52,9 @@ import com.github.dockerjava.api.model.Volume;
  */
 public class CognosContainer extends GenericContainer<CognosContainer> {
 
+	// A network an engine left under it, removed once it stops
+	final AfterStop afterStop = new AfterStop();
+
 	/** The {@code cognos-server} image, without a tag. */
 	public static final DockerImageName DEFAULT_IMAGE = DockerImageName.parse("ghcr.io/ajmyers/cognos-server");
 
@@ -420,6 +423,20 @@ public class CognosContainer extends GenericContainer<CognosContainer> {
 			return DockerImageName.parse(override.strip()).asCompatibleSubstituteFor(DEFAULT_IMAGE);
 		}
 		return DEFAULT_IMAGE.withTag(Tm1ServerContainer.imageTag(Tm1ServerContainer.libraryVersion()));
+	}
+
+	/**
+	 * Stops Cognos, then removes a network a {@link Tm1EngineContainer} made and left
+	 * under it, if nothing else of yours is still on it.
+	 */
+	@Override
+	public void stop() {
+		try {
+			super.stop();
+		}
+		finally {
+			afterStop.run();
+		}
 	}
 
 }

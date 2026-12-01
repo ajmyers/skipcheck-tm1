@@ -5,6 +5,7 @@ package io.skipcheck.tm1.testcontainers;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -570,6 +571,283 @@ class Tm1EngineWiringTest {
 		assertThat(Tm1EngineExtension.databaseName("$$", "ab")).isEqualTo("test_00ab");
 		assertThat(Tm1EngineExtension.databaseName("AVeryLongTestClassNameThatGoesOnAndOn", "zzzz"))
 			.isEqualTo("averylongtestclassnameth_zzzz");
+	}
+
+	@Test
+	void leavesItsNetworkUnderATm1ServerThatIsStillRunning() {
+		var server = new Created(TM1);
+		var engine = new Tm1EngineContainer(SOURCE);
+		var own = ownNetwork(engine, new Recording(false));
+		engine.withPassThrough(server);
+		assertThat(server.getNetwork()).isSameAs(own);
+		// The server is the caller's to stop, after the engine: Docker wouldn't remove
+		// the
+		// network from under it
+		server.created = true;
+		engine.stop();
+		assertThat(own.closed).isZero();
+		server.created = false;
+		engine.stop();
+		assertThat(own.closed).isOne();
+	}
+
+	@Test
+	void aTm1ServerLeftOnTheEnginesNetworkRemovesItWhenItStops() {
+		var server = new Created(TM1);
+		var engine = new Tm1EngineContainer(SOURCE);
+		var own = ownNetwork(engine, new Recording(false));
+		engine.withPassThrough(server);
+		server.created = true;
+		// Twice: the network is handed over once
+		engine.stop();
+		engine.stop();
+		assertThat(own.closed).isZero();
+		// The caller stops the server after the engine: the network isn't left in Docker
+		server.stop();
+		assertThat(own.closed).isOne();
+		server.stop();
+		assertThat(own.closed).isOne();
+
+		// With Cognos on it too (withCamSecurity after withPassThrough), whichever stops
+		// last
+		var cognos = new CreatedCognos();
+		server = new Created(TM1);
+		engine = new Tm1EngineContainer(SOURCE);
+		own = ownNetwork(engine, new Recording(false));
+		engine.withPassThrough(server);
+		server.withCamSecurity(cognos, "admin");
+		assertThat(cognos.getNetwork()).isSameAs(own);
+		server.created = true;
+		cognos.created = true;
+		engine.stop();
+		server.stop();
+		assertThat(own.closed).isZero();
+		cognos.stop();
+		assertThat(own.closed).isOne();
+
+		// An engine started again on it keeps it, and removes it at its own stop
+		server = new Created(TM1);
+		var again = new Restarted(SOURCE);
+		own = ownNetwork(again, new Recording(false));
+		again.withPassThrough(server);
+		server.created = true;
+		again.stop();
+		again.created = true;
+		server.stop();
+		assertThat(own.closed).isZero();
+		again.created = false;
+		again.stop();
+		assertThat(own.closed).isOne();
+
+		// A network Docker won't remove doesn't fail the server's stop
+		server = new Created(TM1);
+		engine = new Tm1EngineContainer(SOURCE);
+		var stuck = ownNetwork(engine, new Recording(true));
+		engine.withPassThrough(server);
+		server.created = true;
+		engine.stop();
+		server.stop();
+		assertThat(stuck.closed).isOne();
+
+		// And a network the engine was given is never the engine's, or the server's, to
+		// remove
+		var given = new Recording(false);
+		server = new Created(TM1);
+		server.withNetwork(given);
+		engine = new Tm1EngineContainer(SOURCE).withPassThrough(server);
+		assertThat(engine.getNetwork()).isSameAs(given);
+		server.created = true;
+		engine.stop();
+		server.stop();
+		assertThat(given.closed).isZero();
+	}
+
+	@Test
+	void aKeycloakLeftOnTheEnginesNetworkRemovesItWhenItStops() {
+		var keycloak = new CreatedKeycloak();
+		var engine = new Tm1EngineContainer(SOURCE);
+		var own = ownNetwork(engine, new Recording(false));
+		engine.withOAuth2(keycloak);
+		keycloak.created = true;
+		engine.stop();
+		engine.stop();
+		assertThat(own.closed).isZero();
+		// The caller stops the Keycloak after the engine: the network isn't left in
+		// Docker
+		keycloak.stop();
+		assertThat(own.closed).isOne();
+		keycloak.stop();
+		assertThat(own.closed).isOne();
+
+		// A network the Keycloak brought stays
+		var given = new Recording(false);
+		var placed = new CreatedKeycloak();
+		placed.withNetwork(given);
+		var joining = new Tm1EngineContainer(SOURCE).withOAuth2(placed);
+		placed.created = true;
+		joining.stop();
+		placed.stop();
+		assertThat(given.closed).isZero();
+	}
+
+	@Test
+	void aFailedStartLeavesItsNetworkToTheTm1ServerItStarted() {
+		var server = new Created(TM1) {
+			@Override
+			public void start() {
+				// Started, as far as the engine can tell
+				created = true;
+			}
+		};
+		var engine = new Tm1EngineContainer(SOURCE) {
+			{
+				// Nothing here starts a container: not the datastore either
+				dependencies.remove(getDatastore());
+			}
+
+			@Override
+			protected void configure() {
+				throw new IllegalStateException("can't start");
+			}
+		};
+		var own = ownNetwork(engine, new Recording(false));
+		engine.withPassThrough(server);
+		// It fails after the server started: configuring here, or before then without
+		// Docker
+		assertThatThrownBy(engine::start).isInstanceOf(RuntimeException.class);
+		assertThat(server.created).isTrue();
+		// The server the engine started is the caller's to stop, and takes the network
+		// with it
+		assertThat(own.closed).isZero();
+		server.stop();
+		assertThat(own.closed).isOne();
+	}
+
+	@Test
+	void removesItsOwnNetworkWhenItStops() {
+		var engine = new Tm1EngineContainer(SOURCE);
+		var own = ownNetwork(engine, new Recording(false));
+		engine.stop();
+		assertThat(own.closed).isOne();
+		// A network it was given stays
+		var given = new Recording(false);
+		var joining = new Tm1EngineContainer(SOURCE).withNetwork(given);
+		joining.stop();
+		assertThat(given.closed).isZero();
+	}
+
+	/** Makes `network` the one the engine made for itself, as if it had. */
+	private static Recording ownNetwork(Tm1EngineContainer engine, Recording network) {
+		engine.ownNetwork = network;
+		engine.withNetwork(network);
+		return network;
+	}
+
+	/** A network that counts how often it's removed, and can refuse. */
+	static final class Recording implements Network {
+
+		int closed;
+
+		private final boolean refuses;
+
+		Recording(boolean refuses) {
+			this.refuses = refuses;
+		}
+
+		@Override
+		public String getId() {
+			return "recording";
+		}
+
+		@Override
+		public void close() {
+			closed++;
+			if (refuses) {
+				throw new IllegalStateException("the network has active endpoints");
+			}
+		}
+
+	}
+
+	/**
+	 * A TM1 server that's created in Docker, as far as stop() asks, until it's stopped.
+	 */
+	static class Created extends Tm1ServerContainer {
+
+		boolean created;
+
+		Created(Tm1Source source) {
+			super(source);
+		}
+
+		@Override
+		public String getContainerId() {
+			return created ? "created" : null;
+		}
+
+		@Override
+		public void stop() {
+			created = false;
+			super.stop();
+		}
+
+	}
+
+	/** As {@link Created}, for Keycloak. */
+	static final class CreatedKeycloak extends KeycloakContainer {
+
+		boolean created;
+
+		@Override
+		public String getContainerId() {
+			return created ? "created" : null;
+		}
+
+		@Override
+		public void stop() {
+			created = false;
+			super.stop();
+		}
+
+	}
+
+	/** As {@link Created}, for Cognos, with cognos()'s users. */
+	static final class CreatedCognos extends CognosContainer {
+
+		boolean created;
+
+		CreatedCognos() {
+			super(new CognosSource.PrivateImage("cognos-server:test"));
+			withUser("admin", "adminpw", "Admins");
+		}
+
+		@Override
+		public String getContainerId() {
+			return created ? "created" : null;
+		}
+
+		@Override
+		public void stop() {
+			created = false;
+			super.stop();
+		}
+
+	}
+
+	/** An engine that can be started again, as far as stop() asks. */
+	static final class Restarted extends Tm1EngineContainer {
+
+		boolean created;
+
+		Restarted(Tm1EngineSource source) {
+			super(source);
+		}
+
+		@Override
+		public String getContainerId() {
+			return created ? "created" : null;
+		}
+
 	}
 
 	/** The image a container runs, without pulling it as getDockerImageName does. */
