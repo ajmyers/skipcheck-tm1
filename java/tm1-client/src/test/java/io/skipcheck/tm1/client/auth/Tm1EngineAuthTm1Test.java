@@ -213,4 +213,63 @@ class Tm1EngineAuthTm1Test {
 		}
 	}
 
+	/** Kills session {@code id} at the TM1 v12 instance level as the database's admin. */
+	private static int killSession(long id) {
+		try {
+			String url = database.getEngine().getUrl() + database.getInstance() + "/api/v1/Sessions(" + id
+					+ ")/tm1s.Close";
+			HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+				.header("Cookie", database.login().cookie())
+				.header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString("{}"))
+				.timeout(WAIT)
+				.build();
+			return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+		}
+		catch (Exception e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	@Test
+	void relogsInWithApplicationCredentialsAfterSessionIsKilled() {
+		Tm1Login login = database.login("analyst");
+		Tm1Client analyst = client(
+				Tm1Authenticator.application(login.getClientId(), login.getClientSecret(), login.getUser()));
+		try {
+			long first = analyst.session().sessionId().block(WAIT);
+			assertThat(killSession(first)).isEqualTo(204);
+
+			User user = analyst.users().activeUser(ODataQuery.none()).block(WAIT);
+			assertThat(user.name()).isEqualToIgnoringCase("analyst");
+			assertThat(analyst.session().sessionId().block(WAIT)).isNotEqualTo(first);
+		}
+		finally {
+			analyst.close().block(WAIT);
+		}
+	}
+
+	@Test
+	void relogsInWithAFreshBearerTokenAfterSessionIsKilled() {
+		Tm1Login oauth2 = database.oauth2Login("analyst");
+		AtomicInteger issued = new AtomicInteger();
+		Tm1Client analyst = client(Tm1Authenticator.bearer(() -> Mono.fromCallable(() -> {
+			issued.incrementAndGet();
+			return oauth2.token();
+		})));
+		try {
+			long first = analyst.session().sessionId().block(WAIT);
+			assertThat(issued).hasValue(1);
+			assertThat(killSession(first)).isEqualTo(204);
+
+			User user = analyst.users().activeUser(ODataQuery.none()).block(WAIT);
+			assertThat(user.name()).isEqualToIgnoringCase("analyst");
+			assertThat(issued).as("a fresh bearer token is requested on relogin").hasValue(2);
+			assertThat(analyst.session().sessionId().block(WAIT)).isNotEqualTo(first);
+		}
+		finally {
+			analyst.close().block(WAIT);
+		}
+	}
+
 }

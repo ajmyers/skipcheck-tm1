@@ -180,6 +180,33 @@ class Tm1SessionTm1Test {
 	}
 
 	@Test
+	void streamsACollectionWithMaxPageSize() {
+		Tm1Session session = session();
+		String dim = "zz_paged_" + UUID.randomUUID().toString().substring(0, 8);
+		List<String> expected = List.of("e1", "e2", "e3", "e4", "e5");
+		try {
+			Map<String, Object> dimension = Map.of("Name", dim, "Hierarchies", List.of(Map.of("Name", dim, "Elements",
+					expected.stream().map(e -> Map.of("Name", e, "Type", "Numeric")).toList())));
+			session.execute(Tm1Request.post(ODataPath.of("Dimensions"), dimension, Void.class)).block(WAIT);
+
+			Tm1Request<JsonNode> elements = Tm1Request.list(
+					ODataPath.of("Dimensions").key(dim).nav("Hierarchies").key(dim).nav("Elements"),
+					ODataQuery.none().select("Name"), JsonNode.class);
+			List<String> paged = session.stream(elements.withHeader("Prefer", "odata.maxpagesize=2"))
+				.map(e -> e.get("Name").asString())
+				.collectList()
+				.block(WAIT);
+			assertThat(paged).containsExactlyInAnyOrderElementsOf(expected);
+		}
+		finally {
+			session.execute(Tm1Request.delete(ODataPath.of("Dimensions").key(dim)))
+				.onErrorResume(e -> Mono.empty())
+				.block(WAIT);
+			session.close().block(WAIT);
+		}
+	}
+
+	@Test
 	void reportsAMissingObjectAsNotFound() {
 		Tm1Session session = session();
 		try {
