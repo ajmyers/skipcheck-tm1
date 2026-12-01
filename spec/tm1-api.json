@@ -2475,7 +2475,7 @@
 				"patch" : {
 					"properties" : {
 						"Parameters" : "applied",
-						"Step" : "rejected"
+						"Step" : "ignored"
 					},
 					"nullRefused" : [
 						"Parameters"
@@ -3473,6 +3473,31 @@
 			"description" : "A reference to a document.",
 			"since" : "10.2.2.1",
 			"properties" : [ ],
+			"write" : {
+				"observedIn" : [
+					"11.8.35",
+					"12.6.0"
+				],
+				"create" : {
+					"required" : [
+						"Document@odata.bind"
+					],
+					"properties" : {
+						"Attributes" : "ignored"
+					}
+				},
+				"patch" : {
+					"properties" : {
+						"Attributes" : "ignored",
+						"ID" : "ignored",
+						"Name" : "rejected"
+					},
+					"nullRefused" : [
+						"Attributes"
+					]
+				},
+				"collections" : { }
+			},
 			"navigationProperties" : [
 				{
 					"name" : "Document",
@@ -3733,7 +3758,9 @@
 					],
 					"rename" : "ignored"
 				},
-				"collections" : { }
+				"collections" : {
+					"Components" : "replaces"
+				}
 			},
 			"navigationProperties" : [
 				{
@@ -15035,7 +15062,7 @@
 		},
 		"AttributesPatch" : {
 			"Caption" : {
-				"kept" : "the live attribute tests translate a caption and read it back; the probe's nested try in a translation is refused (278) for a reason it doesn't log yet"
+				"verified" : "applied"
 			}
 		},
 		"AuditLogSettingsPatch" : {
@@ -15182,7 +15209,7 @@
 				"verified" : "applied"
 			},
 			"Process@odata.bind" : {
-				"verified" : "minimal create"
+				"verified" : "applied"
 			}
 		},
 		"ChoreTaskParameterPatch" : {
@@ -15344,6 +15371,14 @@
 				"verified" : "minimal create"
 			}
 		},
+		"DocumentReferenceCreate" : {
+			"Document@odata.bind" : {
+				"verified" : "minimal create"
+			},
+			"Name" : {
+				"verified" : "minimal create"
+			}
+		},
 		"EdgeCreate" : {
 			"ComponentName" : {
 				"verified" : "minimal create"
@@ -15365,6 +15400,9 @@
 				"verified" : "applied"
 			},
 			"Components@odata.bind" : {
+				"verified" : "applied"
+			},
+			"Edges" : {
 				"verified" : "applied"
 			},
 			"Name" : {
@@ -15509,7 +15547,7 @@
 				"verified" : "applied"
 			},
 			"Edges" : {
-				"kept" : "a create's edges join elements in the same body, which the probe's nested edge has none of, so TM1 refuses it there; the live tests (edges, elements, hierarchies, levels, members) create hierarchies with their edges and read them back"
+				"verified" : "applied"
 			},
 			"Elements" : {
 				"verified" : "applied"
@@ -18769,6 +18807,55 @@
 			},
 			"dispatch" : null
 		},
+		"DocumentReferenceCreate" : {
+			"type" : "ibm.tm1.api.v1.DocumentReference",
+			"write" : "create",
+			"base" : "EntryCreate",
+			"odataType" : "#ibm.tm1.api.v1.DocumentReference",
+			"open" : true,
+			"required" : [
+				"Document"
+			],
+			"setters" : [
+				{
+					"json" : "Name",
+					"declaredOn" : "ibm.tm1.api.v1.Entry",
+					"navigation" : false,
+					"collection" : false,
+					"set" : true,
+					"bind" : false,
+					"value" : null
+				},
+				{
+					"json" : "Document",
+					"declaredOn" : "ibm.tm1.api.v1.DocumentReference",
+					"navigation" : true,
+					"collection" : false,
+					"set" : false,
+					"bind" : true,
+					"value" : null
+				}
+			],
+			"fromRead" : {
+				"copy" : [
+					{
+						"json" : "Name",
+						"via" : null,
+						"value" : null
+					}
+				],
+				"bindings" : [ ],
+				"undeclared" : [
+					"ID",
+					"Name",
+					"Attributes",
+					"ContainedBy",
+					"LocalizedAttributes",
+					"Document"
+				]
+			},
+			"dispatch" : null
+		},
 		"EdgeCreate" : {
 			"type" : "ibm.tm1.api.v1.Edge",
 			"write" : "create",
@@ -18905,6 +18992,15 @@
 					"set" : true,
 					"bind" : true,
 					"value" : "ElementCreate"
+				},
+				{
+					"json" : "Edges",
+					"declaredOn" : "ibm.tm1.api.v1.Element",
+					"navigation" : true,
+					"collection" : true,
+					"set" : true,
+					"bind" : false,
+					"value" : "EdgeCreate"
 				}
 			],
 			"fromRead" : {
@@ -19061,6 +19157,10 @@
 				{
 					"type" : "ibm.tm1.api.v1.Document",
 					"builder" : "DocumentCreate"
+				},
+				{
+					"type" : "ibm.tm1.api.v1.DocumentReference",
+					"builder" : "DocumentReferenceCreate"
 				},
 				{
 					"type" : "ibm.tm1.api.v1.Folder",

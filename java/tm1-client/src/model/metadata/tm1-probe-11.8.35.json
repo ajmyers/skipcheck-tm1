@@ -703,10 +703,7 @@
           "outcome" : "applied"
         },
         "Step" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "248",
-          "message" : "Mismatch between task parameter count and process parameter count"
+          "outcome" : "ignored"
         }
       },
       "patchNull" : {
@@ -729,26 +726,17 @@
           },
           "patch" : {
             "bind" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "248",
-              "message" : "Mismatch between task parameter count and process parameter count"
+              "outcome" : "ignored"
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "248",
-              "message" : "Mismatch between task parameter count and process parameter count"
+              "outcome" : "ignored"
             }
           }
         },
         "Process" : {
           "post" : {
             "bind" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "248",
-              "message" : "Mismatch between task parameter count and process parameter count"
+              "outcome" : "applied"
             },
             "nested" : {
               "outcome" : "rejected",
@@ -1622,6 +1610,133 @@
         }
       }
     },
+    "DocumentReference" : {
+      "type" : "DocumentReference",
+      "postRead" : {
+        "outcome" : "accepted"
+      },
+      "minimal" : {
+        "outcome" : "accepted"
+      },
+      "keys" : [ "Name" ],
+      "required" : [ "Document@odata.bind" ],
+      "post" : {
+        "Attributes" : {
+          "outcome" : "ignored"
+        },
+        "Attributes/Caption" : {
+          "outcome" : "ignored"
+        }
+      },
+      "patch" : {
+        "Attributes" : {
+          "outcome" : "rejected",
+          "status" : 400,
+          "code" : "278",
+          "message" : "PATCH not supported on this resource!"
+        },
+        "Attributes/Caption" : {
+          "outcome" : "rejected",
+          "status" : 400,
+          "code" : "278",
+          "message" : "PATCH not supported on this resource!"
+        },
+        "ID" : {
+          "outcome" : "rejected",
+          "status" : 400,
+          "code" : "278",
+          "message" : "PATCH not supported on this resource!"
+        },
+        "Name" : {
+          "outcome" : "rejected",
+          "status" : 400,
+          "code" : "278",
+          "message" : "PATCH not supported on this resource!"
+        }
+      },
+      "patchNull" : {
+        "Attributes" : {
+          "outcome" : "rejected",
+          "status" : 400,
+          "code" : "278",
+          "message" : "PATCH not supported on this resource!"
+        }
+      },
+      "navigations" : {
+        "ContainedBy" : {
+          "post" : {
+            "bind" : {
+              "outcome" : "ignored"
+            },
+            "nested" : {
+              "outcome" : "ignored"
+            }
+          },
+          "patch" : {
+            "bind" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "PATCH not supported on this resource!"
+            },
+            "nested" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "PATCH not supported on this resource!"
+            }
+          }
+        },
+        "Document" : {
+          "post" : {
+            "bind" : {
+              "outcome" : "untested"
+            },
+            "nested" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "Could not find entity reference in payload."
+            }
+          },
+          "patch" : {
+            "bind" : {
+              "outcome" : "untested"
+            },
+            "nested" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "PATCH not supported on this resource!"
+            }
+          }
+        },
+        "LocalizedAttributes" : {
+          "post" : {
+            "bind" : {
+              "outcome" : "ignored"
+            },
+            "nested" : {
+              "outcome" : "ignored"
+            }
+          },
+          "patch" : {
+            "bind" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "PATCH not supported on this resource!"
+            },
+            "nested" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "PATCH not supported on this resource!"
+            }
+          }
+        }
+      }
+    },
     "Edge" : {
       "type" : "Edge",
       "postRead" : {
@@ -1847,10 +1962,7 @@
               "message" : "Unexpected value type encountered in the payload while processing \"Edge\". Expecting type \"Object\" but was \"EntityBind\"."
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "278",
-              "message" : "Parent specified by ParentName property and Parent reference did not match. Edge creation failed."
+              "outcome" : "applied"
             }
           },
           "patch" : {
@@ -2312,10 +2424,7 @@
               "message" : "Unexpected value type encountered in the payload while processing \"Edge\". Expecting type \"Object\" but was \"EntityBind\"."
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "278",
-              "message" : "Could not find element \"{p}Total\". Edge creation failed."
+              "outcome" : "applied"
             }
           },
           "patch" : {
@@ -2326,10 +2435,7 @@
               "message" : "Unexpected value type encountered in the payload while processing \"Edge\". Expecting type \"Object\" but was \"EntityBind\"."
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "278",
-              "message" : "Could not find element \"{p}Total\". Edge creation failed."
+              "outcome" : "replaces"
             }
           }
         },
@@ -2672,16 +2778,7 @@
           "outcome" : "applied"
         },
         "Attributes/Caption" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "No cube attribute named \"Caption\". Failed to created LocalizedAttributes."
-        },
-        "Attributes/SkipcheckProbeCubeAttribute" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "\"es\" is already set up for cube \"{p}Cube\"."
+          "outcome" : "applied"
         }
       },
       "patch" : {
@@ -2692,12 +2789,6 @@
           "message" : "PATCH not supported on this resource!"
         },
         "Attributes/Caption" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "PATCH not supported on this resource!"
-        },
-        "Attributes/SkipcheckProbeCubeAttribute" : {
           "outcome" : "rejected",
           "status" : 400,
           "code" : "278",
@@ -5312,6 +5403,12 @@
     },
     "Dimension/Hierarchies" : {
       "outcome" : "ignored"
+    },
+    "Element/Components" : {
+      "outcome" : "replaces"
+    },
+    "Element/Components@odata.bind" : {
+      "outcome" : "replaces"
     },
     "Group/Users" : {
       "outcome" : "replaces"

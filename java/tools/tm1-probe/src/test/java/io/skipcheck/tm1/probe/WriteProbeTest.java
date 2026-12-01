@@ -390,6 +390,246 @@ class WriteProbeTest {
 	}
 
 	@Test
+	void sendsWhatTheCasesPatchWithCarriesInEveryPatch() throws Exception {
+		// A server that refuses a PATCH without a ticket, as TM1 refuses a task PATCH
+		// without its process's parameters
+		List<String> tickets = new ArrayList<>();
+		JsonNode thing = ticketed("""
+				, "patchWith": {"Ticket": "{name}"}, "values": {"Items": [{"Name": "a"}]}""", tickets);
+		assertThat(outcome(thing.path("patch").path("Kept"))).isEqualTo("applied");
+		assertThat(outcome(thing.path("patch").path("Dropped"))).isEqualTo("ignored");
+		assertThat(outcome(thing.path("patch").path("Normalised"))).isEqualTo("transformed");
+		assertThat(outcome(thing.path("patchNull").path("Kept"))).isEqualTo("accepted");
+		// A nested field's PATCH carries it too
+		assertThat(outcome(thing.path("patch").path("Items/Name"))).isEqualTo("applied");
+		// Each PATCH carried it, with the name of the object it was sent to
+		assertThat(tickets).isNotEmpty().allSatisfy(t -> assertThat(t).matches("Things\\('(PW\\d+)'\\) \\1"));
+		// Without it, the server refuses each
+		JsonNode refused = ticketed("""
+				, "values": {"Items": [{"Name": "a"}]}""", new ArrayList<>());
+		assertThat(outcome(refused.path("patch").path("Kept"))).isEqualTo("rejected");
+		assertThat(outcome(refused.path("patch").path("Items/Name"))).isEqualTo("rejected");
+	}
+
+	private static JsonNode ticketed(String more, List<String> tickets) throws Exception {
+		String cases = """
+				{"cases": [{"id": "Thing", "type": "Thing", "collection": "Things", "source": "Things('{p}Source')",
+				  "base": {}%s}]}""".formatted(more);
+		Things things = new Things();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("PATCH")) {
+				if (body == null || !body.has("Ticket")) {
+					return FakeTm1.Reply.refused();
+				}
+				tickets.add(target.replaceAll("\\?.*", "") + " " + body.path("Ticket").asString());
+			}
+			return things.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			return new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(), ProbeClient.JSON.readTree(cases), "P",
+					s -> {
+					})
+				.run()
+				.writes()
+				.get("Thing");
+		}
+	}
+
+	@Test
+	void nestsTheCasesOwnBodyNamingItsHolderWithWhatGoesWithIt() throws Exception {
+		// A server that takes a nested friend only naming the pal it's nested in, and
+		// with
+		// a club in the same body, as TM1 takes an element's edge only from its parent,
+		// and a hierarchy's with its elements
+		CsdlDocument metadata = CsdlParser.parse(PAL_METADATA);
+		String cases = """
+				{"targets": {"Pal": "Pals('{p}Target')"},
+				 "cases": [{"id": "Pal", "type": "Pal", "collection": "Pals", "source": "Pals('{p}Source')", "base": {},
+				  "nest": {"Friends": {"body": {"Name": "{name}", "Holder": "{holder}"}, "with": {"Club": "{p}Club"}}},
+				  "patchWith": {"Ticket": "{name}"}}]}""";
+		List<String> patched = new ArrayList<>();
+		List<String> sent = new ArrayList<>();
+		Pals pals = new Pals();
+		JsonNode navigations;
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("POST") && body != null && body.has("Friends")) {
+				JsonNode friend = body.path("Friends").path(0);
+				sent.add(body.path("Name").asString() + " " + friend.path("Holder").asString() + " "
+						+ body.path("Club").asString());
+				if (!friend.path("Holder").asString().equals(body.path("Name").asString()) || !body.has("Club")) {
+					return FakeTm1.Reply.refused();
+				}
+			}
+			if (method.equals("PATCH") && body != null) {
+				String pal = target.replaceAll("^Pals\\('([^']*)'\\).*", "$1");
+				JsonNode friend = body.path("Friends").path(0);
+				patched.add(pal + " " + body.path("Ticket").asString() + " "
+						+ (body.has("Friends") ? friend.path("Holder").asString() + " " + body.path("Club").asString()
+								: body.has("Friends@odata.bind") ? "bound" : "other"));
+			}
+			return pals.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			navigations = new WriteProbe(client, metadata, Map.of(), ProbeClient.JSON.readTree(cases), "P", s -> {
+			}).run().writes().get("Pal").path("navigations");
+		}
+		// Every PATCH, bound or nested, carries the case's patchWith; a nested one names
+		// its
+		// holder and carries what goes with it
+		assertThat(patched).anySatisfy(p -> assertThat(p).matches("(PW\\d+) \\1 bound"))
+			.anySatisfy(p -> assertThat(p).matches("(PW\\d+) \\1 \\1 PClub"))
+			.allSatisfy(p -> assertThat(p).matches("(PW\\d+) \\1 .*"));
+		assertThat(outcome(navigations.path("Friends").path("post").path("nested"))).isEqualTo("applied");
+		assertThat(outcome(navigations.path("Friends").path("patch").path("nested"))).isEqualTo("rejected");
+		// Another navigation still nests what the cases' nest or a case makes
+		assertThat(outcome(navigations.path("Best").path("post").path("nested"))).isEqualTo("ignored");
+		assertThat(sent).isNotEmpty().allSatisfy(s -> assertThat(s).matches("(PW\\d+) \\1 PClub"));
+	}
+
+	@Test
+	void undoesOnlyWhatItsPrepareMadeAndEndsTheCaseWhereAStepFails() throws Exception {
+		// A leftover cleared (optional: its 404 is no matter), a mark made, and a step
+		// refused: the case ends with that outcome, and only the mark is undone
+		String cases = """
+				{"cases": [{"id": "Thing", "type": "Thing", "collection": "Things", "source": "Things('{p}Source')", "base": {},
+				  "prepare": [{"method": "DELETE", "path": "Marks('{p}Left')", "optional": true},
+				   {"method": "POST", "path": "Marks", "body": {}, "undo": [{"method": "DELETE", "path": "Marks('{p}Mark')"}]},
+				   {"method": "POST", "path": "Refused", "body": {}, "undo": [{"method": "DELETE", "path": "Refused('{p}No')"}]}]}]}""";
+		List<String> sent = new ArrayList<>();
+		JsonNode thing = prepared(cases, sent, new ArrayList<>());
+		assertThat(outcome(thing.path("prepare"))).isEqualTo("rejected");
+		assertThat(thing.has("post")).as("the case didn't run").isFalse();
+		assertThat(sent).containsExactly("DELETE Marks('PLeft')", "POST Marks", "POST Refused",
+				"DELETE Marks('PMark')");
+	}
+
+	@Test
+	void endsTheCaseWhenACaptureFindsNothing() throws Exception {
+		String cases = """
+				{"cases": [{"id": "Thing", "type": "Thing", "collection": "Things", "source": "Things('{source}')", "base": {},
+				  "prepare": [{"method": "GET", "path": "Empty", "capture": {"field": "Name", "as": "source"}}],
+				  "finish": [{"method": "POST", "path": "Marks('{source}')/Close", "body": {}}, {"method": "POST", "path": "Marks", "body": {}}]}]}""";
+		List<String> sent = new ArrayList<>();
+		JsonNode thing = prepared(cases, sent, new ArrayList<>());
+		assertThat(outcome(thing.path("prepare"))).isEqualTo("untested");
+		assertThat(thing.path("prepare").path("why").asString()).isEqualTo("captured no source");
+		assertThat(sent).as("nothing created with an empty name").noneMatch(s -> s.startsWith("POST Things"));
+		// Nothing captured to close; the other finish step still runs
+		assertThat(sent).containsExactly("GET Empty", "POST Marks");
+	}
+
+	@Test
+	void logsAndRecordsAFinishStepThatFails() throws Exception {
+		// A DELETE of something already gone is no failure; a refused step is
+		String cases = """
+				{"cases": [{"id": "Thing", "type": "Thing", "collection": "Things", "source": "Things('{p}Source')", "base": {},
+				  "prepare": [{"method": "POST", "path": "Marks", "body": {}}],
+				  "finish": [{"method": "DELETE", "path": "Marks('{p}Gone')"}, {"method": "POST", "path": "Refused", "body": {}}]}]}""";
+		List<String> log = new ArrayList<>();
+		JsonNode thing = prepared(cases, new ArrayList<>(), log);
+		assertThat(outcome(thing.path("minimal"))).isEqualTo("accepted");
+		assertThat(outcome(thing.path("finish"))).isEqualTo("rejected");
+		assertThat(log).anySatisfy(l -> assertThat(l).startsWith("finish failed: POST Refused"))
+			.noneSatisfy(l -> assertThat(l).contains("Marks('PGone')"));
+	}
+
+	/**
+	 * The Thing case on a server that also takes POST Marks, answers Marks DELETEs 404,
+	 * refuses anything at Refused, and lists nothing at Empty; each request but the
+	 * Things' own is recorded.
+	 */
+	private static JsonNode prepared(String cases, List<String> sent, List<String> log) throws Exception {
+		Things things = new Things();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (target.startsWith("Marks") || target.startsWith("Refused") || target.startsWith("Empty")) {
+				sent.add(method + " " + target);
+				return target.startsWith("Refused") ? FakeTm1.Reply.refused()
+						: target.startsWith("Empty") ? FakeTm1.Reply.ok("{\"value\": []}")
+								: method.equals("DELETE") ? new FakeTm1.Reply(404, null) : FakeTm1.Reply.ok("{}");
+			}
+			if (method.equals("POST") && target.startsWith("Things")) {
+				sent.add(method + " " + target);
+			}
+			return things.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			return new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(), ProbeClient.JSON.readTree(cases), "P",
+					log::add)
+				.run()
+				.writes()
+				.get("Thing");
+		}
+	}
+
+	@Test
+	void startsAPatchsObjectWithWhatTheCasesNestGivesSoAReplaceShows() throws Exception {
+		// A server whose PATCH of nested friends replaces them
+		String nest = """
+				"nest": {"Friends": {"body": {"Name": "{name}"}%s}}""";
+		assertThat(outcome(palFriendsPatch(nest.formatted("")))).as("from none").isEqualTo("applied");
+		assertThat(outcome(palFriendsPatch(nest.formatted(", \"start\": {\"Friends\": [{\"Name\": \"{p}Old\"}]}"))))
+			.as("from one of its own")
+			.isEqualTo("replaces");
+	}
+
+	private static JsonNode palFriendsPatch(String nest) throws Exception {
+		String cases = """
+				{"targets": {"Pal": "Pals('{p}Target')"},
+				 "cases": [{"id": "Pal", "type": "Pal", "collection": "Pals", "source": "Pals('{p}Source')", "base": {}, %s}]}"""
+			.formatted(nest);
+		Pals pals = new Pals();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("PATCH") && body != null && body.has("Friends")) {
+				List<String> now = new ArrayList<>();
+				body.path("Friends").forEach(f -> now.add(f.path("Name").asString()));
+				pals.friends.put(target.replaceAll("^Pals\\('([^']*)'\\).*", "$1"), now);
+				return new FakeTm1.Reply(204, null);
+			}
+			return pals.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			return new WriteProbe(client, CsdlParser.parse(PAL_METADATA), Map.of(), ProbeClient.JSON.readTree(cases),
+					"P", s -> {
+					})
+				.run()
+				.writes()
+				.get("Pal")
+				.path("navigations")
+				.path("Friends")
+				.path("patch")
+				.path("nested");
+		}
+	}
+
+	@Test
+	void capturesAFieldOfAListsFirstMember() throws Exception {
+		// The source found by a query, as a document is found in a folder by its name
+		String cases = """
+				{"cases": [{"id": "Thing", "type": "Thing", "collection": "Things", "source": "Things('{source}')", "base": {},
+				  "prepare": [{"method": "GET", "path": "Things?$filter=Name eq '{p}Source'&$select=Name",
+				   "capture": {"field": "Name", "as": "source"}}]}]}""";
+		Things things = new Things();
+		JsonNode thing;
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("GET") && target.startsWith("Things?")) {
+				return FakeTm1.Reply.ok("{\"value\": [{\"Name\": \"PSource\"}]}");
+			}
+			return things.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			thing = new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(), ProbeClient.JSON.readTree(cases), "P",
+					s -> {
+					})
+				.run()
+				.writes()
+				.get("Thing");
+		}
+		assertThat(thing.has("source")).as("the source was found").isFalse();
+		assertThat(outcome(thing.path("minimal"))).isEqualTo("accepted");
+		assertThat(outcome(thing.path("post").path("Kept"))).isEqualTo("applied");
+	}
+
+	@Test
 	void probesAnUndeclaredNavigationTheNameProbeFollowedAsADeclaredOne() throws Exception {
 		// Best isn't declared: the name probe found it, and where it leads
 		CsdlDocument metadata = CsdlParser

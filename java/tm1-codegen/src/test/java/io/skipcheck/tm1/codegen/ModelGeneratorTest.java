@@ -174,8 +174,8 @@ class ModelGeneratorTest {
 			sources = walk.filter(p -> p.toString().endsWith(".java")).toList();
 		}
 		assertThat(sources)
-			.as("34 enums, 130 records, 7 hierarchies, 102 write types, the catalog, the read bindings, the support facts, package-info")
-			.hasSize(277);
+			.as("34 enums, 130 records, 7 hierarchies, 103 write types, the catalog, the read bindings, the support facts, package-info")
+			.hasSize(278);
 
 		JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
 		DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();

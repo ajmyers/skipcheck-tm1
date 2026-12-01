@@ -633,10 +633,7 @@
           "outcome" : "applied"
         },
         "Step" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "248",
-          "message" : "Mismatch between task parameter count and process parameter count"
+          "outcome" : "ignored"
         }
       },
       "patchNull" : {
@@ -659,26 +656,17 @@
           },
           "patch" : {
             "bind" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "248",
-              "message" : "Mismatch between task parameter count and process parameter count"
+              "outcome" : "ignored"
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "248",
-              "message" : "Mismatch between task parameter count and process parameter count"
+              "outcome" : "ignored"
             }
           }
         },
         "Process" : {
           "post" : {
             "bind" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "248",
-              "message" : "Mismatch between task parameter count and process parameter count"
+              "outcome" : "applied"
             },
             "nested" : {
               "outcome" : "rejected",
@@ -1477,6 +1465,109 @@
         }
       }
     },
+    "DocumentReference" : {
+      "type" : "DocumentReference",
+      "postRead" : {
+        "outcome" : "accepted"
+      },
+      "minimal" : {
+        "outcome" : "accepted"
+      },
+      "keys" : [ "Name" ],
+      "required" : [ "Document@odata.bind" ],
+      "post" : {
+        "Attributes" : {
+          "outcome" : "ignored"
+        },
+        "Attributes/Caption" : {
+          "outcome" : "ignored"
+        }
+      },
+      "patch" : {
+        "Attributes" : {
+          "outcome" : "ignored"
+        },
+        "Attributes/Caption" : {
+          "outcome" : "ignored"
+        },
+        "ID" : {
+          "outcome" : "ignored"
+        },
+        "Name" : {
+          "outcome" : "rejected",
+          "status" : 400,
+          "code" : "278",
+          "message" : "Can't change the name, the key property, of an entry. Use move action to 'rename' instead."
+        }
+      },
+      "patchNull" : {
+        "Attributes" : {
+          "outcome" : "accepted"
+        }
+      },
+      "navigations" : {
+        "ContainedBy" : {
+          "post" : {
+            "bind" : {
+              "outcome" : "ignored"
+            },
+            "nested" : {
+              "outcome" : "ignored"
+            }
+          },
+          "patch" : {
+            "bind" : {
+              "outcome" : "ignored"
+            },
+            "nested" : {
+              "outcome" : "ignored"
+            }
+          }
+        },
+        "Document" : {
+          "post" : {
+            "bind" : {
+              "outcome" : "untested"
+            },
+            "nested" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "Could not find entity reference in payload."
+            }
+          },
+          "patch" : {
+            "bind" : {
+              "outcome" : "untested"
+            },
+            "nested" : {
+              "outcome" : "rejected",
+              "status" : 400,
+              "code" : "278",
+              "message" : "Can't change the document referenced. Please consider deleting and recreating the document reference."
+            }
+          }
+        },
+        "LocalizedAttributes" : {
+          "post" : {
+            "bind" : {
+              "outcome" : "ignored"
+            },
+            "nested" : {
+              "outcome" : "ignored"
+            }
+          },
+          "patch" : {
+            "bind" : {
+              "outcome" : "ignored"
+            },
+            "nested" : {
+              "outcome" : "ignored"
+            }
+          }
+        }
+      }
+    },
     "Edge" : {
       "type" : "Edge",
       "postRead" : {
@@ -1711,10 +1802,7 @@
               "message" : "Unexpected value type encountered in the payload while processing \"Edge\". Expecting type \"Object\" but was \"EntityBind\"."
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "278",
-              "message" : "Parent specified by ParentName property and Parent reference did not match. Edge creation failed."
+              "outcome" : "applied"
             }
           },
           "patch" : {
@@ -2203,10 +2291,7 @@
               "message" : "Unexpected value type encountered in the payload while processing \"Edge\". Expecting type \"Object\" but was \"EntityBind\"."
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "278",
-              "message" : "Could not find element \"{p}Total\". Edge creation failed."
+              "outcome" : "applied"
             }
           },
           "patch" : {
@@ -2217,10 +2302,7 @@
               "message" : "Unexpected value type encountered in the payload while processing \"Edge\". Expecting type \"Object\" but was \"EntityBind\"."
             },
             "nested" : {
-              "outcome" : "rejected",
-              "status" : 400,
-              "code" : "278",
-              "message" : "Could not find element \"{p}Total\". Edge creation failed."
+              "outcome" : "replaces"
             }
           }
         },
@@ -2536,16 +2618,7 @@
           "outcome" : "applied"
         },
         "Attributes/Caption" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "No cube attribute named \"Caption\". Failed to created LocalizedAttributes."
-        },
-        "Attributes/SkipcheckProbeCubeAttribute" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "\"es\" is already set up for cube \"{p}Cube\"."
+          "outcome" : "applied"
         }
       },
       "patch" : {
@@ -2556,12 +2629,6 @@
           "message" : "PATCH not supported on this resource!"
         },
         "Attributes/Caption" : {
-          "outcome" : "rejected",
-          "status" : 400,
-          "code" : "278",
-          "message" : "PATCH not supported on this resource!"
-        },
-        "Attributes/SkipcheckProbeCubeAttribute" : {
           "outcome" : "rejected",
           "status" : 400,
           "code" : "278",
@@ -4595,6 +4662,12 @@
     },
     "Dimension/Hierarchies" : {
       "outcome" : "ignored"
+    },
+    "Element/Components" : {
+      "outcome" : "replaces"
+    },
+    "Element/Components@odata.bind" : {
+      "outcome" : "replaces"
     },
     "Group/Users" : {
       "outcome" : "replaces"

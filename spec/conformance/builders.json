@@ -234,6 +234,13 @@
       "setters" : [ "Name" ],
       "values" : { }
     },
+    "DocumentReferenceCreate" : {
+      "odataType" : "#ibm.tm1.api.v1.DocumentReference",
+      "open" : true,
+      "required" : [ "Document" ],
+      "setters" : [ "Document@odata.bind", "Name" ],
+      "values" : { }
+    },
     "EdgeCreate" : {
       "odataType" : null,
       "open" : false,
@@ -252,9 +259,10 @@
       "odataType" : null,
       "open" : false,
       "required" : [ ],
-      "setters" : [ "Components", "Components@odata.bind", "Name", "Parents", "Parents@odata.bind", "Type" ],
+      "setters" : [ "Components", "Components@odata.bind", "Edges", "Name", "Parents", "Parents@odata.bind", "Type" ],
       "values" : {
         "Components" : "ElementCreate[]",
+        "Edges" : "EdgeCreate[]",
         "Parents" : "ElementCreate[]"
       }
     },

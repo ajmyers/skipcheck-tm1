@@ -2,7 +2,7 @@
 	"specVersion": 1,
 	"name": "content",
 	"tm1Before": "12.0",
-	"description": "An application's folder with a document, a link and a cube reference: made, read, uploaded to and downloaded, copied, moved, made private, deleted.",
+	"description": "An application's folder with a document, a second reference to its content, a link and a cube reference: made, read, uploaded to and downloaded, copied, moved, made private, deleted.",
 	"names": [
 		"app",
 		"other",
@@ -144,6 +144,54 @@
 					"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
 					"ID": "${doc}.txt.blob",
 					"Name": "${doc}.txt"
+				}
+			}
+		},
+		{
+			"service": "contents",
+			"method": "create",
+			"params": [
+				"folder",
+				"scope",
+				"entry"
+			],
+			"args": [
+				{
+					"$type": "ContentPath",
+					"factory": "child",
+					"args": [
+						{
+							"$type": "ContentPath",
+							"factory": "applications",
+							"args": []
+						},
+						"${app}",
+						{
+							"$enum": "ContentScope",
+							"name": "PUBLIC",
+							"json": "PUBLIC"
+						}
+					]
+				},
+				{
+					"$enum": "ContentScope",
+					"name": "PUBLIC",
+					"json": "PUBLIC"
+				},
+				{
+					"$patch": "DocumentReferenceCreate",
+					"json": {
+						"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
+						"Name": "${doc}-ref",
+						"Document@odata.bind": "Contents('Applications')/Contents('${app}')/Contents('${doc}.txt.blob')/ibm.tm1.api.v1.DocumentReference/Document"
+					}
+				}
+			],
+			"expect": {
+				"fields": {
+					"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
+					"ID": "${doc}-ref.blob",
+					"Name": "${doc}-ref"
 				}
 			}
 		},
@@ -332,6 +380,49 @@
 			"expect": {
 				"fields": {
 					"Size": 11
+				}
+			}
+		},
+		{
+			"service": "contents",
+			"method": "content",
+			"params": [
+				"document"
+			],
+			"args": [
+				{
+					"$type": "ContentPath",
+					"factory": "child",
+					"args": [
+						{
+							"$type": "ContentPath",
+							"factory": "child",
+							"args": [
+								{
+									"$type": "ContentPath",
+									"factory": "applications",
+									"args": []
+								},
+								"${app}",
+								{
+									"$enum": "ContentScope",
+									"name": "PUBLIC",
+									"json": "PUBLIC"
+								}
+							]
+						},
+						"${doc}-ref.blob",
+						{
+							"$enum": "ContentScope",
+							"name": "PUBLIC",
+							"json": "PUBLIC"
+						}
+					]
+				}
+			],
+			"expect": {
+				"fields": {
+					"$bytes": "aGVsbG8gdGhlcmU="
 				}
 			}
 		},
@@ -540,7 +631,7 @@
 				}
 			],
 			"expect": {
-				"count": 4
+				"count": 5
 			}
 		},
 		{

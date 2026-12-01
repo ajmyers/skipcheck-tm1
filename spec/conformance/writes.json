@@ -403,14 +403,34 @@
 			}
 		},
 		{
-			"id": "a root's create refuses a read of a type TM1 makes no create for",
+			"id": "a root's create refuses a read of the root itself, which TM1 makes no create for",
+			"type": "Entry",
+			"write": "create",
+			"read": {
+				"Name": "notes.txt"
+			},
+			"error": "has no create"
+		},
+		{
+			"id": "a root's create refuses a read of a subtype this client doesn't know, read as the root",
+			"type": "Entry",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.FutureEntry",
+				"Name": "later"
+			},
+			"error": "has no create"
+		},
+		{
+			"id": "a root's create starts from a document reference's read with its own, which a read can't bind the document of",
 			"type": "Entry",
 			"write": "create",
 			"read": {
 				"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
-				"Name": "notes.txt"
+				"ID": "notes.blob",
+				"Name": "notes"
 			},
-			"error": "has no create"
+			"error": "A DocumentReference create needs Document"
 		},
 		{
 			"id": "a UniqueName of four parts makes no path",

@@ -201,12 +201,48 @@
 				]
 			},
 			"targets": {
-				"$comment": "A process other than the one the base binds",
-				"Process": "Processes('{p}View')"
+				"$comment": "A process other than the one the base binds, with the same parameters: TM1 wants a task's parameters to match its process's",
+				"Process": "Processes('{p}Second')"
 			},
+			"prepare": [
+				{
+					"method": "DELETE",
+					"path": "Processes('{p}Second')",
+					"optional": true
+				},
+				{
+					"method": "POST",
+					"path": "Processes",
+					"body": {
+						"Name": "{p}Second",
+						"Parameters": [
+							{
+								"Name": "pValue",
+								"Value": "1",
+								"Type": "String"
+							}
+						]
+					},
+					"undo": [
+						{
+							"method": "DELETE",
+							"path": "Processes('{p}Second')"
+						}
+					]
+				}
+			],
 			"notRequired": [
 				"Parameters"
-			]
+			],
+			"$comment": "TM1 refuses a task PATCH without its process's parameters (\"Mismatch between task parameter count and process parameter count\"), whatever else it sets: every PATCH carries them (patchWith). prepare clears a {p}Second a run before left, makes it, and deletes it after only if it made it",
+			"patchWith": {
+				"Parameters": [
+					{
+						"Name": "pValue",
+						"Value": "1"
+					}
+				]
+			}
 		},
 		{
 			"id": "Cube",
@@ -297,6 +333,33 @@
 			}
 		},
 		{
+			"id": "DocumentReference",
+			"type": "DocumentReference",
+			"$comment": "A reference to the probe document's content, which TM1 names with a timestamp and keys by its ID (TM1 11: with .blob; TM1 12: its name): prepare finds the document's ID, and the base binds the content through it.",
+			"collection": "Contents('Applications')/Contents('{p}Folder')/Contents",
+			"source": "Contents('Applications')/Contents('{p}Folder')/Contents?$filter=Name eq '{p}Doc'",
+			"assigned": "ID",
+			"prepare": [
+				{
+					"method": "GET",
+					"path": "Contents('Applications')/Contents('{p}Folder')/Contents?$filter=Name eq '{p}Doc'&$select=ID",
+					"capture": {
+						"field": "ID",
+						"as": "document"
+					}
+				}
+			],
+			"base": {
+				"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
+				"Document@odata.bind": "Contents('Applications')/Contents('{p}Folder')/Contents('{document}')/ibm.tm1.api.v1.DocumentReference/Document"
+			},
+			"values": {
+				"Attributes": {
+					"Caption": "A probe reference"
+				}
+			}
+		},
+		{
 			"id": "Edge",
 			"type": "Edge",
 			"collection": "Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Edges",
@@ -337,6 +400,16 @@
 			"base": {},
 			"values": {
 				"DisplayString": "Shown"
+			},
+			"nest": {
+				"$comment": "An element's edges are those it's the parent of: TM1 refuses one naming another parent",
+				"Edges": {
+					"body": {
+						"ParentName": "{holder}",
+						"ComponentName": "{p}B",
+						"Weight": 1
+					}
+				}
 			}
 		},
 		{
@@ -371,6 +444,51 @@
 				"ElementsSortSense": "Descending",
 				"ComponentsSortType": "ByName",
 				"ComponentsSortSense": "Descending"
+			},
+			"nest": {
+				"$comment": "A new hierarchy's edges join elements in the same body: TM1 refuses one whose elements it hasn't. A PATCH's hierarchy starts with an edge of its own (start), so the PATCH shows whether it adds or replaces",
+				"Edges": {
+					"body": {
+						"ParentName": "{p}Top",
+						"ComponentName": "{p}One",
+						"Weight": 1
+					},
+					"with": {
+						"Elements": [
+							{
+								"Name": "{p}Top",
+								"Type": "Consolidated"
+							},
+							{
+								"Name": "{p}One",
+								"Type": "Numeric"
+							}
+						]
+					},
+					"start": {
+						"Elements": [
+							{
+								"Name": "{p}Top",
+								"Type": "Consolidated"
+							},
+							{
+								"Name": "{p}One",
+								"Type": "Numeric"
+							},
+							{
+								"Name": "{p}Two",
+								"Type": "Numeric"
+							}
+						],
+						"Edges": [
+							{
+								"ParentName": "{p}Top",
+								"ComponentName": "{p}Two",
+								"Weight": 1
+							}
+						]
+					}
+				}
 			}
 		},
 		{
@@ -406,14 +524,15 @@
 			"base": {
 				"LocaleID": "{name}",
 				"Attributes": {
-					"{p}CubeAttribute": "Ein Würfel"
+					"Caption": "Ein Würfel"
 				}
 			},
 			"values": {
 				"Attributes": {
-					"{p}CubeAttribute": "Un cube"
+					"Caption": "Un cube"
 				}
 			},
+			"$comment": "TM1 can't delete a translation, so each try takes a locale of its own: there are more than the case tries. A caption is translated only where the owner has a Caption attribute, which prepare makes, and undoes after only if it made it: a server that has a Caption cube attribute already ends the case untouched, its prepare refused; the base translates only it, as a key of another attribute is the fixture's name, not the type's",
 			"names": [
 				"de",
 				"es",
@@ -422,7 +541,50 @@
 				"ko",
 				"pt",
 				"ru",
-				"zh"
+				"zh",
+				"nl",
+				"sv",
+				"pl",
+				"da",
+				"fi",
+				"nb",
+				"cs",
+				"hu",
+				"tr",
+				"el",
+				"he",
+				"ar",
+				"th",
+				"pt-BR",
+				"zh-TW",
+				"fr-CA",
+				"en-GB",
+				"ca",
+				"hr",
+				"sk",
+				"sl",
+				"ro",
+				"uk",
+				"id",
+				"ms",
+				"kk",
+				"vi"
+			],
+			"prepare": [
+				{
+					"method": "POST",
+					"path": "CubeAttributes",
+					"body": {
+						"Name": "Caption",
+						"Type": "String"
+					},
+					"undo": [
+						{
+							"method": "DELETE",
+							"path": "CubeAttributes('Caption')"
+						}
+					]
+				}
 			]
 		},
 		{
@@ -1173,6 +1335,58 @@
 			},
 			"read": "Hierarchies",
 			"key": "Name"
+		},
+		{
+			"id": "Element/Components@odata.bind",
+			"collection": "Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Elements",
+			"create": {
+				"Name": "{name}",
+				"Type": "Consolidated",
+				"Components@odata.bind": [
+					"Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Elements('{p}A')"
+				]
+			},
+			"patch": {
+				"Components@odata.bind": [
+					"Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Elements('{p}B')"
+				]
+			},
+			"read": "Components",
+			"key": "Name"
+		},
+		{
+			"id": "Element/Components",
+			"collection": "Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Elements",
+			"create": {
+				"Name": "{name}",
+				"Type": "Consolidated",
+				"Components": [
+					{
+						"Name": "{p}PartOne",
+						"Type": "Numeric"
+					}
+				]
+			},
+			"patch": {
+				"Components": [
+					{
+						"Name": "{p}PartTwo",
+						"Type": "Numeric"
+					}
+				]
+			},
+			"read": "Components",
+			"key": "Name",
+			"teardown": [
+				{
+					"method": "DELETE",
+					"path": "Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Elements('{p}PartOne')"
+				},
+				{
+					"method": "DELETE",
+					"path": "Dimensions('{p}Dim')/Hierarchies('{p}Dim')/Elements('{p}PartTwo')"
+				}
+			]
 		}
 	]
 }
