@@ -475,6 +475,9 @@ def _data_tm1(names: dict[str, str]) -> FakeTm1:
     missing = names["missing"]
     # The cells' values, by ordinal, as the scenario's updates write them
     values: dict[int, Any] = {}
+    unloaded: set[str] = set()
+    deleted: set[str] = set()
+    mdx_views: dict[str, str] = {}
 
     def cells(begin: int, end: int) -> list[dict[str, Any]]:
         return [{"Ordinal": n, "Value": values.get(n, n)} for n in range(begin, end + 1)]
@@ -493,7 +496,24 @@ def _data_tm1(names: dict[str, str]) -> FakeTm1:
         if f"('{missing}')" in target or (method == "POST" and target.startswith("ExecuteRelationalDrillthrough")):
             return httpx2.Response(404, json={"error": {"code": "278", "message": "no"}})
         if method == "POST" and re.fullmatch(r"Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)/(Private)?Views", target):
+            if "MDX" in body:
+                mdx_views[body["Name"]] = body["MDX"]
             return httpx2.Response(201, json={"Name": body["Name"]})
+        if method == "POST" and (m := re.fullmatch(r"Sandboxes\('([^']*)'\)/tm1\.Unload", target)):
+            unloaded.add(m[1])
+            return httpx2.Response(204)
+        if method == "POST" and (m := re.fullmatch(r"Sandboxes\('([^']*)'\)/tm1\.Load", target)):
+            unloaded.discard(m[1])
+            return httpx2.Response(204)
+        if method == "PATCH" and (m := re.match(r"Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)", target)) and "MDX" in body:
+            mdx_views[m[2]] = body["MDX"]
+            return httpx2.Response(204)
+        if method == "DELETE" and (m := re.match(r"Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)", target)):
+            deleted.add(f"view:{m[2]}")
+            return httpx2.Response(204)
+        if method == "DELETE" and (m := re.match(r"Sandboxes\('([^']*)'\)", target)):
+            deleted.add(f"sandbox:{m[1]}")
+            return httpx2.Response(204)
         if method == "POST" and target.split("?")[0] == "ExecuteMDX":
             if "SELEKT" in body["MDX"]:
                 return httpx2.Response(400, json={"error": {"code": "501", "message": "syntax"}})
@@ -511,12 +531,19 @@ def _data_tm1(names: dict[str, str]) -> FakeTm1:
         if method == "GET" and (m := re.match(r"Cubes\('([^']*)'\)/[A-Za-z]+\('[^']*'\)/Cube", target)):
             return {"Name": m[1]}
         if method == "GET" and (m := re.match(r"Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)", target)):
-            native = {"@odata.type": "#ibm.tm1.api.v1.NativeView", "SuppressEmptyRows": True} if "NativeView" in target else {}
-            return {**native, "Name": m[2]}
+            if f"view:{m[2]}" in deleted:
+                return httpx2.Response(404, json={"error": {"code": "278", "message": "no"}})
+            if "NativeView" in target:
+                return {"@odata.type": "#ibm.tm1.api.v1.NativeView", "SuppressEmptyRows": True, "Name": m[2]}
+            if m[2] in mdx_views:
+                return {"@odata.type": "#ibm.tm1.api.v1.MDXView", "Name": m[2], "MDX": mdx_views[m[2]]}
+            return {"Name": m[2]}
         if method == "GET" and re.match(r"Cubes\('[^']*'\)/PrivateViews\?", target):
             return {"value": [{"Name": names["native"]}]}
         if method == "GET" and (m := re.match(r"Sandboxes\('([^']*)'\)", target)):
-            return {"Name": m[1], "IsLoaded": True}
+            if f"sandbox:{m[1]}" in deleted:
+                return httpx2.Response(404, json={"error": {"code": "278", "message": "no"}})
+            return {"Name": m[1], "IsLoaded": m[1] not in unloaded}
         return None
 
     fake.respond = respond

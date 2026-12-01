@@ -2,7 +2,7 @@
 	"specVersion" : 1,
 	"name" : "views",
 	"description" : "Views of a fresh cube: a public MDX view and a private native one, read, listed, updated, executed, their cube, deleted, and a missing view.",
-	"names" : [ "region", "month", "cube", "mdx", "native", "missing" ],
+	"names" : [ "region", "month", "cube", "mdx", "native", "cellset", "missing" ],
 	"steps" : [
 		{
 			"service" : "dimensions",
@@ -69,6 +69,13 @@
 		},
 		{
 			"service" : "views",
+			"method" : "get",
+			"params" : [ "cube", "scope", "view", "query" ],
+			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}", { "$query" : { "select" : [ "Name", "MDX" ] } } ],
+			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.MDXView", "Name" : "${mdx}", "MDX" : "SELECT {[${month}].[${month}].[Feb]} ON 0, {[${region}].[${region}].[South]} ON 1 FROM [${cube}]" } }
+		},
+		{
+			"service" : "views",
 			"method" : "cube",
 			"params" : [ "cube", "scope", "view", "query" ],
 			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}", { "$query" : { "select" : [ "Name" ] } } ],
@@ -79,7 +86,15 @@
 			"method" : "executeView",
 			"params" : [ "cube", "scope", "view", "query" ],
 			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}", { "$query" : { "select" : [ "ID" ] } } ],
-			"expect" : { "fields" : { } }
+			"expect" : { "fields" : { } },
+			"save" : { "cellset" : "ID" }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "delete",
+			"params" : [ "id" ],
+			"args" : [ "${cellset}" ],
+			"expect" : { "none" : true }
 		},
 		{
 			"service" : "views",
@@ -101,9 +116,17 @@
 			"params" : [ "cube", "scope", "view" ],
 			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}" ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "views",
+			"method" : "get",
+			"params" : [ "cube", "scope", "view", "query" ],
+			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}", { "$query" : { } } ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
 		}
 	],
 	"finally" : [
+		{ "service" : "cellsets", "method" : "delete", "params" : [ "id" ], "args" : [ "${cellset}" ] },
 		{ "service" : "views", "method" : "delete", "params" : [ "cube", "scope", "view" ], "args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PRIVATE", "json" : "PRIVATE" }, "${native}" ] },
 		{ "service" : "views", "method" : "delete", "params" : [ "cube", "scope", "view" ], "args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}" ] },
 		{ "service" : "cubes", "method" : "delete", "params" : [ "name" ], "args" : [ "${cube}" ] },

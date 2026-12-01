@@ -34,6 +34,13 @@
 		},
 		{
 			"service" : "sandboxes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${target}", { "$query" : { "select" : [ "Name", "IsLoaded" ] } } ],
+			"expect" : { "fields" : { "Name" : "${target}", "IsLoaded" : false } }
+		},
+		{
+			"service" : "sandboxes",
 			"method" : "load",
 			"params" : [ "name" ],
 			"args" : [ "${target}" ],
@@ -73,6 +80,13 @@
 			"params" : [ "name" ],
 			"args" : [ "${target}" ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "sandboxes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${target}", { "$query" : { } } ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
 		},
 		{
 			"service" : "sandboxes",
