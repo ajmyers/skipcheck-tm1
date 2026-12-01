@@ -54,11 +54,6 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	public static final int PROBE_VERSION = 3;
 
 	/**
-	 * The oldest version {@link #fromJson} reads: version 2 had no navigation targets.
-	 */
-	static final int OLDEST_READ = 2;
-
-	/**
 	 * Where an undeclared navigation leads, read by following it.
 	 *
 	 * @param type the target entity type's simple name, such as {@code Dimension}
@@ -92,8 +87,23 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 
 	private static final JsonMapper JSON = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build();
 
-	/** Copies the collections, sorted. */
+	/**
+	 * Copies the collections, sorted.
+	 * @throws IllegalArgumentException if a target isn't an undeclared property read as a
+	 * {@code navigation}
+	 */
 	public ProbeReport {
+		for (Map.Entry<String, NavigableMap<String, Navigation>> led : targets.entrySet()) {
+			String t = led.getKey();
+			Map<String, String> kinds = undeclared.get(t);
+			for (String name : led.getValue().keySet()) {
+				if (kinds == null || !"navigation".equals(kinds.get(name))) {
+					throw new IllegalArgumentException(
+							t + "/" + name + " has a target but isn't an undeclared navigation: "
+									+ (kinds == null ? null : kinds.get(name)));
+				}
+			}
+		}
 		NavigableMap<String, NavigableMap<String, String>> u = new TreeMap<>();
 		undeclared.forEach((t, p) -> u.put(t, Collections.unmodifiableNavigableMap(new TreeMap<>(p))));
 		undeclared = Collections.unmodifiableNavigableMap(u);
@@ -162,15 +172,16 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	 * ({@link Tm1Probe#runWrites}).
 	 * @param json a report file's content
 	 * @return the report
-	 * @throws IllegalArgumentException if the file's {@code probeVersion} isn't one it
-	 * reads ({@value #OLDEST_READ} to {@value #PROBE_VERSION})
+	 * @throws IllegalArgumentException if the file's {@code probeVersion} isn't this one:
+	 * an older file lacks what this version records (version 2, the navigations'
+	 * targets), so its writes can't be probed again alone; probe the names first
 	 */
 	public static ProbeReport fromJson(String json) {
 		JsonNode root = JSON.readTree(json);
 		int version = root.path("probeVersion").asInt();
-		if (version < OLDEST_READ || version > PROBE_VERSION) {
-			throw new IllegalArgumentException(
-					"Can't read probeVersion " + version + "; this reads " + OLDEST_READ + " to " + PROBE_VERSION);
+		if (version != PROBE_VERSION) {
+			throw new IllegalArgumentException("Can't read probeVersion " + version + "; this reads " + PROBE_VERSION
+					+ ": run ./gradlew probeTm1 with TM1_PROBE_ONLY=known, or unset, to write this version");
 		}
 		NavigableMap<String, NavigableMap<String, String>> undeclared = new TreeMap<>();
 		NavigableMap<String, NavigableMap<String, Navigation>> targets = new TreeMap<>();

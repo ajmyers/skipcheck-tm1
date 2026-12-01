@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -53,13 +54,32 @@ class ProbeReportTest {
 	}
 
 	@Test
-	void readsAVersion2ReportWhichHasNoNavigationTargets() {
+	void refusesToProbeTheWritesAloneOnAVersion2Report() {
+		// It has no navigation targets: writing it as version 3 would claim they were
+		// looked for
 		String v2 = report().toJson()
 			.replace("\"probeVersion\" : " + ProbeReport.PROBE_VERSION, "\"probeVersion\" : 2");
 		assertThat(v2).contains("\"probeVersion\" : 2");
-		ProbeReport read = ProbeReport.fromJson(v2);
-		assertThat(read.undeclared()).isEqualTo(report().undeclared());
-		assertThat(read.targets()).isEmpty();
+		assertThatThrownBy(() -> ProbeReport.fromJson(v2)).isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("TM1_PROBE_ONLY=known");
+		// Its names are still read, for the next probe
+		assertThat(Tm1Probe.earlierNames(List.of(v2))).containsExactly("Alias", "ExpandAbove", "UIData");
+	}
+
+	@Test
+	void refusesATargetThatIsntAnUndeclaredNavigation() {
+		NavigableMap<String, NavigableMap<String, ProbeReport.Navigation>> stray = new TreeMap<>(Map.of("Subset",
+				new TreeMap<>(Map.of("Alias", new ProbeReport.Navigation("Dimension", false, false)))));
+		assertThatThrownBy(() -> new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3, report().undeclared(),
+				new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), new TreeMap<>(), new TreeMap<>(), stray))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("Subset/Alias");
+		NavigableMap<String, NavigableMap<String, ProbeReport.Navigation>> unknownType = new TreeMap<>(Map.of("Cube",
+				new TreeMap<>(Map.of("MeasuresDimension", new ProbeReport.Navigation("Dimension", false, true)))));
+		assertThatThrownBy(() -> new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3, report().undeclared(),
+				new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), new TreeMap<>(), new TreeMap<>(), unknownType))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("Cube/MeasuresDimension");
 	}
 
 	@Test

@@ -300,7 +300,8 @@ public final class Tm1Probe {
 			missing.removeAll(accepted);
 			if (!extra.isEmpty()) {
 				NavigableMap<String, String> kinds = kinds(client, where.entity(), extra);
-				NavigableMap<String, ProbeReport.Navigation> targets = targets(client, metadata, where.entity(), kinds);
+				NavigableMap<String, ProbeReport.Navigation> targets = targets(client, metadata, where.entity(), kinds,
+						log);
 				targets.keySet().forEach(n -> kinds.put(n, "navigation"));
 				undeclared.put(type, kinds);
 				if (!targets.isEmpty()) {
@@ -349,17 +350,20 @@ public final class Tm1Probe {
 	/**
 	 * Where each undeclared navigation leads, and each unread property that turns out to
 	 * be one (TM1 sends no navigation link for some, such as
-	 * {@code Hierarchy/ViewPrivateSubsets}), read by following it from an entity.
+	 * {@code Hierarchy/ViewPrivateSubsets}), read by following it from an entity. One it
+	 * can't follow is logged and left out: its kind stays as read.
+	 * @throws IllegalStateException if TM1 answers with a server error, or refuses the
+	 * probe's session
 	 */
 	static NavigableMap<String, ProbeReport.Navigation> targets(ProbeClient client, CsdlDocument metadata,
-			@Nullable String entity, Map<String, String> kinds) {
+			@Nullable String entity, Map<String, String> kinds, Consumer<String> log) {
 		NavigableMap<String, ProbeReport.Navigation> targets = new TreeMap<>();
 		if (entity == null) {
 			return targets;
 		}
 		kinds.forEach((name, kind) -> {
 			if (kind.equals("navigation") || kind.equals("unread")) {
-				ProbeReport.Navigation target = follow(client, metadata, entity, name);
+				ProbeReport.Navigation target = follow(client, metadata, entity, name, kind.equals("navigation"), log);
 				if (target != null) {
 					targets.put(name, target);
 				}
@@ -372,20 +376,26 @@ public final class Tm1Probe {
 	 * Where a property of an entity leads, if it's a navigation: the type TM1 names when
 	 * a {@code $select} at its path names a property no type has (so it's found even
 	 * where the navigation holds nothing), an entity type in {@code $metadata}; then
-	 * whether reading it gives a collection, and whether a {@code $expand} of it gives
-	 * its value. Null for a structural property (TM1 names an {@code Edm} or complex
-	 * type, or answers 200) or a path TM1 refuses.
+	 * whether reading its first member gives a collection, and whether a {@code $expand}
+	 * of it gives its value. Null for a structural property (TM1 names an {@code Edm} or
+	 * complex type, or answers 200), or a path TM1 can't resolve (TM1 12 accepts
+	 * {@code User/PrivateSubsets} in a {@code $select}, and answers 404 at its path).
+	 * Each null is logged where it's a navigation by its link, or TM1 named a type.
+	 * @throws IllegalStateException if TM1 answers with a server error, or refuses the
+	 * probe's session
 	 */
 	static ProbeReport.@Nullable Navigation follow(ProbeClient client, CsdlDocument metadata, String entity,
-			String name) {
+			String name, boolean linked, Consumer<String> log) {
 		String at = entity + "/" + name;
-		ProbeClient.Answer typed = client.get(PropertyNameOracle.select(at, NO_SUCH_PROPERTY));
+		String typedAt = PropertyNameOracle.select(at, NO_SUCH_PROPERTY);
+		ProbeClient.Answer typed = reachable(client.get(typedAt), typedAt);
 		JsonNode message = typed.body() == null ? null : typed.body().path("error").get("message");
-		if (typed.ok() || message == null) {
-			return null;
-		}
-		Matcher named = NOT_A_PROPERTY_OF.matcher(message.asString());
-		if (!named.find()) {
+		Matcher named = message == null ? null : NOT_A_PROPERTY_OF.matcher(message.asString());
+		if (typed.ok() || named == null || !named.find()) {
+			if (linked) {
+				log.accept(at + ": a navigation, not followed: TM1 named no type for it (" + typed.status()
+						+ (message == null ? "" : ", " + message.asString()) + ")");
+			}
 			return null;
 		}
 		String qualified = named.group(1);
@@ -396,10 +406,17 @@ public final class Tm1Probe {
 			.findFirst()
 			.orElse(null);
 		if (target == null) {
+			if (linked) {
+				log.accept(at + ": a navigation, not followed: TM1 named " + qualified
+						+ ", which isn't an entity type in $metadata");
+			}
 			return null;
 		}
 		String key = target.key().isEmpty() ? null : target.key().get(0);
-		ProbeClient.Answer read = client.get(key == null ? at : PropertyNameOracle.select(at, key));
+		// The first member at most, where it's a collection: TM1 11 takes $top on a
+		// single-valued navigation too
+		String readAt = PropertyNameOracle.select(at, key == null ? "*" : key) + "&$top=1";
+		ProbeClient.Answer read = reachable(client.get(readAt), readAt);
 		boolean collection;
 		if (read.status() == 204) {
 			// A single-valued navigation that holds nothing
@@ -410,12 +427,27 @@ public final class Tm1Probe {
 			collection = body.path("value").isArray() && !body.path("@odata.context").asString("").endsWith("/$entity");
 		}
 		else {
+			log.accept(at + ": TM1 named " + qualified + " for it, but reading it answered " + read.status()
+					+ ": not followed");
 			return null;
 		}
-		ProbeClient.Answer expanded = client.get(PropertyNameOracle.select(entity, name) + "&$expand=" + name
-				+ (key == null ? "" : "($select=" + key + ")"));
+		String expandAt = PropertyNameOracle.select(entity, name) + "&$expand=" + name
+				+ (key == null ? "" : "($select=" + key + ")");
+		ProbeClient.Answer expanded = reachable(client.get(expandAt), expandAt);
 		boolean expands = expanded.ok() && expanded.body() != null && expanded.body().has(name);
 		return new ProbeReport.Navigation(simple, collection, expands);
+	}
+
+	/**
+	 * The answer, unless it says nothing about the path: a server error, or a refusal of
+	 * the probe's session, which would otherwise read as "not a navigation".
+	 */
+	private static ProbeClient.Answer reachable(ProbeClient.Answer answer, String path) {
+		int status = answer.status();
+		if (status == 0 || status == 401 || status == 403 || status == 429 || status >= 500) {
+			throw new IllegalStateException("Unexpected status " + status + " following " + path);
+		}
+		return answer;
 	}
 
 	static String kind(JsonNode value) {
