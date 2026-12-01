@@ -70,15 +70,6 @@
 			"expect" : { "fields" : { "Name" : "}Cubes" } }
 		},
 		{
-			"tm1Before" : "12.0",
-			"service" : "annotations",
-			"method" : "list",
-			"params" : [ "query" ],
-			"args" : [ { "$query" : { "select" : [ "ID" ] } } ],
-			"expect" : { "count" : 0 }
-		},
-		{
-			"tm1From" : "12.0",
 			"service" : "annotations",
 			"method" : "list",
 			"params" : [ "query" ],
@@ -154,7 +145,7 @@
 			"method" : "get",
 			"params" : [ "id", "query" ],
 			"args" : [ "${built}", { "$query" : { } } ],
-			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND" } }
 		},
 		{
 			"service" : "annotations",

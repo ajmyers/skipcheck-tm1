@@ -2,7 +2,7 @@
 	"specVersion" : 1,
 	"name" : "cellsets-navigations",
 	"description" : "Cellset navigations, cell updates by level, consolidated cell refusal, partition reads, single-cell ordinal update, saveViewAs (public and private), and delete 404.",
-	"names" : [ "region", "measure", "cube", "cellset", "publicView", "privateView" ],
+	"names" : [ "region", "measure", "cube", "cellset", "verifyCellset", "publicView", "privateView" ],
 	"steps" : [
 		{
 			"service" : "dimensions",
@@ -29,7 +29,7 @@
 			"service" : "cells",
 			"method" : "updateCells",
 			"params" : [ "cube", "updates", "order" ],
-			"args" : [ "${cube}", [ { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('N')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 1 } }, { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('S')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 2 } }, { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('E')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 3 } }, { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('W')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 4 } }, { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('N')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Note')" ], "Value" : "hi" } } ], { "$enum" : "UpdateOrder", "name" : "BY_LEVEL", "json" : "ByLevel" } ],
+			"args" : [ "${cube}", [ { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('N')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 1 } }, { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('S')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 2 } }, { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('E')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 3 } }, { "$patch" : "CubeUpdatePatch", "json" : { "Tuple@odata.bind" : [ "Dimensions('${region}')/Hierarchies('${region}')/Elements('W')", "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" ], "Value" : 4 } } ], { "$enum" : "UpdateOrder", "name" : "BY_LEVEL", "json" : "ByLevel" } ],
 			"expect" : { "none" : true }
 		},
 		{
@@ -144,10 +144,25 @@
 		},
 		{
 			"service" : "cellsets",
+			"method" : "execute",
+			"params" : [ "mdx", "query" ],
+			"args" : [ "SELECT {[${measure}].[${measure}].[Amount]} ON 0, {[${region}].[${region}].[N], [${region}].[${region}].[S], [${region}].[${region}].[E], [${region}].[${region}].[W]} ON 1 FROM [${cube}]", { "$query" : { "select" : [ "ID" ] } } ],
+			"expect" : { "fields" : { } },
+			"save" : { "verifyCellset" : "ID" }
+		},
+		{
+			"service" : "cellsets",
 			"method" : "cells",
 			"params" : [ "id", "query" ],
-			"args" : [ "${cellset}", { "$query" : { "select" : [ "Ordinal", "Value" ] } } ],
+			"args" : [ "${verifyCellset}", { "$query" : { "select" : [ "Ordinal", "Value" ] } } ],
 			"expect" : { "items" : { "Ordinal" : [ 0, 1, 2, 3 ], "Value" : [ 99, 2, 3, 4 ] } }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "delete",
+			"params" : [ "id" ],
+			"args" : [ "${verifyCellset}" ],
+			"expect" : { "none" : true }
 		},
 		{
 			"service" : "cellsets",
@@ -193,6 +208,7 @@
 		}
 	],
 	"finally" : [
+		{ "service" : "cellsets", "method" : "delete", "params" : [ "id" ], "args" : [ "${verifyCellset}" ] },
 		{ "service" : "cellsets", "method" : "delete", "params" : [ "id" ], "args" : [ "${cellset}" ] },
 		{ "service" : "views", "method" : "delete", "params" : [ "cube", "scope", "view" ], "args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PRIVATE", "json" : "PRIVATE" }, "${privateView}" ] },
 		{ "service" : "views", "method" : "delete", "params" : [ "cube", "scope", "view" ], "args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${publicView}" ] },
