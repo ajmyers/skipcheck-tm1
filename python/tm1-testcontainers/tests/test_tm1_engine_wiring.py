@@ -608,6 +608,20 @@ def test_a_failed_start_leaves_its_network_to_the_tm1_server_it_started() -> Non
     assert own.closed == 1
 
 
+def test_removes_its_own_network_when_it_stops() -> None:
+    engine = Tm1EngineContainer(SOURCE)
+    own = _Recording()
+    engine._own_network = own
+    engine.with_network(own)
+    engine.stop()
+    assert own.closed == 1
+    # A network it was given stays
+    given = _Recording()
+    joining = Tm1EngineContainer(SOURCE).with_network(given)
+    joining.stop()
+    assert given.closed == 0
+
+
 def test_its_datastore_is_on_its_network_before_anything_starts() -> None:
     # Not only once the engine starts or is configured: an environment starts what the engine
     # depends on first, and TM1 couldn't reach a datastore left off the network
