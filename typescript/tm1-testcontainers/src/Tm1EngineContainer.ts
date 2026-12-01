@@ -723,19 +723,26 @@ export class Tm1EngineContainer extends GenericContainer {
    * the network if the engine made it. A Keycloak or a TM1 server of yours that's still on that
    * network keeps it until it's stopped, and removes it then. */
   override async stop(): Promise<void> {
+    // Whatever removing the engine says, its datastore and its network aren't left behind; and its
+    // failure is the one thrown
+    let failed: { error: unknown } | undefined;
     try {
       await super.stop();
-    } finally {
-      // Not a dependent: what this depends on is started for it, and stopping is left to us. Also
-      // when the engine itself never came up
-      this.#credentials = undefined;
-      this.#version = undefined;
-      try {
-        await this.#datastore.stop();
-      } finally {
-        await this.#releaseNetwork();
-      }
+    } catch (e) {
+      failed = { error: e };
     }
+    // Not a dependent: what this depends on is started for it, and stopping is left to us. Also
+    // when the engine itself never came up
+    this.#credentials = undefined;
+    this.#version = undefined;
+    try {
+      await this.#datastore.stop();
+    } catch (e) {
+      failed ??= { error: e };
+    } finally {
+      await this.#releaseNetwork();
+    }
+    if (failed) throw failed.error;
   }
 
   /** Removes the network the engine made, now that it's stopped. Only its own: a network it was
@@ -746,7 +753,16 @@ export class Tm1EngineContainer extends GenericContainer {
     const own = this.#ownNetwork;
     if (this.getNetwork() !== own) return;
     const left = this.#stillOn(own);
-    if (left.length === 0) await own.close();
+    if (left.length === 0) {
+      try {
+        await own.close();
+      } catch (e) {
+        // Something else is still on it (a container of yours that joined it): left to
+        // Testcontainers, which removes it when the run ends. The engine is stopped whatever
+        // removing it says, and the network stays created, so a next start uses it as it is
+        this.log(`Couldn't remove the engine's network ${own.getName()}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     // Once for a network, however often the engine is stopped
     for (const container of left) container.afterStop(own, () => this.#removeLeft(own));
   }

@@ -278,8 +278,12 @@ export abstract class GenericContainer implements Startable {
 
   async #start(): Promise<void> {
     if (this.isRunning()) return;
-    // As Java's Startables.deepStart: what it depends on starts first
-    await Promise.all(this.#dependencies.map((d) => d.start()));
+    // As Java's Startables.deepStart: what it depends on starts first, all at once. Every start is
+    // waited for, failed or not, before a failure is thrown: one still under way when this one is
+    // stopped would be missed, and left running. The first to fail is the one thrown
+    const failures: unknown[] = [];
+    await Promise.allSettled(this.#dependencies.map((d) => d.start().catch((e: unknown) => void failures.push(e))));
+    if (failures.length > 0) throw failures[0];
     await this.dependenciesStarted();
     this.configure();
     const started = await (await this.#build()).start();

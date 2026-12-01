@@ -79,8 +79,10 @@ export class Network implements AsyncDisposable {
   async close(): Promise<void> {
     const started = this.#started;
     if (!started || !this.#owned) return;
-    this.#started = undefined;
     await (await started).stop();
+    // Forgotten only once it's gone: if Docker refuses (a container is still on it), it stays, and
+    // a next start uses it as it is
+    if (this.#started === started) this.#started = undefined;
   }
 
   /** Removes the network, for `await using`: the same as {@link close}. */

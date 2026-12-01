@@ -1627,6 +1627,44 @@ describe("Tm1Engine wiring", () => {
     expect(own.removed).toBe(1);
   });
 
+  it("a network Docker won't remove doesn't fail the engine's stop", async () => {
+    // A container of someone else's still on it: it can't take the network over, so the engine
+    // tries, Docker refuses, and Testcontainers removes it after the run
+    const sidecar = { start: () => Promise.resolve(), stop: () => Promise.resolve(), isRunning: () => true, [Symbol.asyncDispose]: () => Promise.resolve() };
+    const engine = new Tm1EngineContainer(SOURCE);
+    const stuck = ownOf(engine, true);
+    engine.dependsOn(sidecar);
+    await engine.stop();
+    expect(stuck.removed).toBe(1);
+  });
+
+  it("a failed start waits for the TM1 server it is starting", async () => {
+    // Something else the engine depends on fails at once, while the server is still starting: the
+    // engine waits for it before stopping, so the server takes the network over rather than
+    // having it removed from under it
+    const server = new CreatedServer(TM1);
+    server.start = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      server.created = true;
+    };
+    const engine = new Tm1EngineContainer(SOURCE);
+    const own = ownOf(engine);
+    engine.withPassThrough(server);
+    // Nothing here reaches Docker: not the datastore either
+    engine.getDatastore().start = () => Promise.resolve();
+    engine.dependsOn({
+      start: () => Promise.reject(new Error("can't start")),
+      stop: () => Promise.resolve(),
+      isRunning: () => false,
+      [Symbol.asyncDispose]: () => Promise.resolve(),
+    });
+    await expect(engine.start()).rejects.toThrow("can't start");
+    expect(server.created).toBe(true);
+    expect(own.removed).toBe(0);
+    await server.stop();
+    expect(own.removed).toBe(1);
+  });
+
   it("removes its own network when it stops", async () => {
     const engine = new Tm1EngineContainer(SOURCE);
     const own = ownOf(engine);
