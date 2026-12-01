@@ -153,6 +153,30 @@ public class Tm1SessionTest
         Assert.Equal(["a", "b", "c"], names);
     }
 
+    /// <summary>A next link names a page to read: it's followed with a GET, with no body, whatever the
+    /// request was. Sending the original POST to it would run the action again, or be refused. The
+    /// request's own headers go with it.</summary>
+    [Fact]
+    public async Task FollowsANextLinkWithAGetWithoutTheBody()
+    {
+        _tm1.On("POST Cubes('Sales')/tm1.CheckFeeders", _ =>
+            ScriptedTm1.Json(200, "{\"value\":[{\"Name\":\"a\"}],\"@odata.nextLink\":\"Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2\"}")
+        );
+        _tm1.On("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2", _ => ScriptedTm1.Json(200, "{\"value\":[{\"Name\":\"b\"}]}"));
+        var check = Tm1Request
+            .PostList<JsonElement>(ODataPath.Of("Cubes").Key("Sales").Action("tm1.CheckFeeders"), new Dictionary<string, object?>())
+            .WithHeader("X-Trace", "t1");
+
+        var names = await _tm1.Session().StreamAsync(check).Select(d => d.GetProperty("Name").GetString()).ToListAsync();
+
+        Assert.Equal(["a", "b"], names);
+        Assert.Single(_tm1.Requests("POST Cubes('Sales')/tm1.CheckFeeders"));
+        var next = _tm1.Requests("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2")[0];
+        Assert.Empty(next.Body);
+        Assert.Null(next.Header("Content-Type"));
+        Assert.Equal("t1", next.Header("X-Trace"));
+    }
+
     /// <summary>Java's <c>releasesBuffersItHasntReadWhenCancelled</c>, for what .NET holds instead of
     /// pooled buffers: the response, and with it the connection, of a body that was still arriving.</summary>
     [Fact]

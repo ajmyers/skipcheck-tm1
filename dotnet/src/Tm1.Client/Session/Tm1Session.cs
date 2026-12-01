@@ -260,7 +260,7 @@ public sealed class Tm1Session : IAsyncDisposable
 
     /// <summary>The items of a collection, fetching pages as they're needed (Java's <c>stream</c>).
     /// In a batch, the items come once the batch has run. If TM1 pages (<c>@odata.nextLink</c>), the
-    /// pages after the first are fetched with ordinary requests on this session, also through an
+    /// pages after the first are fetched with ordinary GET requests, with no body on this session, also through an
     /// async view or a batch: they aren't part of the async result or the batch.</summary>
     public async IAsyncEnumerable<T> StreamAsync<T>(Tm1Request<T> request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -300,8 +300,9 @@ public sealed class Tm1Session : IAsyncDisposable
                 }
                 // The link carries the query and TM1's options already. It's followed with an ordinary
                 // request, whatever the view: the rest of the collection isn't part of the async result or
-                // the batch
-                request = request with { Query = ODataQuery.None() };
+                // the batch. A GET with no body, whatever the first request was (#414): the link names a
+                // page to read, and an action's POST sent to it would run the action again
+                request = NextPage(request);
                 page = ReadPage(request, await SendAsync(request, _connection.Url(page.NextLink), null, null, cancellationToken).ConfigureAwait(false));
             }
         }
@@ -310,6 +311,15 @@ public sealed class Tm1Session : IAsyncDisposable
             running?.Dispose();
         }
     }
+
+    /// <summary>What follows a page's next link: a GET with no body, with the request's headers and
+    /// timeout.</summary>
+    private static Tm1Request<T> NextPage<T>(Tm1Request<T> request) =>
+        Tm1Request.List<T>(request.Path) with
+        {
+            Headers = request.Headers,
+            Timeout = request.Timeout,
+        };
 
     /// <summary>Fails with <see cref="Tm1UnsupportedOperationException"/> if the server doesn't define
     /// <paramref name="requirement"/>, reading its <c>$metadata</c> if that hasn't been read yet; null if
