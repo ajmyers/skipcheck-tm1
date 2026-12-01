@@ -4727,24 +4727,6 @@
 					"nullable" : true,
 					"description" : "The names given to the individual levels in the hierarchy.",
 					"since" : "12.0.0"
-				},
-				{
-					"name" : "ViewPrivateSubsets",
-					"type" : "Edm.String",
-					"collection" : false,
-					"nullable" : true,
-					"description" : "TM1 sends it, though $metadata doesn't declare it: found by probing TM1 schema 11.8.35, 12.6.0.",
-					"undeclared" : {
-						"source" : "probe",
-						"observedIn" : [
-							"11.8.35",
-							"12.6.0"
-						]
-					},
-					"departure" : {
-						"read" : "json",
-						"note" : "Its type isn't known, so it's read as JSON."
-					}
 				}
 			],
 			"write" : {
@@ -4765,7 +4747,6 @@
 						"LevelNames" : "untested",
 						"Structure" : "ignored",
 						"UniqueName" : "ignored",
-						"ViewPrivateSubsets" : "ignored",
 						"Visible" : "ignored"
 					}
 				},
@@ -4781,7 +4762,6 @@
 						"LevelNames" : "untested",
 						"Structure" : "ignored",
 						"UniqueName" : "ignored",
-						"ViewPrivateSubsets" : "ignored",
 						"Visible" : "ignored"
 					},
 					"nullRefused" : [

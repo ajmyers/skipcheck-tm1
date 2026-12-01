@@ -92,6 +92,12 @@
 		"ClientSettingsPatch.RetainNonCAMGroupMembership": {
 			"kept": "applies only with CAM security, which the probe server lacks"
 		},
+		"CubeCreate.MeasuresDimension@odata.bind": {
+			"withheld": "TM1 11 applies it in a create, but TM1 12 accepts it and leaves the cube without one (both probe files record it): set it after the create with `CubePatch.bindMeasuresDimension`, which both apply"
+		},
+		"CubeCreate.TimeDimension@odata.bind": {
+			"withheld": "TM1 11 applies it in a create, but TM1 12 accepts it and leaves the cube without one (both probe files record it): set it after the create with `CubePatch.bindTimeDimension`, which both apply"
+		},
 		"CubeReferencePatch.Cube@odata.bind": {
 			"withheld": "ContentService has no entry PATCH: TM1 11 refuses PATCH on every Entry, and TM1 12 still refuses it on Folder and ignores all PATCH properties on Document"
 		},
