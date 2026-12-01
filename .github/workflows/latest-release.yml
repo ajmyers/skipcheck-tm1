@@ -264,6 +264,7 @@ jobs:
       - name: Publish rolling latest pre-release
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           VERSION: ${{ needs.plan.outputs.version }}
           PYTHON_VERSION: ${{ needs.plan.outputs.python_version }}
           COMMIT_SHA: ${{ github.sha }}
@@ -293,21 +294,65 @@ jobs:
           - **Metadata:** \`skipcheck-tm1-manifest.json\`, \`SHA256SUMS.txt\`
           EOF
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            # Upload new assets first so a transient upload error never leaves the rolling release empty.
-            gh release upload "$TAG" release-assets/* --clobber
-            git tag -f "$TAG" "$COMMIT_SHA"
-            git push origin "refs/tags/${TAG}" --force
-            existing_assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
-            while IFS= read -r asset; do
-              [ -z "$asset" ] && continue
-              if [ ! -f "release-assets/$asset" ]; then
-                gh release delete-asset "$TAG" "$asset" --yes
-              fi
-            done <<< "$existing_assets"
-            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --prerelease=true --latest=false
-          else
-            git tag -f "$TAG" "$COMMIT_SHA"
-            git push origin "refs/tags/${TAG}" --force
-            gh release create "$TAG" release-assets/* --title "$TITLE" --notes-file "$NOTES_FILE" --prerelease --latest=false
+          STAGING_TAG="latest-staging-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          DRAFT_ID=""
+          PUBLISHED="false"
+
+          cleanup_draft() {
+            if [ "$PUBLISHED" = "true" ]; then
+              return
+            fi
+            local id="$DRAFT_ID"
+            if [ -z "$id" ]; then
+              id="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" 2>/dev/null \
+                | jq -r --arg tag "$STAGING_TAG" 'first(.[] | select(.draft == true and .tag_name == $tag) | .id)' \
+                || true)"
+            fi
+            if [ -n "$id" ]; then
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup_draft EXIT
+
+          # Upload all assets to a staging draft first so a transient upload error never leaves the rolling release empty.
+          gh release create "$STAGING_TAG" release-assets/* \
+            --draft \
+            --prerelease \
+            --target "$COMMIT_SHA" \
+            --title "$TITLE" \
+            --notes-file "$NOTES_FILE"
+
+          DRAFT_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -r --arg tag "$STAGING_TAG" 'first(.[] | select(.draft == true and .tag_name == $tag) | .id)')"
+          if [ -z "$DRAFT_ID" ]; then
+            echo "Failed to resolve staging draft release ID for ${STAGING_TAG}" >&2
+            exit 1
           fi
+
+          OLD_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.id' 2>/dev/null || true)"
+
+          git tag -f "$TAG" "$COMMIT_SHA"
+          git push origin "refs/tags/${TAG}" --force
+
+          # Delete the old rolling release and publish the staged draft so published_at and the release ID refresh.
+          if [ -n "$OLD_ID" ]; then
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${OLD_ID}"
+          fi
+
+          for attempt in 1 2 3; do
+            if gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${DRAFT_ID}" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$COMMIT_SHA" \
+              -F draft=false \
+              -F prerelease=true \
+              -f make_latest=false \
+              --jq '"Published release \(.id) (\(.tag_name)) at \(.published_at): \(.html_url)"'; then
+              PUBLISHED="true"
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Failed to publish staged draft release ${DRAFT_ID} as ${TAG}" >&2
+              exit 1
+            fi
+            sleep 2
+          done
