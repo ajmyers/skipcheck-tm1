@@ -1,7 +1,7 @@
 {
 	"specVersion": 1,
 	"name": "encryption",
-	"description": "Encryption at rest on a server that isn't encrypted: every change refused, each step where the server defines it. On a read-only install (an installed folder, TM1_HOME_DIR) TM1 can't make the local key, so its settings check as invalid and configuring is refused too. On a writable one they check as valid and configuring would convert the server and stop it, so those two steps run only on a read-only install (encryption-validated checks the settings on a writable one). Whatever the version (#439).",
+	"description": "Encryption at rest on a server that isn't encrypted: every change refused, each step where the server defines it. On a read-only install (an installed folder, TM1_HOME_DIR) TM1 can't make the local key, so its settings check as invalid and configuring is refused too. On a writable one they check as valid and configuring would convert the server and stop it, so those two local-key steps run only on a read-only install (encryption-validated checks the local-key settings on a writable one). Key Protect and Vault settings validate as invalid against unreachable endpoints on any install. Whatever the version (#439).",
 	"names": [],
 	"steps": [
 		{
@@ -20,6 +20,60 @@
 					"json": {
 						"@odata.type": "#ibm.tm1.api.v1.LocalKeyFileProviderSettings",
 						"KeyRef": "/tmp/tm1-client.key"
+					}
+				}
+			],
+			"expect": {
+				"fields": {
+					"IsValid": false
+				}
+			}
+		},
+		{
+			"service": "encryption",
+			"method": "validate",
+			"requires": [
+				"FunctionImport ValidateEncryptionAtRestSettings"
+			],
+			"params": [
+				"settings"
+			],
+			"args": [
+				{
+					"$patch": "KeyProtectSettingsPatch",
+					"json": {
+						"@odata.type": "#ibm.tm1.api.v1.KeyProtectSettings",
+						"KeyRef": "test-key",
+						"ServiceEndpoint": "https://127.0.0.1:1",
+						"InstanceID": "test-instance",
+						"AuthRef": "test-apikey",
+						"AuthEndpoint": "https://127.0.0.1:1/identity/token"
+					}
+				}
+			],
+			"expect": {
+				"fields": {
+					"IsValid": false
+				}
+			}
+		},
+		{
+			"service": "encryption",
+			"method": "validate",
+			"requires": [
+				"FunctionImport ValidateEncryptionAtRestSettings"
+			],
+			"params": [
+				"settings"
+			],
+			"args": [
+				{
+					"$patch": "VaultSettingsPatch",
+					"json": {
+						"@odata.type": "#ibm.tm1.api.v1.VaultSettings",
+						"KeyRef": "transit/keys/tm1",
+						"ServiceEndpoint": "https://127.0.0.1:1",
+						"AuthRef": "s.test"
 					}
 				}
 			],

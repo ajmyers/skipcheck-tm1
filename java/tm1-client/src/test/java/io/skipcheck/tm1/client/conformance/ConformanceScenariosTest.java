@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -157,12 +158,19 @@ class ConformanceScenariosTest {
 			String productVersion) {
 		ConformanceTm1 plumbing = new ConformanceTm1().schema(schema).productVersion(productVersion);
 		Deque<ClientResponse> answers = new ArrayDeque<>();
+		Map<String, String> effective = new HashMap<>(names);
 		for (JsonNode step : scenario.get("steps")) {
 			if (sends(step)) {
 				if (isDebugFinish(step)) {
 					answers.add(json(200, "{\"value\":[]}"));
 				}
-				answers.add(answer(step, saving(step, ConformanceScenarios.substitute(step.get("expect"), names))));
+				JsonNode saved = saving(step, ConformanceScenarios.substitute(step.get("expect"), effective));
+				answers.add(answer(step, saved));
+				if (step.has("save")) {
+					for (var s : step.get("save").properties()) {
+						effective.put(s.getKey(), saved.get("fields").get(s.getValue().asString()).asString());
+					}
+				}
 			}
 		}
 		scenario.path("finally").forEach(step -> {
@@ -345,6 +353,9 @@ class ConformanceScenariosTest {
 		ConformanceTm1 plumbing = new ConformanceTm1();
 		// The cells' values, by ordinal, as the scenario's updates write them
 		Map<Long, JsonNode> values = new HashMap<>();
+		Set<String> unloaded = new HashSet<>();
+		Set<String> deleted = new HashSet<>();
+		Map<String, String> mdxViews = new HashMap<>();
 		return request -> {
 			String target = ConformanceTm1.target(request.url());
 			String key = request.method().name() + " " + target;
@@ -352,7 +363,8 @@ class ConformanceScenariosTest {
 					|| key.startsWith("POST ActiveSession")) {
 				return plumbing.exchange(request);
 			}
-			return ConformanceTm1.body(request).map(body -> data(request.method().name(), target, body, names, values));
+			return ConformanceTm1.body(request)
+				.map(body -> data(request.method().name(), target, body, names, values, unloaded, deleted, mdxViews));
 		};
 	}
 
@@ -393,17 +405,49 @@ class ConformanceScenariosTest {
 	}
 
 	private static ClientResponse data(String method, String target, byte[] body, Map<String, String> names,
-			Map<Long, JsonNode> values) {
+			Map<Long, JsonNode> values, Set<String> unloaded, Set<String> deleted, Map<String, String> mdxViews) {
 		JsonNode json = body.length == 0 ? null : ConformanceCodec.json().readTree(body);
 		boolean get = method.equals("GET");
 		boolean post = method.equals("POST");
+		boolean patch = method.equals("PATCH");
+		boolean delete = method.equals("DELETE");
 		if (target.contains("('" + names.get("missing") + "')")
 				|| (post && target.startsWith("ExecuteRelationalDrillthrough"))) {
 			return json(404, "{\"error\":{\"code\":\"278\",\"message\":\"no\"}}");
 		}
-		if (post && target.matches("Dimensions|Cubes|Sandboxes|Cubes\\('[^']*'\\)/(Private)?Views")) {
+		Matcher create = match("Dimensions|Cubes|Sandboxes|Cubes\\('[^']*'\\)/((?:Private)?Views)", target);
+		if (post && create != null) {
+			if (json.has("MDX") && create.group(1) != null) {
+				mdxViews.put(create.group(1) + ":" + json.get("Name").asString(), json.get("MDX").asString());
+			}
 			return json(201, "{\"Name\":\"" + json.get("Name").asString() + "\"}");
 		}
+		Matcher unload = match("Sandboxes\\('([^']*)'\\)/tm1\\.Unload", target);
+		if (post && unload != null) {
+			unloaded.add(unload.group(1));
+			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
+		}
+		Matcher load = match("Sandboxes\\('([^']*)'\\)/tm1\\.Load", target);
+		if (post && load != null) {
+			unloaded.remove(load.group(1));
+			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
+		}
+		Matcher exactView = match("Cubes\\('[^']*'\\)/((?:Private)?Views)\\('([^']*)'\\)", target);
+		if (patch && exactView != null && json != null && json.has("MDX")) {
+			mdxViews.put(exactView.group(1) + ":" + exactView.group(2), json.get("MDX").asString());
+			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
+		}
+		if (delete && exactView != null) {
+			deleted.add("view:" + exactView.group(1) + ":" + exactView.group(2));
+			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
+		}
+		Matcher exactSandbox = match("Sandboxes\\('([^']*)'\\)", target);
+		if (delete && exactSandbox != null) {
+			deleted.add("sandbox:" + exactSandbox.group(1));
+			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
+		}
+		Matcher view = match("Cubes\\('[^']*'\\)/((?:Private)?Views)\\('([^']*)'\\).*", target);
+		Matcher sandbox = match("Sandboxes\\('([^']*)'\\).*", target);
 		Matcher execute = match("ExecuteMDX(\\?.*)?", target);
 		if (post && execute != null) {
 			if (json.get("MDX").asString().contains("SELEKT")) {
@@ -433,18 +477,34 @@ class ConformanceScenariosTest {
 		if (get && cube != null) {
 			return json(200, "{\"Name\":\"" + cube.group(1) + "\"}");
 		}
-		Matcher view = match("Cubes\\('[^']*'\\)/(Private)?Views\\('([^']*)'\\).*", target);
 		if (get && view != null) {
-			String nativeView = target.contains("NativeView")
-					? "\"@odata.type\":\"#ibm.tm1.api.v1.NativeView\",\"SuppressEmptyRows\":true," : "";
-			return json(200, "{" + nativeView + "\"Name\":\"" + view.group(2) + "\"}");
+			String viewKey = view.group(1) + ":" + view.group(2);
+			String viewName = view.group(2);
+			if (deleted.contains("view:" + viewKey)) {
+				return json(404, "{\"error\":{\"code\":\"278\",\"message\":\"no\"}}");
+			}
+			if (target.contains("NativeView")) {
+				return json(200,
+						"{\"@odata.type\":\"#ibm.tm1.api.v1.NativeView\",\"SuppressEmptyRows\":true,\"Name\":\""
+								+ viewName + "\"}");
+			}
+			if (mdxViews.containsKey(viewKey)) {
+				return json(200,
+						ConformanceCodec.json()
+							.writeValueAsString(Map.of("@odata.type", "#ibm.tm1.api.v1.MDXView", "Name", viewName,
+									"MDX", mdxViews.get(viewKey))));
+			}
+			return json(200, "{\"Name\":\"" + viewName + "\"}");
 		}
 		if (get && target.matches("Cubes\\('[^']*'\\)/PrivateViews\\?.*")) {
 			return json(200, "{\"value\":[{\"Name\":\"" + names.get("native") + "\"}]}");
 		}
-		Matcher sandbox = match("Sandboxes\\('([^']*)'\\).*", target);
 		if (get && sandbox != null) {
-			return json(200, "{\"Name\":\"" + sandbox.group(1) + "\",\"IsLoaded\":true}");
+			String sandboxName = sandbox.group(1);
+			if (deleted.contains("sandbox:" + sandboxName)) {
+				return json(404, "{\"error\":{\"code\":\"278\",\"message\":\"no\"}}");
+			}
+			return json(200, "{\"Name\":\"" + sandboxName + "\",\"IsLoaded\":" + !unloaded.contains(sandboxName) + "}");
 		}
 		return ClientResponse.create(HttpStatus.NO_CONTENT).build();
 	}

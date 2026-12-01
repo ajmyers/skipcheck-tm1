@@ -105,6 +105,22 @@
 			"params" : [ "name", "query" ],
 			"args" : [ "${cube}", { "$query" : { "select" : [ "Rules", "CellSecurityDefaultValue", "ViewStorageMinTime" ] } } ],
 			"expect" : { "fields" : { "Rules" : "SKIPCHECK;", "CellSecurityDefaultValue" : "Read", "ViewStorageMinTime" : 10 } }
+		},
+		{
+			"requires" : [ "Navigation Cube/MeasuresDimension" ],
+			"service" : "cubes",
+			"method" : "measuresDimension",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "fields" : { "Name" : "${measures}" } }
+		},
+		{
+			"requires" : [ "Navigation Cube/TimeDimension" ],
+			"service" : "cubes",
+			"method" : "timeDimension",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "fields" : { "Name" : "${dim}" } }
 		}
 	],
 	"finally" : [

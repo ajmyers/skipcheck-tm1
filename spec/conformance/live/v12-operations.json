@@ -77,8 +77,8 @@
 			"service" : "cellsets",
 			"method" : "execute",
 			"params" : [ "mdx", "context", "query" ],
-			"args" : [ "SELECT {[${measure}].[${measure}].[Amount]} ON 0, {[${region}].[${region}].[North]} ON 1 FROM [${cube}]", { "$map" : { "region" : "North" } }, { "$query" : { "select" : [ "ID" ] } } ],
-			"expect" : { "fields" : { } },
+			"args" : [ "SELECT {[${measure}].[${measure}].[Amount]} ON 0, {[${region}].[${region}].[North]} ON 1 FROM [${cube}]", { "$map" : { "region" : "North" } }, { "$query" : { "select" : [ "ID" ], "expand" : { "Axes" : { "select" : [ "Ordinal", "Cardinality" ] } } } } ],
+			"expect" : { "fields" : { "Axes" : [ { "Ordinal" : 0, "Cardinality" : 1 }, { "Ordinal" : 1, "Cardinality" : 1 } ] } },
 			"save" : { "cellset" : "ID" }
 		},
 		{
@@ -99,8 +99,8 @@
 			"service" : "cellsets",
 			"method" : "executeView",
 			"params" : [ "cube", "scope", "view", "context", "query" ],
-			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${view}", { "$map" : { "region" : "North" } }, { "$query" : { "select" : [ "ID" ] } } ],
-			"expect" : { "fields" : { } },
+			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${view}", { "$map" : { "region" : "North" } }, { "$query" : { "select" : [ "ID" ], "expand" : { "Axes" : { "select" : [ "Ordinal", "Cardinality" ] } } } } ],
+			"expect" : { "fields" : { "Axes" : [ { "Ordinal" : 0, "Cardinality" : 1 }, { "Ordinal" : 1, "Cardinality" : 1 } ] } },
 			"save" : { "viewCellset" : "ID" }
 		},
 		{

@@ -55,6 +55,13 @@
 		},
 		{
 			"service" : "chores",
+			"method" : "tasks",
+			"params" : [ "name", "query" ],
+			"args" : [ "${chore}", { "$query" : { "select" : [ "Step", "Parameters" ] } } ],
+			"expect" : { "items" : { "Step" : [ 0, 1 ], "Parameters" : [ [ { "Name" : "pName", "Value" : "first" } ], [ { "Name" : "pName", "Value" : "third" } ] ] } }
+		},
+		{
+			"service" : "chores",
 			"method" : "taskProcess",
 			"params" : [ "name", "step", "query" ],
 			"args" : [ "${chore}", 0, { "$query" : { "select" : [ "Name" ] } } ],
@@ -90,10 +97,24 @@
 		},
 		{
 			"service" : "chores",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${chore}", { "$query" : { "select" : [ "Active" ] } } ],
+			"expect" : { "fields" : { "Active" : true } }
+		},
+		{
+			"service" : "chores",
 			"method" : "update",
 			"params" : [ "name", "patch" ],
 			"args" : [ "${chore}", { "$patch" : "ChorePatch", "json" : { "Active" : false } } ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "chores",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${chore}", { "$query" : { "select" : [ "Active" ] } } ],
+			"expect" : { "fields" : { "Active" : false } }
 		},
 		{
 			"service" : "chores",
@@ -115,6 +136,13 @@
 			"params" : [ "name" ],
 			"args" : [ "${chore}" ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "chores",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${chore}", { "$query" : { } } ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
 		}
 	],
 	"finally" : [

@@ -64,6 +64,9 @@ public class ConformanceLiveRunnerTests
     {
         // The cells' values, by ordinal, as the scenario's updates write them
         var values = new System.Collections.Generic.Dictionary<long, JsonElement>();
+        var unloaded = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+        var deleted = new System.Collections.Generic.HashSet<string>(System.StringComparer.Ordinal);
+        var mdxViews = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.Ordinal);
         // By the update's ordinal, or its tuple's elements (a region, then a month)
         static long Ordinal(JsonElement update)
         {
@@ -95,9 +98,44 @@ public class ConformanceLiveRunnerTests
                 {
                     return FakeTm1.Json(new { error = new { code = "278", message = "no" } }, HttpStatusCode.NotFound);
                 }
-                if (method == "POST" && Regex.IsMatch(target, @"^(Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)/(Private)?Views)$"))
+                Match m;
+                if (method == "POST" && (m = Regex.Match(target, @"^(?:Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)/((?:Private)?Views))$")).Success)
                 {
-                    return FakeTm1.Json(new { Name = r.Json.GetProperty("Name").GetString() }, HttpStatusCode.Created);
+                    var createdName = r.Json.GetProperty("Name").GetString()!;
+                    if (r.Json.TryGetProperty("MDX", out var createdMdx) && m.Groups[1].Success)
+                    {
+                        mdxViews[m.Groups[1].Value + ":" + createdName] = createdMdx.GetString()!;
+                    }
+                    return FakeTm1.Json(new { Name = createdName }, HttpStatusCode.Created);
+                }
+                if (method == "POST" && (m = Regex.Match(target, @"^Sandboxes\('([^']*)'\)/tm1\.Unload$")).Success)
+                {
+                    unloaded.Add(m.Groups[1].Value);
+                    return null;
+                }
+                if (method == "POST" && (m = Regex.Match(target, @"^Sandboxes\('([^']*)'\)/tm1\.Load$")).Success)
+                {
+                    unloaded.Remove(m.Groups[1].Value);
+                    return null;
+                }
+                if (
+                    method == "PATCH"
+                    && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)$")).Success
+                    && r.Json.TryGetProperty("MDX", out var patchedMdx)
+                )
+                {
+                    mdxViews[m.Groups[1].Value + ":" + m.Groups[2].Value] = patchedMdx.GetString()!;
+                    return null;
+                }
+                if (method == "DELETE" && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)$")).Success)
+                {
+                    deleted.Add("view:" + m.Groups[1].Value + ":" + m.Groups[2].Value);
+                    return null;
+                }
+                if (method == "DELETE" && (m = Regex.Match(target, @"^Sandboxes\('([^']*)'\)$")).Success)
+                {
+                    deleted.Add("sandbox:" + m.Groups[1].Value);
+                    return null;
                 }
                 if (method == "POST" && target.Split('?')[0] == "ExecuteMDX")
                 {
@@ -126,7 +164,6 @@ public class ConformanceLiveRunnerTests
                 {
                     return new { ID = "cs2" };
                 }
-                Match m;
                 if (method == "GET" && (m = Regex.Match(target, @"^Cellsets\('cs1'\)/tm1\.GetPartition\(Begin=(\d+),End=(\d+)\)")).Success)
                 {
                     return FakeTm1.Collection(
@@ -140,16 +177,33 @@ public class ConformanceLiveRunnerTests
                 {
                     return new { Name = m.Groups[1].Value };
                 }
-                if (method == "GET" && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)")).Success)
+                if (method == "GET" && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)")).Success)
                 {
-                    return target.Contains("NativeView", System.StringComparison.Ordinal)
-                        ? new System.Collections.Generic.Dictionary<string, object?>
+                    var viewKey = m.Groups[1].Value + ":" + m.Groups[2].Value;
+                    var viewName = m.Groups[2].Value;
+                    if (deleted.Contains("view:" + viewKey))
+                    {
+                        return FakeTm1.Json(new { error = new { code = "278", message = "no" } }, HttpStatusCode.NotFound);
+                    }
+                    if (target.Contains("NativeView", System.StringComparison.Ordinal))
+                    {
+                        return new System.Collections.Generic.Dictionary<string, object?>
                         {
                             ["@odata.type"] = "#ibm.tm1.api.v1.NativeView",
                             ["SuppressEmptyRows"] = true,
-                            ["Name"] = m.Groups[2].Value,
-                        }
-                        : new System.Collections.Generic.Dictionary<string, object?> { ["Name"] = m.Groups[2].Value };
+                            ["Name"] = viewName,
+                        };
+                    }
+                    if (mdxViews.TryGetValue(viewKey, out var viewMdx))
+                    {
+                        return new System.Collections.Generic.Dictionary<string, object?>
+                        {
+                            ["@odata.type"] = "#ibm.tm1.api.v1.MDXView",
+                            ["Name"] = viewName,
+                            ["MDX"] = viewMdx,
+                        };
+                    }
+                    return new System.Collections.Generic.Dictionary<string, object?> { ["Name"] = viewName };
                 }
                 if (method == "GET" && Regex.IsMatch(target, @"^Cubes\('[^']*'\)/PrivateViews\?"))
                 {
@@ -157,7 +211,12 @@ public class ConformanceLiveRunnerTests
                 }
                 if (method == "GET" && (m = Regex.Match(target, @"^Sandboxes\('([^']*)'\)")).Success)
                 {
-                    return new { Name = m.Groups[1].Value, IsLoaded = true };
+                    var sandboxName = m.Groups[1].Value;
+                    if (deleted.Contains("sandbox:" + sandboxName))
+                    {
+                        return FakeTm1.Json(new { error = new { code = "278", message = "no" } }, HttpStatusCode.NotFound);
+                    }
+                    return new { Name = sandboxName, IsLoaded = !unloaded.Contains(sandboxName) };
                 }
                 return null;
             },
@@ -434,13 +493,22 @@ public class ConformanceLiveRunnerTests
     )
     {
         var answers = new System.Collections.Generic.Queue<System.Net.Http.HttpResponseMessage>();
+        var effective = new System.Collections.Generic.Dictionary<string, string>(names);
         foreach (var s in scenario["steps"]!.AsArray().Where(Sends))
         {
             if (IsDebugFinish(s))
             {
                 answers.Enqueue(JsonReply("{\"value\":[]}"));
             }
-            answers.Enqueue(Expected(s!, Saving(s!, ConformanceLive.Substitute(s!["expect"], names)!.AsObject())));
+            var saved = Saving(s!, ConformanceLive.Substitute(s!["expect"], effective)!.AsObject());
+            answers.Enqueue(Expected(s!, saved));
+            if (s!["save"] is JsonObject save)
+            {
+                foreach (var (name, field) in save)
+                {
+                    effective[name] = saved["fields"]![field!.GetValue<string>()]!.ToString();
+                }
+            }
         }
         foreach (var s in scenario["finally"]?.AsArray() ?? [])
         {

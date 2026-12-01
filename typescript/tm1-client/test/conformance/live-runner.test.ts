@@ -32,6 +32,9 @@ function dataFake(names: Record<string, string>): FakeTm1 {
   const tm1 = new FakeTm1();
   // The cells' values, by ordinal, as the scenario's updates write them
   const values = new Map<number, unknown>();
+  const unloaded = new Set<string>();
+  const deleted = new Set<string>();
+  const mdxViews = new Map<string, string>();
   const cells = (begin: number, end: number) =>
     Array.from({ length: end - begin + 1 }, (_, i) => ({ Ordinal: begin + i, Value: values.has(begin + i) ? values.get(begin + i) : begin + i }));
   // By the update's ordinal, or its tuple's elements (a region, then a month)
@@ -47,8 +50,30 @@ function dataFake(names: Record<string, string>): FakeTm1 {
     if (target.includes(`('${names["missing"]}')`) || (method === "POST" && target.startsWith("ExecuteRelationalDrillthrough"))) {
       return FakeTm1.reply(404, { error: { code: "278", message: "no" } }, { "content-type": "application/json" });
     }
-    if (method === "POST" && /^(Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)\/(Private)?Views)$/.test(target))
+    if (method === "POST" && (m = /^(?:Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)\/((?:Private)?Views))$/.exec(target))) {
+      if (typeof body.MDX === "string" && m[1]) mdxViews.set(`${m[1]}:${String(body.Name)}`, body.MDX);
       return FakeTm1.reply(201, { Name: body.Name }, { "content-type": "application/json" });
+    }
+    if (method === "POST" && (m = /^Sandboxes\('([^']*)'\)\/tm1\.Unload$/.exec(target))) {
+      unloaded.add(m[1]!);
+      return FakeTm1.reply(204);
+    }
+    if (method === "POST" && (m = /^Sandboxes\('([^']*)'\)\/tm1\.Load$/.exec(target))) {
+      unloaded.delete(m[1]!);
+      return FakeTm1.reply(204);
+    }
+    if (method === "PATCH" && (m = /^Cubes\('[^']*'\)\/((?:Private)?Views)\('([^']*)'\)$/.exec(target)) && typeof body.MDX === "string") {
+      mdxViews.set(`${m[1]}:${m[2]}`, body.MDX);
+      return FakeTm1.reply(204);
+    }
+    if (method === "DELETE" && (m = /^Cubes\('[^']*'\)\/((?:Private)?Views)\('([^']*)'\)$/.exec(target))) {
+      deleted.add(`view:${m[1]}:${m[2]}`);
+      return FakeTm1.reply(204);
+    }
+    if (method === "DELETE" && (m = /^Sandboxes\('([^']*)'\)$/.exec(target))) {
+      deleted.add(`sandbox:${m[1]}`);
+      return FakeTm1.reply(204);
+    }
     if (method === "POST" && target.split("?")[0] === "ExecuteMDX") {
       if (String(body.MDX).includes("SELEKT")) return FakeTm1.reply(400, { error: { code: "501", message: "syntax" } }, { "content-type": "application/json" });
       const top = Number(/\$top%3D(\d+)/.exec(target)?.[1] ?? 0);
@@ -70,11 +95,20 @@ function dataFake(names: Record<string, string>): FakeTm1 {
     if (method === "GET" && (m = /^Cellsets\('cs1'\)\/tm1\.GetPartition\(Begin=(\d+),End=(\d+)\)/.exec(target)))
       return FakeTm1.collection(...cells(Number(m[1]), Number(m[2])));
     if (method === "GET" && (m = /^Cubes\('([^']*)'\)\/[A-Za-z]+\('[^']*'\)\/Cube/.exec(target))) return { Name: m[1] };
-    if (method === "GET" && (m = /^Cubes\('[^']*'\)\/(Private)?Views\('([^']*)'\)/.exec(target))) {
-      return target.includes("NativeView") ? { "@odata.type": "#ibm.tm1.api.v1.NativeView", SuppressEmptyRows: true, Name: m[2] } : { Name: m[2] };
+    if (method === "GET" && (m = /^Cubes\('[^']*'\)\/((?:Private)?Views)\('([^']*)'\)/.exec(target))) {
+      const viewKey = `${m[1]}:${m[2]}`;
+      const viewName = m[2]!;
+      if (deleted.has(`view:${viewKey}`)) return FakeTm1.reply(404, { error: { code: "278", message: "no" } }, { "content-type": "application/json" });
+      if (target.includes("NativeView")) return { "@odata.type": "#ibm.tm1.api.v1.NativeView", SuppressEmptyRows: true, Name: viewName };
+      if (mdxViews.has(viewKey)) return { "@odata.type": "#ibm.tm1.api.v1.MDXView", Name: viewName, MDX: mdxViews.get(viewKey) };
+      return { Name: viewName };
     }
     if (method === "GET" && /^Cubes\('[^']*'\)\/PrivateViews\?/.test(target)) return FakeTm1.collection({ Name: names["native"] });
-    if (method === "GET" && (m = /^Sandboxes\('([^']*)'\)/.exec(target))) return { Name: m[1], IsLoaded: true };
+    if (method === "GET" && (m = /^Sandboxes\('([^']*)'\)/.exec(target))) {
+      const sandboxName = m[1]!;
+      if (deleted.has(`sandbox:${sandboxName}`)) return FakeTm1.reply(404, { error: { code: "278", message: "no" } }, { "content-type": "application/json" });
+      return { Name: sandboxName, IsLoaded: !unloaded.has(sandboxName) };
+    }
     return null;
   };
   return tm1;
@@ -316,9 +350,14 @@ describe("the live conformance runner", () => {
   function answeringAsExpected(s: live.Scenario, names: Record<string, string>, schema?: string, productVersion?: string): FakeTm1 {
     const json = { "content-type": "application/json" };
     const answers: unknown[] = [];
+    const effective = { ...names };
     for (const step of s.steps.filter(sends)) {
       if (isDebugFinish(step)) answers.push(FakeTm1.reply(200, { value: [] }, json));
-      answers.push(expected(step, saving(step, live.substitute(step.expect, names))));
+      const saved = saving(step, live.substitute(step.expect, effective));
+      answers.push(expected(step, saved));
+      if (step.save) {
+        for (const [name, field] of Object.entries(step.save)) effective[name] = String(saved.fields[field]);
+      }
     }
     for (const step of s.finally ?? []) {
       if (isDebugFinish(step)) {
