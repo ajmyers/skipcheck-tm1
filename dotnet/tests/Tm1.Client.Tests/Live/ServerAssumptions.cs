@@ -49,6 +49,11 @@ internal static class ServerAssumptions
     /// passes it by.</summary>
     public static string? OwnSnapshot(Tm1Capabilities capabilities)
     {
+        // The server's text goes into a file name: only a version number, never a path
+        if (capabilities.SchemaVersion is not { } schema || !Regex.IsMatch(schema, "^[0-9]+(\\.[0-9]+)*$"))
+        {
+            return null;
+        }
         var path = Path.Combine(Repo.Root, "java", "tm1-client", "src", "model", "metadata", $"tm1-schema-{capabilities.SchemaVersion}.xml");
         return File.Exists(path) ? File.ReadAllText(path) : null;
     }
