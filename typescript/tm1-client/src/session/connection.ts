@@ -13,7 +13,16 @@ import {
 import { parseJson } from "../json.js";
 import { Tm1SupportFacts } from "../generated/support.js";
 import { Tm1Request } from "../request.js";
-import { Tm1Capabilities, type Tm1Dialect, Tm1Version } from "../version/index.js";
+import {
+  Tm1Capabilities,
+  type Tm1Dialect,
+  Tm1Support,
+  type Tm1SupportMode,
+  Tm1SupportModes,
+  type Tm1SupportOutcome,
+  Tm1SupportWarning,
+  Tm1Version,
+} from "../version/index.js";
 import type { Tm1Timeouts } from "./timeouts.js";
 import type { Tm1HttpResponse, Tm1Transport } from "./transport.js";
 
@@ -75,6 +84,24 @@ class Attempt {
     this.login.catch(() => undefined);
     return this;
   }
+}
+
+/** How a view of a session holds calls to what its server's version does: the mode, and who hears
+ * the warnings. @internal */
+export interface SupportPolicy {
+  /** The mode. */
+  readonly mode: Tm1SupportMode;
+  /** The caller's listener, or undefined for no one. */
+  readonly listener: ((warning: Tm1SupportWarning) => void) | undefined;
+}
+
+/** `WARN`, heard by no one. @internal */
+export const DEFAULT_SUPPORT: SupportPolicy = { mode: "WARN", listener: undefined };
+
+function isOn(value: unknown): boolean {
+  if (value === null || value === undefined || typeof value === "boolean") return value === true;
+  if (typeof value === "number") return value !== 0;
+  return typeof value !== "string" || value !== "";
 }
 
 /** Capabilities read from `$metadata`, once per server and version, shared by the sessions built
@@ -504,6 +531,74 @@ export class Connection {
       }),
       signal,
     );
+  }
+
+  /** Each server setting a conditional feature depends on, read once per session: on, off, or null
+   * if it couldn't be read. */
+  private readonly settings = new Map<string, Promise<boolean | null>>();
+
+  /** Checks calls to features against what the server's version does with them, as the policy's
+   * mode says, as the Java client's `Connection.checkSupport`: rejects with the
+   * `Tm1UnsupportedOperationException` of the first feature it refuses, or gives the warnings for the
+   * call, which the listener has heard, each once. Unlike Java's, it logs nothing: the TypeScript
+   * client never does (see the architecture test), so the listener is the only way to hear a
+   * warning. A conditional feature's setting is read the first time it's needed. A session that doesn't
+   * check capabilities doesn't read `$metadata` for this either: the facts alone answer. Nothing calls
+   * this before a request yet: requests don't carry their features (#494). */
+  async checkSupport(features: readonly string[], policy: SupportPolicy, signal?: AbortSignal): Promise<Tm1SupportWarning[]> {
+    if (features.length === 0) return [];
+    // A session that doesn't check $metadata doesn't read it for this either: the facts alone answer
+    const capabilities = this.checkCapabilities ? await this.capabilities(signal) : undefined;
+    const version = capabilities !== undefined ? (capabilities.productVersion ?? null) : await this.versionOf(signal);
+    const checked: { support: Tm1Support; outcome: Tm1SupportOutcome }[] = [];
+    for (const feature of features) {
+      const support = capabilities !== undefined ? capabilities.status(feature) : Tm1Support.of(feature, version, Tm1SupportFacts.ALL);
+      const condition = support.fact?.condition ?? null;
+      let setting: boolean | null = null;
+      if (support.status === "CONDITIONAL" && condition !== null && policy.mode !== "OFF") {
+        setting = await this.wait(this.setting(condition), signal);
+      }
+      checked.push({ support, outcome: Tm1SupportModes.outcome(policy.mode, support, setting) });
+    }
+    const refused = checked.find((c) => c.outcome === "REFUSE");
+    if (refused) throw Tm1SupportWarning.of(refused.support, version).refusal();
+    const warnings = checked.filter((c) => c.outcome === "WARN").map((c) => Tm1SupportWarning.of(c.support, version));
+    for (const warning of warnings) {
+      try {
+        policy.listener?.(warning);
+      } catch {
+        // The caller's listener can't fail the call: the warning is about the call, and the client
+        // logs nothing, so there's nowhere else to report it
+      }
+    }
+    return warnings;
+  }
+
+  /** Whether a server setting is on, read from `ActiveConfiguration` once per session, with
+   * concurrent callers sharing the read: null if it couldn't be read, which isn't tried again. A
+   * setting is off when it's unset (TM1 answers 204), null, false, 0 or empty, and on otherwise: TM1
+   * 12's `Administration/LegacyTransactionLog` is a duration, such as `PT1H`. */
+  setting(path: string): Promise<boolean | null> {
+    let read = this.settings.get(path);
+    if (read === undefined) {
+      read = this.readSetting(path);
+      this.settings.set(path, read);
+    }
+    return read;
+  }
+
+  private async readSetting(path: string): Promise<boolean | null> {
+    await Promise.resolve();
+    const url = this.root + "ActiveConfiguration/" + path;
+    try {
+      const reply = this.check("GET", url, await this.send("GET", url, undefined, undefined, {}, JSON_ACCEPT, undefined, undefined));
+      if (reply.status === 204 || reply.body.length === 0) return false;
+      const doc = JSON.parse(textOf(reply.body)) as unknown;
+      const value = doc !== null && typeof doc === "object" && !Array.isArray(doc) && "value" in doc ? (doc as Record<string, unknown>)["value"] : doc;
+      return isOn(value);
+    } catch {
+      return null;
+    }
   }
 
   /** The reply, or the exception for its error status. */
