@@ -60,6 +60,19 @@ class PropertyNameOracleTest {
 	}
 
 	@Test
+	void putsTheNameInAnExpandWhereThePathSaysSo() throws Exception {
+		String at = "AuditLogEntries?$top=1&$select=ID&$expand=AuditDetails($select=" + PropertyNameOracle.NAME + ")";
+		try (FakeTm1 tm1 = new FakeTm1(
+				t -> t.equals("AuditLogEntries?$top=1&$select=ID&$expand=AuditDetails($select=ID)")
+						|| t.equals("AuditLogEntries?$top=1&$select=ID&$expand=AuditDetails($select=Extra)")
+								? FakeTm1.Reply.ok("{}") : FakeTm1.Reply.refused())) {
+			PropertyNameOracle oracle = new PropertyNameOracle(new ProbeClient(tm1.url(), "Basic x"), 1);
+			assertThat(oracle.checks(at, "ID")).isTrue();
+			assertThat(oracle.accepted(at, List.of("ID", "Extra", "Bogus"))).containsExactly("Extra", "ID");
+		}
+	}
+
+	@Test
 	void respectsCustomBatchSize() throws Exception {
 		try (FakeTm1 tm1 = new FakeTm1(PropertyNameOracleTest::process)) {
 			PropertyNameOracle oracle = new PropertyNameOracle(new ProbeClient(tm1.url(), "Basic x"), 2, 2);

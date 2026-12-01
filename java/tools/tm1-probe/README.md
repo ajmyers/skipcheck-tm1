@@ -65,6 +65,16 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
    hierarchy and subsets; a cube with rules and both kinds of view; processes with an ASCII and a
    view data source; a chore with a task; a group, a user, attributes, a sandbox, an annotation, a
    cellset. They're deleted afterwards.
+
+   Then what the walk can't reach through `$metadata`'s navigations: a process paused in a debug
+   context, with a breakpoint of each kind (each with its own `ID`: two without one conflict), and
+   a cube whose cells drill through to a cube view and to a relational source (never run: that
+   needs an ODBC source). TM1 doesn't list a debug context, so the probe starts from it. The
+   context holds its process locked until the probe deletes its breakpoints and continues it, once
+   the names are probed: closing the session doesn't release it, and a later change of the process
+   waits until TM1 restarts. The contexts start only once every server's fixtures are made. One
+   that won't end is logged, the report is still written, and its process is left out of the
+   cleanup rather than waited on. `TM1_PROBE_ONLY=writes` starts none. Where TM1 refuses one of these, it's logged and its types go unchecked.
 3. **Paths.** From the entity sets and singletons, breadth first through the navigation properties
    `$metadata` declares, in name order, a path to each entity type. Through a collection it picks a
    fixture first, then any object but a control object.
@@ -73,6 +83,24 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
    declared or not. So every candidate goes in a `$select` of its own at each type's path, a
    thousand to a `$batch`. What TM1 accepts that the type doesn't declare is undeclared. A path
    counts only if TM1 accepts a declared name there and refuses one no type has.
+
+   **Subtypes.** The walk follows declared navigation types, so it reaches `ProcessReference` only
+   as an `Entry`. A cast (`…/ibm.tm1.api.v1.ProcessReference`) is answered 501, but an entity's
+   own path is checked against the entity's type (`Contents('…')/Contents('x.process')` refuses
+   `URL` as not a property of `ProcessReference`). So once the walk is done, it goes on from an
+   entity of each subtype the fixtures hold (a content of each kind, a breakpoint of each kind, a
+   drillthrough of each kind) and the debug context, for the types it didn't find: what it found
+   first stays as it was. A subtype's undeclared names are those its base types don't have too.
+   TM1 12 (12.6.0) accepts any name at a content's path, so its references aren't checked there,
+   and its engine refuses a debug context ("TI debugging is disabled in tm1s.cfg"), so neither are
+   its breakpoints' subtypes and variables.
+
+   **In a `$expand`.** A type the walk found no checked path to is then tried in a `$expand` from a
+   collection that holds it, where TM1 checks the names too:
+   `AuditLogEntries?$top=1&$select=ID&$expand=AuditDetails($select=…)` checks `AuditDetail`, as a
+   log entry can't be addressed (`AuditLogEntries(1)` is 501), even with the audit log off. TM1
+   answers `Rowsets?$expand=Rows($select=…)` for any name: `RowsetRow`, an open type, is
+   unverifiable.
 5. **Values.** Each undeclared property is read from an entity, for the kind of JSON value it
    holds. One that's a navigation (TM1 sends its `@odata.navigationLink`), and one it sent
    nothing for, is followed from the entity: a `$select` of a name no type has at its path makes
@@ -148,11 +176,12 @@ A case in [`write-cases.json`](src/main/resources/io/skipcheck/tm1/probe/write-c
 | `binary` | the binary's SHA-256, and how many candidates were tried |
 | `undeclared` | per entity type, the properties TM1 accepts that `$metadata` doesn't declare, each with the kind of value read (`string`, `number`, `boolean`, `array`, `object`, `null`, `navigation`, or `unread`). `null` says only that the fixture's value was null. A navigation the probe followed also has the entity type it leads to (`type`, a simple name), whether that's a `collection`, and whether TM1 sends its value in a `$expand` (`expand`). Since `probeVersion` 3. |
 | `declaredRefused` | per entity type, declared properties TM1 refused: `$metadata` declares more than the server has |
-| `unverifiable` | types TM1 doesn't check names for, such as `View` (any type with subtypes, in any form, casts included) and `Annotation`: undeclared properties there are invisible to this probe |
+| `unverifiable` | types TM1 doesn't check names for, such as `View` (in any form, casts and `$expand` included), `Annotation` and `RowsetRow`: undeclared properties there are invisible to this probe. Not subtypes: they're under `subtypes` |
 | `writes` | per case: `postRead`, `minimal`, `required`, and per property `post`, `patch` and `patchNull`, then `rename`. An outcome is `applied` (read back as sent), `ignored` (2xx, read back as the default), `transformed` (2xx, read back as neither: `UniqueName` follows the name, line ends are normalised), `rejected` (with `status` and TM1's error `code`), `accepted` (2xx, nothing to read back), or `untested` (no value to send). A case's `secrets` (`"Password": ["one", "two"]`) are properties TM1 never reads back: a create with the first and a PATCH to the second are `applied`, `verifiedBy` `signIn`, when the user then signs in with it and not with the other. A `transformed` write is logged with what was sent and what was read back, and a refused one with what was sent and TM1's message, for a person to judge: whether TM1 refused the write or the probe sent a value it shouldn't have. The file keeps outcomes, statuses and codes only |
 | `writes` → `navigations` | per case, every navigation of its type (declared, and undeclared ones followed) in a create (`post`) and a PATCH (`patch`), each `bind` (to the fixture `write-cases.json`'s `targets` names for the navigation's type, added to what the case's base binds) and `nested` (an entity made from its type's case, under a fresh name, or the case `nest` names; deleted after). Read back with `GET …/Navigation`: `applied`, `appends`, `replaces`, `ignored`, `transformed`, `mixed`, `rejected`, `unread` (TM1 took it but won't list the navigation), or `untested` (no target or case to send). |
 | `collections` | per collection case, what a PATCH of it does: `replaces`, `appends`, `reorders`, `ignored`, `rejected` or `mixed`; `untested` when it names `{user}` and `ActiveUser` gives no name |
-| `unreached` | types the walk found no path to. It follows declared navigation types, so a subtype (`NativeView`, `ProcessReference`) is reached only as its base type and is listed here. So are types nothing on the server holds (`GitPlan` without Git). |
+| `unreached` | types the probe found no path to: nothing on the server holds them (`GitPlan` without Git). Not subtypes: they're under `subtypes` |
+| `subtypes` | every entity type with a base type (`ProcessReference`: `{"base": "Entry", "checked": true}`), and whether its names were checked, at an entity of it. One that wasn't is a subtype TM1 doesn't check (`NativeView`, as `View`), or one nothing on the server holds (`GitPushPlan`). Since `probeVersion` 4 |
 
 Everything is sorted and nothing depends on when or where it ran: probing the same server twice
 writes the same file. The writes keep outcomes, statuses and error codes only, never TM1's
@@ -167,12 +196,13 @@ messages or the values read, which can hold the names of objects the run made.
 
 - **Properties inside complex values.** `$select=DataSource/x` isn't checked; TM1 answers 200
   for any name.
-- **Types TM1 doesn't check** (`unverifiable`) and **subtypes' own properties.**
+- **Types TM1 doesn't check** (`unverifiable`), and subtypes not `checked`.
+- **Git plans.** `GitPlans` answers only once the server has a Git repository (`GitInit`). TM1
+  takes a local bare repository (`file:///…`) as its remote, so no Git server is needed, but
+  making one needs the server's file system, which the probe reaches only through REST, and a
+  `GitPullPlan` needs a branch pushed first.
 - **Names the binary doesn't hold** in a form the tokenizer reads, such as compressed or
   computed ones. Names an earlier probe found are tried again whatever the binary holds.
-
-Improvements, such as reaching those types and reporting subtypes apart from types with no path,
-are [#313](https://github.com/ajmyers/skipcheck-tm1/issues/313).
 
 ## Developing it
 
