@@ -11,14 +11,18 @@ export default defineConfig({
   test: {
     // With TEST_RESULTS set (./gradlew checkTypescript sets it), a JUnit report too, for
     // scripts/test-summary.py. Naming reporters turns off the ones vitest picks itself, so its own
-    // choice is spelled out: default, and in GitHub Actions the one that annotates a pull request
-    reporters: process.env.TEST_RESULTS
-      ? [
-          "default",
-          ...(process.env.GITHUB_ACTIONS === "true" ? ["github-actions"] : []),
-          ["junit", { outputFile: `${process.env.TEST_RESULTS}/tm1-testcontainers.xml` }],
-        ]
-      : undefined,
+    // choice is spelled out: default, and in GitHub Actions the one that annotates a pull request.
+    // Without it the key is left out, not set to undefined: vitest reads reporters: undefined as no
+    // reporters at all, and a failing run then printed nothing (#456)
+    ...(process.env.TEST_RESULTS
+      ? {
+          reporters: [
+            "default",
+            ...(process.env.GITHUB_ACTIONS === "true" ? ["github-actions"] : []),
+            ["junit", { outputFile: `${process.env.TEST_RESULTS}/tm1-testcontainers.xml` }],
+          ],
+        }
+      : {}),
     include: ["test/**/*.test.ts"],
     // One test file at a time: with their sources set, the container tests of different files would
     // start Cognos, PAW and several TM1 servers at once, and one of them wants nothing run beside it
