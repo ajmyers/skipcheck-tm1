@@ -360,7 +360,7 @@ One image runs either piece of a TM1 deployment, chosen by the command:
 
 | Command | Runs | Healthy when |
 |---------|------|--------------|
-| `start` (default) | One TM1 server. Also an embedded Admin Server, unless `TM1_ADMIN_HOST` points at a separate one. | `GET /api/v1/$metadata` on 8010 returns 200 (no login needed) |
+| `start` (default) | One TM1 server. Also an embedded Admin Server, unless `TM1_ADMIN_HOST` points at a separate one. | `GET /api/v1/$metadata` on 8010 returns 200 (no login needed; the check sends its session cookie back, so it keeps one TM1 session rather than opening one per run) |
 | `admin` | Only the Admin Server, on ports 5895/5898 (REST) and 5495/5498 (legacy clients) | `GET /api/v1/Servers` on 5895 returns 200 |
 | `install [SOURCE]` | Installs TM1 from a bundle and exits ([above](#getting-tm1-into-the-container)) | – |
 
