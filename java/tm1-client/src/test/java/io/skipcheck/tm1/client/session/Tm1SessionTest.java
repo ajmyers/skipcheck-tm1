@@ -203,7 +203,8 @@ class Tm1SessionTest {
 	/**
 	 * A next link names a page to read: it's followed with a GET, with no body, whatever
 	 * the request was. Sending the original POST to it would run the action again, or be
-	 * refused. The request's own headers go with it.
+	 * refused. The request's own headers and timeout go with it, but those about a body
+	 * and the conditions on the first request's resource.
 	 */
 	@Test
 	void followsANextLinkWithAGetWithoutTheBody() {
@@ -213,7 +214,10 @@ class Tm1SessionTest {
 				r -> Mono.just(FakeTm1.json(200, "{\"value\":[{\"Name\":\"b\"}]}")));
 		Tm1Request<JsonNode> check = Tm1Request
 			.postList(ODataPath.of("Cubes").key("Sales").action("tm1.CheckFeeders"), Map.of(), JsonNode.class)
-			.withHeader("X-Trace", "t1");
+			.withHeader("X-Trace", "t1")
+			.withHeader("If-Match", "*")
+			.withHeader("Content-Type", "application/json")
+			.withTimeout(Duration.ofSeconds(10));
 
 		StepVerifier.create(tm1.session().stream(check).map(d -> d.get("Name").asString()))
 			.expectNext("a", "b")
@@ -223,7 +227,9 @@ class Tm1SessionTest {
 		ClientRequest next = tm1.requests("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2").get(0);
 		assertThat(FakeTm1.bodyText(next)).isEmpty();
 		assertThat(next.headers().getContentType()).isNull();
+		assertThat(next.headers().getFirst("If-Match")).isNull();
 		assertThat(next.headers().getFirst("X-Trace")).isEqualTo("t1");
+		assertThat(FakeTm1.responseTimeout(next)).isEqualTo(Duration.ofSeconds(10));
 	}
 
 	@Test

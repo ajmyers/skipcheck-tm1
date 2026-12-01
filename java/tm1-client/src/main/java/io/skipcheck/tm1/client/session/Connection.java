@@ -737,14 +737,26 @@ final class Connection {
 	}
 
 	/**
+	 * The headers of a request that a collection's next page leaves off, in lower case:
+	 * those about a body, which the page's GET doesn't have, and the conditions on the
+	 * first request's resource (RFC 9110 §13.1), which aren't about the page. Every
+	 * client leaves off the same ones.
+	 */
+	private static final Set<String> NOT_ON_A_NEXT_PAGE = Set.of("content-type", "content-length", "if-match",
+			"if-none-match", "if-modified-since", "if-unmodified-since", "if-range");
+
+	/**
 	 * What follows a page's next link: a GET with no body, whatever the first request
-	 * was, with its headers and timeout. The link names a page to read; sending an
-	 * action's POST to it would run the action again, or be refused (#414).
+	 * was, with its timeout and its headers but those in {@link #NOT_ON_A_NEXT_PAGE}. The
+	 * link names a page to read; sending an action's POST to it would run the action
+	 * again, or be refused (#414).
 	 */
 	private static <T> Tm1Request<T> nextPage(Tm1Request<T> request) {
 		Tm1Request<T> next = Tm1Request.list(request.path(), ODataQuery.none(), request.type());
 		for (Map.Entry<String, String> header : request.headers().entrySet()) {
-			next = next.withHeader(header.getKey(), header.getValue());
+			if (!NOT_ON_A_NEXT_PAGE.contains(header.getKey().toLowerCase(Locale.ROOT))) {
+				next = next.withHeader(header.getKey(), header.getValue());
+			}
 		}
 		return request.timeout().map(next::withTimeout).orElse(next);
 	}

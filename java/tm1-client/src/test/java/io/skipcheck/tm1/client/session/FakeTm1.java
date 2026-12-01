@@ -2,8 +2,10 @@
 
 package io.skipcheck.tm1.client.session;
 
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +38,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClientRequest;
 
 /**
  * A stand-in for TM1 behind WebClient, for unit tests of the session: answers requests by
@@ -145,69 +148,7 @@ final class FakeTm1 implements ExchangeFunction {
 
 	/** Captures the request's body as UTF-8 text. */
 	static String bodyText(ClientRequest request) {
-		AtomicReference<String> captured = new AtomicReference<>("");
-		AbstractClientHttpRequest sink = new AbstractClientHttpRequest() {
-			@Override
-			public HttpMethod getMethod() {
-				return request.method();
-			}
-
-			@Override
-			public URI getURI() {
-				return request.url();
-			}
-
-			@Override
-			public DataBufferFactory bufferFactory() {
-				return DefaultDataBufferFactory.sharedInstance;
-			}
-
-			@Override
-			@SuppressWarnings("TypeParameterUnusedInFormals")
-			public <T> T getNativeRequest() {
-				throw new UnsupportedOperationException();
-			}
-
-			@Override
-			protected void applyHeaders() {
-			}
-
-			@Override
-			protected void applyCookies() {
-			}
-
-			@Override
-			protected HttpHeaders initReadOnlyHeaders() {
-				return HttpHeaders.readOnlyHttpHeaders(new HttpHeaders());
-			}
-
-			@Override
-			public MultiValueMap<String, HttpCookie> getCookies() {
-				return new LinkedMultiValueMap<>();
-			}
-
-			@Override
-			public Mono<Void> writeWith(Publisher<? extends DataBuffer> body) {
-				return DataBufferUtils.join(Flux.from(body)).doOnNext(buffer -> {
-					try {
-						captured.set(buffer.toString(StandardCharsets.UTF_8));
-					}
-					finally {
-						DataBufferUtils.release(buffer);
-					}
-				}).then();
-			}
-
-			@Override
-			public Mono<Void> writeAndFlushWith(Publisher<? extends Publisher<? extends DataBuffer>> body) {
-				return writeWith(Flux.from(body).flatMap(Flux::from));
-			}
-
-			@Override
-			public Mono<Void> setComplete() {
-				return Mono.empty();
-			}
-		};
+		Sink sink = new Sink(request, null);
 		BodyInserter.Context context = new BodyInserter.Context() {
 			@Override
 			public List<HttpMessageWriter<?>> messageWriters() {
@@ -225,7 +166,105 @@ final class FakeTm1 implements ExchangeFunction {
 			}
 		};
 		request.body().insert(sink, context).block();
-		return captured.get();
+		return sink.captured.get();
+	}
+
+	/**
+	 * The response timeout the session set on the request (Reactor Netty's, which the
+	 * fake's requests never reach), or null if it set none.
+	 */
+	static Duration responseTimeout(ClientRequest request) {
+		AtomicReference<Duration> set = new AtomicReference<>();
+		Object netty = Proxy.newProxyInstance(HttpClientRequest.class.getClassLoader(),
+				new Class<?>[] { HttpClientRequest.class }, (proxy, method, args) -> {
+					if (method.getName().equals("responseTimeout")) {
+						set.set((Duration) args[0]);
+						return proxy;
+					}
+					throw new UnsupportedOperationException(method.getName());
+				});
+		request.httpRequest().accept(new Sink(request, netty));
+		return set.get();
+	}
+
+	/** A request on no connection, that keeps the body written to it. */
+	private static final class Sink extends AbstractClientHttpRequest {
+
+		private final ClientRequest request;
+
+		private final Object nativeRequest;
+
+		final AtomicReference<String> captured = new AtomicReference<>("");
+
+		Sink(ClientRequest request, Object nativeRequest) {
+			this.request = request;
+			this.nativeRequest = nativeRequest;
+		}
+
+		@Override
+		public HttpMethod getMethod() {
+			return request.method();
+		}
+
+		@Override
+		public URI getURI() {
+			return request.url();
+		}
+
+		@Override
+		public DataBufferFactory bufferFactory() {
+			return DefaultDataBufferFactory.sharedInstance;
+		}
+
+		@Override
+		@SuppressWarnings({ "TypeParameterUnusedInFormals", "unchecked" })
+		public <T> T getNativeRequest() {
+			if (nativeRequest == null) {
+				throw new UnsupportedOperationException();
+			}
+			return (T) nativeRequest;
+		}
+
+		@Override
+		protected void applyHeaders() {
+		}
+
+		@Override
+		protected void applyCookies() {
+		}
+
+		@Override
+		protected HttpHeaders initReadOnlyHeaders() {
+			return HttpHeaders.readOnlyHttpHeaders(new HttpHeaders());
+		}
+
+		@Override
+		public MultiValueMap<String, HttpCookie> getCookies() {
+			return new LinkedMultiValueMap<>();
+		}
+
+		@Override
+		public Mono<Void> writeWith(Publisher<? extends DataBuffer> body) {
+			return DataBufferUtils.join(Flux.from(body)).doOnNext(buffer -> {
+				try {
+					captured.set(buffer.toString(StandardCharsets.UTF_8));
+				}
+				finally {
+					DataBufferUtils.release(buffer);
+				}
+			}).then();
+		}
+
+		@Override
+		public Mono<Void> writeAndFlushWith(Publisher<? extends Publisher<? extends DataBuffer>> body) {
+			return writeWith(Flux.from(body).flatMap(Flux::from));
+		}
+
+		@Override
+		public Mono<Void> setComplete() {
+			return Mono.empty();
+		}
+
 	}
 
 	static ClientResponse json(int status, String body, String... setCookies) {

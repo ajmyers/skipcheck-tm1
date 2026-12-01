@@ -9,8 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.ClientRequest;
 
 import io.skipcheck.tm1.client.Tm1Request;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
@@ -114,6 +116,46 @@ class Tm1SessionBatchTest {
 
 		StepVerifier.create(batch.run()).expectComplete().verify(Duration.ofSeconds(5));
 		StepVerifier.create(names).expectNext("a", "b").expectComplete().verify(Duration.ofSeconds(5));
+	}
+
+	/**
+	 * A next link in a batch's answer is followed outside the batch, as in
+	 * {@code Tm1SessionTest.followsANextLinkWithAGetWithoutTheBody}: with a GET, with no
+	 * body, the request's headers but those about a body and its conditions, and its
+	 * timeout.
+	 */
+	@Test
+	void followsANextLinkInABatchWithAGetWithoutTheBody() {
+		String next = "GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2";
+		FakeTm1 tm1 = new FakeTm1()
+			.on(BATCH,
+					request -> Mono.just(json(200,
+							"""
+									{"responses":[
+									 {"id":"1","status":200,"body":{"value":[{"Name":"a"}],"@odata.nextLink":"Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2"}}
+									]}""")))
+			.on(next, request -> Mono.just(json(200, "{\"value\":[{\"Name\":\"b\"}]}")));
+		Tm1Request<JsonNode> check = Tm1Request
+			.postList(ODataPath.of("Cubes").key("Sales").action("tm1.CheckFeeders"), Map.of(), JsonNode.class)
+			.withHeader("X-Trace", "t1")
+			.withHeader("If-Match", "*")
+			.withHeader("Content-Type", "application/json")
+			.withTimeout(Duration.ofSeconds(10));
+		Tm1SessionBatch batch = tm1.session().batch();
+		Flux<String> names = batch.session().stream(check).map(d -> d.path("Name").asString());
+
+		StepVerifier.create(batch.run()).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(names).expectNext("a", "b").expectComplete().verify(Duration.ofSeconds(5));
+
+		assertThat(tm1.requests()).extracting(FakeTm1::key)
+			.containsOnlyOnce(BATCH, next)
+			.doesNotContain("POST Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2");
+		ClientRequest page = tm1.requests(next).get(0);
+		assertThat(FakeTm1.bodyText(page)).isEmpty();
+		assertThat(page.headers().getContentType()).isNull();
+		assertThat(page.headers().getFirst("If-Match")).isNull();
+		assertThat(page.headers().getFirst("X-Trace")).isEqualTo("t1");
+		assertThat(FakeTm1.responseTimeout(page)).isEqualTo(Duration.ofSeconds(10));
 	}
 
 	@Test
