@@ -75,4 +75,21 @@ public class WritesTests
         var create = CubeCreate.Builder().Name("Sales").BindDimensions(dimensions.Key("Region"), dimensions.Key("Month")).Build();
         Assert.Contains("Dimensions@odata.bind", Names(create));
     }
+
+    [Fact]
+    public void BindsAnnotationDimensionalContextMembersWithEscaping()
+    {
+        var read = JsonSerializer.Deserialize<Annotation>(
+            """{"Text": "note", "DimensionalContext": [{"Name": "O'Brien", "UniqueName": "[Region].[O'Brien]"}, {"Name": "Jan", "UniqueName": "[Month].[Fiscal].[Jan]"}]}""",
+            Tm1Json.Options
+        )!;
+        var facet = ApplicationContextFacetValueCreate.Builder().BindFacet(ODataPath.Of("ApplicationContextFacets").Key("}Cubes")).Value("Sales").Build();
+        var create = AnnotationCreate.Builder(read).ApplicationContext([facet]).Build();
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize<Tm1Patch>(create, Tm1Json.Options));
+        Assert.Equal("note", doc.RootElement.GetProperty("Text").GetString());
+        Assert.Equal(
+            ["Dimensions('Region')/Hierarchies('Region')/Members('O''Brien')", "Dimensions('Month')/Hierarchies('Fiscal')/Members('Jan')"],
+            doc.RootElement.GetProperty("DimensionalContext@odata.bind").EnumerateArray().Select(e => e.GetString()!).ToArray()
+        );
+    }
 }

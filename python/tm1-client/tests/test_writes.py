@@ -57,3 +57,22 @@ def test_refuses_a_create_without_what_tm1_needs() -> None:
     dimensions = ODataPath.of("Dimensions")
     create = m.CubeCreate.builder().name("Sales").bind_dimensions(dimensions.key("Region"), dimensions.key("Month")).build()
     assert len(create.json()["Dimensions@odata.bind"]) == 2
+
+
+def test_binds_annotation_dimensional_context_members_with_escaping() -> None:
+    read = m.Annotation.model_validate(
+        {
+            "Text": "note",
+            "DimensionalContext": [
+                {"Name": "O'Brien", "UniqueName": "[Region].[O'Brien]"},
+                {"Name": "Jan", "UniqueName": "[Month].[Fiscal].[Jan]"},
+            ],
+        }
+    )
+    facet = m.ApplicationContextFacetValueCreate.builder().bind_facet(ODataPath.of("ApplicationContextFacets").key("}Cubes")).value("Sales").build()
+    create = m.AnnotationCreate.builder(read).application_context([facet]).build().json()
+    assert create["Text"] == "note"
+    assert create["DimensionalContext@odata.bind"] == [
+        "Dimensions('Region')/Hierarchies('Region')/Members('O''Brien')",
+        "Dimensions('Month')/Hierarchies('Fiscal')/Members('Jan')",
+    ]
