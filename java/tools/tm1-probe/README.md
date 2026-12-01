@@ -88,7 +88,9 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
 
    The value sent is the case's, else the fixture's where it differs from the default, else one
    made up from the property's type (another enum member, a flipped boolean, a number plus one).
-   Collection cases create an object with some members, PATCH the collection, and read it back.
+   Collection cases create an object with some members, PATCH the collection, and read it back. A
+   collection case's `teardown` requests (with `{name}`) run before the create and after the
+   delete, for what the PATCH made beside the object (a group's nested user).
 
 With several servers, each one creates the same fixtures and finds its own paths, then takes
 every Nth type in name order. Identical servers give identical answers, so the file doesn't

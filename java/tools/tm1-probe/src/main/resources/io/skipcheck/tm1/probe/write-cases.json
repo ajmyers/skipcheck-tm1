@@ -1098,6 +1098,48 @@
 			"key": "Name"
 		},
 		{
+			"id": "Group/Users@odata.bind",
+			"collection": "Groups",
+			"create": {
+				"Name": "{name}",
+				"Users@odata.bind": [
+					"Users('{p}User')"
+				]
+			},
+			"patch": {
+				"Users@odata.bind": [
+					"Users('admin')"
+				]
+			},
+			"read": "Users",
+			"key": "Name"
+		},
+		{
+			"id": "Group/Users",
+			"collection": "Groups",
+			"create": {
+				"Name": "{name}",
+				"Users@odata.bind": [
+					"Users('{p}User')"
+				]
+			},
+			"patch": {
+				"Users": [
+					{
+						"Name": "{name}Member"
+					}
+				]
+			},
+			"read": "Users",
+			"key": "Name",
+			"teardown": [
+				{
+					"method": "DELETE",
+					"path": "Users('{name}Member')"
+				}
+			]
+		},
+		{
 			"id": "Cube/Dimensions@odata.bind",
 			"collection": "Cubes",
 			"create": {

@@ -307,13 +307,16 @@ public final class WriteProbe {
 			run(teardown, made.name());
 		}
 
-		private void run(JsonNode requests, String name) {
-			for (JsonNode r : requests) {
-				client.send(r.path("method").asString(), text(r.path("path").asString(), name),
-						r.has("body") ? substitute(r.path("body"), name) : null);
-			}
-		}
+	}
 
+	/**
+	 * Sends a case's {@code setup} or {@code teardown} requests, with {@code {name}}.
+	 */
+	private void run(JsonNode requests, String name) {
+		for (JsonNode r : requests) {
+			client.send(r.path("method").asString(), text(r.path("path").asString(), name),
+					r.has("body") ? substitute(r.path("body"), name) : null);
+		}
 	}
 
 	/**
@@ -1556,6 +1559,10 @@ public final class WriteProbe {
 	private JsonNode probeCollection(JsonNode c) {
 		String collection = c.path("collection").asString().replace("{p}", prefix);
 		String name = fresh(collection);
+		// What a PATCH may have made beside the object (a nested user), removed before
+		// and after
+		JsonNode teardown = c.path("teardown");
+		run(teardown, name);
 		JsonNode create = substitute(c.path("create"), name);
 		JsonNode patch = substitute(c.path("patch"), name);
 		String read = c.path("read").asString();
@@ -1570,6 +1577,7 @@ public final class WriteProbe {
 		ProbeClient.Answer answer = client.send("PATCH", path(collection, name), patch);
 		List<String> after = members(collection, name, read, key);
 		delete(collection, name);
+		run(teardown, name);
 		if (!answer.ok()) {
 			return outcome(answer);
 		}

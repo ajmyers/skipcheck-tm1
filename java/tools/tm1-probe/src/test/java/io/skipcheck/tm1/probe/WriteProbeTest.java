@@ -574,6 +574,30 @@ class WriteProbeTest {
 	}
 
 	@Test
+	void tearsDownWhatACollectionCasesPatchMade() throws Exception {
+		String cases = """
+				{"collections": [{"id": "Thing/Items", "collection": "Things",
+				   "create": {"Name": "{name}", "Items": [{"Name": "a"}]},
+				   "patch": {"Items": [{"Name": "{name}Made"}]}, "read": "Items", "key": "Name",
+				   "teardown": [{"method": "DELETE", "path": "Things('{name}Made')"}]}]}""";
+		Things things = new Things();
+		List<String> sent = new ArrayList<>();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			sent.add(method + " " + target);
+			return things.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(), ProbeClient.JSON.readTree(cases), "P", s -> {
+			}).run();
+		}
+		// Before the create, for what an earlier run left, and after the object's delete
+		List<String> made = sent.stream().filter(s -> s.matches("DELETE Things\\('PW\\d+Made'\\)")).toList();
+		assertThat(made).hasSize(2);
+		assertThat(sent.indexOf(made.get(0))).isLessThan(sent.indexOf("POST Things"));
+		assertThat(sent.get(sent.size() - 1)).isEqualTo(made.get(1));
+	}
+
+	@Test
 	void isTheSameEveryRun() throws Exception {
 		assertThat(probe()).isEqualTo(probe());
 	}
