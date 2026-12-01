@@ -58,15 +58,17 @@ public class JavaUnitParityTests
     }
 
     /// <summary>Every runnable test of this assembly outside the Live namespace, counted across
-    /// classes: <c>[Fact]</c> or <c>[Theory]</c> without an unconditional <c>Skip = "…"</c>.</summary>
+    /// discoverable public classes: <c>[Fact]</c> or <c>[Theory]</c> without an unconditional
+    /// <c>Skip = "…"</c>.</summary>
     public static Dictionary<string, int> TestsHere() =>
         typeof(JavaUnitParityTests)
             .Assembly.GetTypes()
+            .Where(t => (t.IsPublic || t.IsNestedPublic) && !t.IsAbstract)
             .Where(t => t.Namespace is not { } ns || !(ns + ".").StartsWith(typeof(JavaUnitParityTests).Namespace + ".Live.", StringComparison.Ordinal))
             .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
             .Where(m => LiveTestParityTests.HasFactAttribute(m, out var skipped) && !skipped)
             .GroupBy(m => m.Name, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+            .ToDictionary(g => g.Key, g => g.Select(m => m.DeclaringType).Distinct().Count(), StringComparer.Ordinal);
 
     /// <summary>A Java test's name here: <c>followsANextLink</c> → <c>FollowsANextLink</c>.</summary>
     public static string Named(string method) => char.ToUpperInvariant(method[0]) + method[1..];
@@ -106,7 +108,7 @@ public class JavaUnitParityTests
             {
                 result.Add($"{ExcludedName} excludes {said}, but Java has no unit test class {javaClass}");
             }
-            else if (method is null && methods.All(Spare))
+            else if (method is null && methods.Count > 0 && methods.All(Spare))
             {
                 result.Add($"{ExcludedName} excludes {said}, but every test of {javaClass} is here: take the line off");
             }

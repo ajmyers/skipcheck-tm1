@@ -82,8 +82,22 @@ def java_tests(source: str) -> list[str]:
 
 
 def java_disabled_tests(source: str) -> set[str]:
-    """The test methods of a Java test class annotated with ``@Disabled``."""
-    return {m.group(1) for m in _TEST.finditer(without_comments(source)) if re.search(r"@Disabled\b", m.group(0))}
+    """The test methods of a Java test class disabled via ``@Disabled`` (placed before or after
+    ``@Test``, or on the class declaration)."""
+    cleaned = without_comments(source)
+    class_match = re.search(r"\bclass\s+\w+", cleaned)
+    if class_match is not None:
+        header = cleaned[: class_match.start()]
+        if re.search(r"@Disabled\b", header):
+            return set(java_tests(source))
+    disabled: set[str] = set()
+    for m in _TEST.finditer(cleaned):
+        # Scan backwards to the previous declaration boundary ({, }, ;) so @Disabled before @Test counts
+        prev = max(cleaned.rfind("{", 0, m.start()), cleaned.rfind("}", 0, m.start()), cleaned.rfind(";", 0, m.start()))
+        block = cleaned[prev + 1 : m.end()]
+        if re.search(r"@Disabled\b", block):
+            disabled.add(m.group(1))
+    return disabled
 
 
 def java_live_tests() -> dict[str, list[str]]:
@@ -117,27 +131,40 @@ def _marks(value: ast.expr) -> list[ast.expr]:
     return list(value.elts) if isinstance(value, (ast.List, ast.Tuple)) else [value]
 
 
-def _split_python_tests(source: str) -> tuple[list[str], list[str]]:
-    """Returns ``(active, skipped)`` test names from a Python test file. An unconditional
-    ``@pytest.mark.skip`` (on the function, its ``Test*`` class, or module ``pytestmark``) lands in
-    ``skipped``; conditional ``skipif`` and ``requires_*`` markers stay in ``active``."""
-    tree = ast.parse(source)
-    module_skipped = False
-    for node in tree.body:
+def _has_skipped_pytestmark(body: list[ast.stmt]) -> bool:
+    for node in body:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
         if any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in targets):
             if node.value is not None and any(_never_runs(mark) for mark in _marks(node.value)):
-                module_skipped = True
+                return True
+    return False
+
+
+def _split_python_tests(source: str) -> tuple[list[str], list[str]]:
+    """Returns ``(active, skipped)`` test names from a Python test file. An unconditional
+    ``@pytest.mark.skip`` (on the function, an enclosing ``Test*`` class, or module/class
+    ``pytestmark``) lands in ``skipped``; conditional ``skipif`` and ``requires_*`` markers stay in
+    ``active``. Redefining a name in the same scope keeps only the last definition, matching pytest."""
+    tree = ast.parse(source)
     active: list[str] = []
     skipped: list[str] = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-            (skipped if module_skipped or any(_never_runs(d) for d in node.decorator_list) else active).append(node.name)
-        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            class_skipped = module_skipped or any(_never_runs(d) for d in node.decorator_list)
-            for item in node.body:
-                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
-                    (skipped if class_skipped or any(_never_runs(d) for d in item.decorator_list) else active).append(item.name)
+
+    def walk_scope(body: list[ast.stmt], inherited_skip: bool) -> None:
+        scope_skip = inherited_skip or _has_skipped_pytestmark(body)
+        # In Python a later def in the same scope shadows an earlier one
+        defs: dict[str, bool] = {}
+        classes: list[ast.ClassDef] = []
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                defs[node.name] = scope_skip or any(_never_runs(d) for d in node.decorator_list)
+            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                classes.append(node)
+        for name, is_skipped in defs.items():
+            (skipped if is_skipped else active).append(name)
+        for cls in classes:
+            walk_scope(cls.body, scope_skip or any(_never_runs(d) for d in cls.decorator_list))
+
+    walk_scope(tree.body, False)
     return active, skipped
 
 
@@ -194,7 +221,7 @@ def problems(
             out.append(f"{EXCLUDED.name} excludes {java_class}, but {file_for(java_class)} is here")
         elif method is not None and method not in java[java_class]:
             out.append(f"{EXCLUDED.name} excludes {said}, but {java_class} has no test {method}")
-        elif method is not None and named(method) in files.get(file_for(java_class), set()):
+        elif method is not None and (named(method) in files.get(file_for(java_class), set()) or named(method) in skipped.get(file_for(java_class), set())):
             out.append(f"{EXCLUDED.name} excludes {said}, but {file_for(java_class)} has {named(method)}")
         elif method is not None and (java_class, None) in excluded:
             out.append(f"{EXCLUDED.name} excludes {said} and the whole of {java_class}")
@@ -215,7 +242,10 @@ def problems(
                 continue
             if method in file_disabled and target in file_skipped:
                 continue
-            out.append(f"{java_class}#{method} has no {target} in tests/live/{file}")
+            if target in file_skipped:
+                out.append(f"tests/live/{file} skips {target} unconditionally, but {java_class}#{method} is not @Disabled in Java")
+            else:
+                out.append(f"{java_class}#{method} has no {target} in tests/live/{file}")
         expected = {named(method) for method in methods}
         for extra in sorted((files[file] | file_skipped) - expected):
             out.append(f"tests/live/{file} has {extra}, which isn't a test of {java_class}: rename it, or move it to a {_PYTHON_ONLY} file")
@@ -226,11 +256,25 @@ def problems(
 
 
 def test_every_java_live_test_is_here_or_excluded_with_a_reason() -> None:
-    java = java_live_tests()
+    java: dict[str, list[str]] = {}
+    disabled: dict[str, set[str]] = {}
+    for suffix in _SUFFIXES:
+        for path in sorted(JAVA.rglob(f"*{suffix}.java")):
+            source = path.read_text(encoding="utf-8")
+            assert path.stem not in java, f"two Java classes named {path.stem}"
+            java[path.stem] = java_tests(source)
+            found_disabled = java_disabled_tests(source)
+            if found_disabled:
+                disabled[path.stem] = found_disabled
     assert len(java) > 40 and sum(len(methods) for methods in java.values()) > 140, "the Java live tests weren't found"
-    files = {path.name: python_tests(path) for path in LIVE.glob("test_*.py")}
-    skipped = {path.name: python_skipped_tests_in(path.read_text(encoding="utf-8")) for path in LIVE.glob("test_*.py")}
-    found = problems(java, files, exclusions(EXCLUDED.read_text(encoding="utf-8")), java_live_disabled_tests(), skipped)
+    files: dict[str, set[str]] = {}
+    skipped: dict[str, set[str]] = {}
+    for path in LIVE.glob("test_*.py"):
+        active, file_skipped = _split_python_tests(path.read_text(encoding="utf-8"))
+        files[path.name] = set(active)
+        if file_skipped:
+            skipped[path.name] = set(file_skipped)
+    found = problems(java, files, exclusions(EXCLUDED.read_text(encoding="utf-8")), disabled, skipped)
     assert not found, "\n".join(found)
 
 
@@ -352,9 +396,31 @@ class TestWholeSkipped:
     assert python_tests_in(source) == ["test_runs", "test_conditional", "test_in_class"]
     assert python_tests_in("import pytest\npytestmark = pytest.mark.skip(reason='no')\ndef test_a(): pass\n") == []
     assert python_tests_in("import pytest\npytestmark = [pytest.mark.skipif(False, reason='ok')]\ndef test_a(): pass\n") == ["test_a"]
-    # Skipping a test that is @Disabled in Java is allowed; skipping an active one fails
+    # Class-level pytestmark, nested Test* classes, and shadowed redefinitions
+    nested = (
+        "import pytest\n"
+        "def test_dup(): pass\n"
+        "def test_dup(): pass\n"
+        "class TestOuter:\n"
+        "    class TestInner:\n"
+        "        def test_nested(self): pass\n"
+        "class TestClassMark:\n"
+        "    pytestmark = pytest.mark.skip('nope')\n"
+        "    def test_skipped(self): pass\n"
+    )
+    assert python_tests_in(nested) == ["test_dup", "test_nested"]
+    # @Disabled before @Test, after @Test, and on the class
+    assert java_disabled_tests('class T { @Disabled("x") @Test void before() {} @Test @Disabled void after() {} @Test void active() {} }') == {
+        "before",
+        "after",
+    }
+    assert java_disabled_tests("@Disabled class T { @Test void a() {} @Test void b() {} }") == {"a", "b"}
+    # Skipping a test that is @Disabled in Java is allowed; skipping an active one fails clearly
     java = {"CubeServiceTm1Test": ["createsACube", "disabledOne"]}
     files = {"test_cube_service.py": {"test_creates_a_cube"}}
     skipped = {"test_cube_service.py": {"test_disabled_one"}}
     assert problems(java, files, {}, {"CubeServiceTm1Test": {"disabledOne"}}, skipped) == []
-    assert len(problems(java, files, {}, {}, skipped)) == 1
+    (msg,) = problems(java, files, {}, {}, skipped)
+    assert "skips test_disabled_one unconditionally" in msg
+    # Excluded test that still exists as a skipped port fails as stale
+    assert len(problems(java, files, exclusions("CubeServiceTm1Test#disabledOne: why\n"), {}, skipped)) == 1

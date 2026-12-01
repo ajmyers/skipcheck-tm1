@@ -142,7 +142,7 @@ def test_sync_flavor_is_up_to_date(tmp_path: Path) -> None:
 
 
 def test_sync_services_match_the_asyncio_ones() -> None:
-    """Every hand-written service class in aio.services has its matching sync class and methods."""
+    """Every hand-written service class in aio.services has its matching synchronous class and methods."""
     from skipcheck_tm1 import services
     from skipcheck_tm1.aio import services as aio_services
 
@@ -151,11 +151,19 @@ def test_sync_services_match_the_asyncio_ones() -> None:
     assert aio_classes and sync_classes.keys() == aio_classes.keys()
     for name, aio_cls in aio_classes.items():
         sync_cls = sync_classes[name]
+        assert sync_cls is not aio_cls, f"{name} in sync services must not be the asyncio class"
         aio_members = {k for k in vars(aio_cls) if not k.startswith("_")}
         sync_members = {k for k in vars(sync_cls) if not k.startswith("_")}
         assert sync_members == aio_members, name
         for member in aio_members:
             a, s = vars(aio_cls)[member], vars(sync_cls)[member]
-            if inspect.isfunction(a):
+            if isinstance(a, property):
+                assert isinstance(s, property), f"{name}.{member}"
+            elif isinstance(a, (staticmethod, classmethod)):
+                assert type(s) is type(a), f"{name}.{member}"
+                assert not inspect.iscoroutinefunction(s.__func__) and not inspect.isasyncgenfunction(s.__func__), f"{name}.{member}"
+                assert inspect.signature(a.__func__).parameters.keys() == inspect.signature(s.__func__).parameters.keys(), f"{name}.{member}"
+            elif inspect.isfunction(a):
                 assert inspect.isfunction(s), f"{name}.{member}"
+                assert not inspect.iscoroutinefunction(s) and not inspect.isasyncgenfunction(s), f"{name}.{member} is still async"
                 assert inspect.signature(a).parameters.keys() == inspect.signature(s).parameters.keys(), f"{name}.{member}"

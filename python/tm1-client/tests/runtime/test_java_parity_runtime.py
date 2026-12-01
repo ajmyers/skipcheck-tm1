@@ -21,6 +21,8 @@ import skipcheck_tm1
 import skipcheck_tm1.aio as aio
 from skipcheck_tm1 import auth, errors, odata, version
 
+from ..test_java_live_parity import without_comments
+
 ROOT = Path(__file__).resolve().parents[4]
 JAVA = ROOT / "java" / "tm1-client" / "src" / "main" / "java" / "io" / "skipcheck" / "tm1" / "client"
 
@@ -101,6 +103,47 @@ def snake(name: str) -> str:
     return re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", s).lower()
 
 
+def _record_components(source: str, owner: str, *, top_level: bool) -> set[str]:
+    """Extracts Java record component names, handling generic type parameters, commas inside
+    ``Map<K, V>``, and component annotations with parenthesized arguments."""
+    cleaned = without_comments(source)
+    pattern = rf"\bpublic\s+record\s+{re.escape(owner)}(?:\s*<[^>]*>)?\s*\(" if top_level else rf"\brecord\s+{re.escape(owner)}(?:\s*<[^>]*>)?\s*\("
+    match = re.search(pattern, cleaned)
+    if match is None:
+        return set()
+    # Read balanced (...) header
+    depth, i = 1, match.end()
+    while i < len(cleaned) and depth > 0:
+        if cleaned[i] == "(":
+            depth += 1
+        elif cleaned[i] == ")":
+            depth -= 1
+        i += 1
+    header = cleaned[match.end() : i - 1]
+    # Split components on commas at <> and () depth 0
+    parts: list[str] = []
+    start = angle = paren = 0
+    for idx, ch in enumerate(header):
+        if ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "," and angle == 0 and paren == 0:
+            parts.append(header[start:idx])
+            start = idx + 1
+    parts.append(header[start:])
+    names: set[str] = set()
+    for component in parts:
+        found = re.findall(r"\b(\w+)\s*$", component.strip())
+        if found:
+            names.add(found[0])
+    return names
+
+
 def java_members(path: Path, nested: str | None) -> set[str]:
     """Public methods (and a record's components) of a class or one of its nested classes."""
     source = path.read_text(encoding="utf-8").replace("@Nullable ", "")
@@ -116,14 +159,7 @@ def java_members(path: Path, nested: str | None) -> set[str]:
         # an interface's methods have no `public`
         if re.search(rf"public\s+(?:sealed\s+)?interface\s+{outer}\b", source):
             names |= set(re.findall(rf"^{indent}(?:static\s+|default\s+)?[\w.<>\[\]?, ]+?\s+(\w+)\s*\([^)]*\)\s*[;{{]", body, re.M))
-        record = re.search(rf"public\s+record\s+{outer}\s*\(([^)]*)\)", source, re.S)
-    else:
-        record = re.search(rf"record\s+{nested}\s*\(([^)]*)\)", body, re.S)
-    if record:
-        for component in record.group(1).split(","):
-            parts = component.replace("@Nullable", "").split()
-            if parts:
-                names.add(parts[-1])
+    names |= _record_components(source if nested is None else body, owner, top_level=nested is None)
     return {n for n in names if n != owner and n not in ("if", "for", "while", "switch", "return", "new")}
 
 
@@ -203,3 +239,14 @@ def test_listed_exceptions_are_still_in_java() -> None:
     for key in list(RENAMED) + list(NOT_IN_PYTHON):
         owner, _, name = key.rpartition(".")
         assert name in by_owner.get(owner, set()), f"{key} isn't in the Java sources"
+
+
+def test_record_components_handles_generics_annotations_and_comments() -> None:
+    source = """
+    /* public record Fake(int ignored) {} */
+    public record Sample<T>(
+        @SuppressWarnings("a, b") Map<String, List<T>> values, // trailing comment
+        @Nullable String label
+    ) {}
+    """
+    assert _record_components(source, "Sample", top_level=True) == {"values", "label"}

@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { withoutJavaComments } from "../java-live-parity.test.js";
 import { Repo } from "../support/repo.js";
 import { allMembers, declarations } from "../support/sources.js";
 
@@ -69,27 +70,57 @@ const PENDING = new Set<string>([]);
 
 const JAVA = Repo.javaClient;
 
+/** Extracts Java record component names, handling comments, generic type parameters, commas inside
+ * `Map<K, V>`, and component annotations with parenthesized arguments. */
+export function recordComponents(source: string, owner: string, topLevel: boolean): string[] {
+  const cleaned = withoutJavaComments(source);
+  const escaped = owner.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = topLevel
+    ? new RegExp(`\\bpublic\\s+record\\s+${escaped}(?:\\s*<[^>]*>)?\\s*\\(`)
+    : new RegExp(`\\brecord\\s+${escaped}(?:\\s*<[^>]*>)?\\s*\\(`);
+  const match = pattern.exec(cleaned);
+  if (!match) return [];
+  const openEnd = match.index + match[0].length;
+  let depth = 1;
+  let i = openEnd;
+  while (i < cleaned.length && depth > 0) {
+    if (cleaned[i] === "(") depth++;
+    else if (cleaned[i] === ")") depth--;
+    i++;
+  }
+  const header = cleaned.slice(openEnd, i - 1);
+  const parts: string[] = [];
+  let start = 0;
+  let angle = 0;
+  let paren = 0;
+  for (let idx = 0; idx < header.length; idx++) {
+    const ch = header[idx]!;
+    if (ch === "<") angle++;
+    else if (ch === ">") angle = Math.max(0, angle - 1);
+    else if (ch === "(") paren++;
+    else if (ch === ")") paren = Math.max(0, paren - 1);
+    else if (ch === "," && angle === 0 && paren === 0) {
+      parts.push(header.slice(start, idx));
+      start = idx + 1;
+    }
+  }
+  parts.push(header.slice(start));
+  const names: string[] = [];
+  for (const part of parts) {
+    const m = /\b(\w+)\s*$/.exec(part.trim());
+    if (m) names.push(m[1]!);
+  }
+  return names;
+}
+
 /** The public methods (and record components) of a Java class, or of its nested class `nested`. An
  * interface's members count as public. */
 export function javaMembers(file: string, nested: string | undefined): string[] {
   const source = readFileSync(file, "utf8");
   const lines = source.split("\n");
   const isInterface = lines.some((l) => /^public\s+(sealed\s+)?interface\s+/.test(l));
-  const result: string[] = [];
   const owner = nested ?? basename(file, ".java");
-  const recordRe =
-    nested === undefined ? new RegExp(`public\\s+record\\s+${owner}\\s*\\(([^)]*)\\)`, "s") : new RegExp(`\\brecord\\s+${owner}\\s*\\(([^)]*)\\)`, "s");
-  const record = recordRe.exec(source);
-  if (record) {
-    for (const component of record[1]!.split(",")) {
-      const parts = component
-        .replace(/@Nullable\b/g, "")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-      if (parts.length > 0) result.push(parts[parts.length - 1]!);
-    }
-  }
+  const result: string[] = recordComponents(source, owner, nested === undefined);
   let current: string | undefined;
   for (const line of lines) {
     const type = /^\t(public\s+)?(static\s+)?(final\s+)?(sealed\s+)?(class|record|interface|enum)\s+(?<name>\w+)/.exec(line);
@@ -148,6 +179,13 @@ describe("Java runtime parity", () => {
   it("reads Java record components as members", () => {
     expect(javaMembers(join(JAVA, "session/Tm1Timeouts.java"), undefined)).toEqual(expect.arrayContaining(["connect", "refusedLogin"]));
     expect(javaMembers(join(JAVA, "session/Tm1SessionPool.java"), "Stats")).toEqual(expect.arrayContaining(["held", "evictedIdle"]));
+    expect(
+      recordComponents(
+        '// record Fake(int ignored)\npublic record Envelope<T>(\n  @Nullable Map<String, List<T>> headers,\n  @SuppressWarnings("unchecked") int count\n) {}',
+        "Envelope",
+        true,
+      ),
+    ).toEqual(["headers", "count"]);
   });
 
   it("lists only Java members that exist", () => {

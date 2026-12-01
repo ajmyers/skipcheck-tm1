@@ -115,6 +115,18 @@ public partial class JavaParityRuntimeTests
         var stats = JavaMembers(Path.Combine(Java, "session/Tm1SessionPool.java"), "Stats").Select(m => m.Name).ToHashSet();
         Assert.Contains("held", stats);
         Assert.Contains("evictedIdle", stats);
+        var generic = RecordComponents(
+            """
+            // record Fake(int ignored)
+            public record Envelope<T>(
+                @Nullable Map<String, List<T>> headers,
+                @SuppressWarnings("unchecked") int count
+            ) {}
+            """,
+            "Envelope",
+            topLevel: true
+        );
+        Assert.Equal(["headers", "count"], generic);
     }
 
     [Fact]
@@ -129,6 +141,72 @@ public partial class JavaParityRuntimeTests
         }
     }
 
+    /// <summary>Extracts Java record component names, handling comments, generic type parameters,
+    /// commas inside <c>Map&lt;K, V&gt;</c>, and annotations with parenthesized arguments.</summary>
+    internal static List<string> RecordComponents(string source, string owner, bool topLevel)
+    {
+        var cleaned = LiveTestParityTests.WithoutComments(source);
+        var pattern = topLevel ? $@"\bpublic\s+record\s+{Regex.Escape(owner)}(?:\s*<[^>]*>)?\s*\(" : $@"\brecord\s+{Regex.Escape(owner)}(?:\s*<[^>]*>)?\s*\(";
+        var match = Regex.Match(cleaned, pattern);
+        if (!match.Success)
+        {
+            return [];
+        }
+        var openEnd = match.Index + match.Length;
+        var depth = 1;
+        var i = openEnd;
+        while (i < cleaned.Length && depth > 0)
+        {
+            if (cleaned[i] == '(')
+            {
+                depth++;
+            }
+            else if (cleaned[i] == ')')
+            {
+                depth--;
+            }
+            i++;
+        }
+        var header = cleaned[openEnd..(i - 1)];
+        var parts = new List<string>();
+        int start = 0,
+            angle = 0,
+            paren = 0;
+        for (var idx = 0; idx < header.Length; idx++)
+        {
+            switch (header[idx])
+            {
+                case '<':
+                    angle++;
+                    break;
+                case '>':
+                    angle = Math.Max(0, angle - 1);
+                    break;
+                case '(':
+                    paren++;
+                    break;
+                case ')':
+                    paren = Math.Max(0, paren - 1);
+                    break;
+                case ',' when angle == 0 && paren == 0:
+                    parts.Add(header[start..idx]);
+                    start = idx + 1;
+                    break;
+            }
+        }
+        parts.Add(header[start..]);
+        var names = new List<string>();
+        foreach (var part in parts)
+        {
+            var m = Regex.Match(part.Trim(), @"\b(\w+)\s*$");
+            if (m.Success)
+            {
+                names.Add(m.Groups[1].Value);
+            }
+        }
+        return names;
+    }
+
     /// <summary>The public methods (and record components) of a Java class, or of its nested class
     /// <paramref name="nested"/>, with whether each returns a <c>Mono</c> or <c>Flux</c>. An
     /// interface's members count as public.</summary>
@@ -139,20 +217,9 @@ public partial class JavaParityRuntimeTests
         var isInterface = lines.Any(l => InterfacePattern().IsMatch(l));
         var result = new List<(string, bool)>();
         var owner = nested ?? Path.GetFileNameWithoutExtension(file);
-        var recordPattern = nested is null
-            ? new Regex($@"public\s+record\s+{Regex.Escape(owner)}\s*\((?<components>[^)]*)\)", RegexOptions.Singleline)
-            : new Regex($@"\brecord\s+{Regex.Escape(owner)}\s*\((?<components>[^)]*)\)", RegexOptions.Singleline);
-        var record = recordPattern.Match(source);
-        if (record.Success)
+        foreach (var component in RecordComponents(source, owner, topLevel: nested is null))
         {
-            foreach (var component in record.Groups["components"].Value.Split(','))
-            {
-                var parts = component.Replace("@Nullable", "", StringComparison.Ordinal).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length > 0)
-                {
-                    result.Add((parts[^1], false));
-                }
-            }
+            result.Add((component, false));
         }
         string? current = null;
         foreach (var line in lines)

@@ -21,50 +21,58 @@ public partial class LiveTestParityTests
 
     private static readonly string ExcludedFile = Path.Combine(Repo.Root, "dotnet", "coverage", "live-excluded.txt");
 
-    /// <summary>The Java live test classes, each with its tests, in the order they're written.</summary>
-    public static SortedDictionary<string, List<string>> JavaTests()
+    private static readonly Lazy<(SortedDictionary<string, List<string>> Tests, Dictionary<string, HashSet<string>> Disabled)> CachedJava = new(() =>
     {
-        var result = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        var tests = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        var disabled = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var file in Directory.GetFiles(Repo.JavaTests, "*.java", SearchOption.AllDirectories))
         {
             var name = Path.GetFileNameWithoutExtension(file);
             if (name.EndsWith("Tm1Test", StringComparison.Ordinal) || name.EndsWith("BehaviorTest", StringComparison.Ordinal))
             {
-                result.Add(name, TestsOf(File.ReadAllText(file)));
-            }
-        }
-        return result;
-    }
-
-    /// <summary>The <c>@Disabled</c> live test methods per Java class.</summary>
-    public static Dictionary<string, HashSet<string>> JavaDisabledTests()
-    {
-        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-        foreach (var file in Directory.GetFiles(Repo.JavaTests, "*.java", SearchOption.AllDirectories))
-        {
-            var name = Path.GetFileNameWithoutExtension(file);
-            if (name.EndsWith("Tm1Test", StringComparison.Ordinal) || name.EndsWith("BehaviorTest", StringComparison.Ordinal))
-            {
-                var disabled = DisabledTestsOf(File.ReadAllText(file));
-                if (disabled.Count > 0)
+                var source = File.ReadAllText(file);
+                tests.Add(name, TestsOf(source));
+                var foundDisabled = DisabledTestsOf(source);
+                if (foundDisabled.Count > 0)
                 {
-                    result.Add(name, disabled);
+                    disabled.Add(name, foundDisabled);
                 }
             }
         }
-        return result;
-    }
+        return (tests, disabled);
+    });
+
+    /// <summary>The Java live test classes, each with its tests, in the order they're written.</summary>
+    public static SortedDictionary<string, List<string>> JavaTests() => CachedJava.Value.Tests;
+
+    /// <summary>The <c>@Disabled</c> live test methods per Java class.</summary>
+    public static Dictionary<string, HashSet<string>> JavaDisabledTests() => CachedJava.Value.Disabled;
 
     /// <summary>The tests of a Java source, comments and literals apart.</summary>
     internal static List<string> TestsOf(string javaSource) => [.. TestPattern().Matches(WithoutComments(javaSource)).Select(m => m.Groups["name"].Value)];
 
-    /// <summary>The tests of a Java source annotated with <c>@Disabled</c>.</summary>
-    internal static HashSet<string> DisabledTestsOf(string javaSource) =>
-        TestPattern()
-            .Matches(WithoutComments(javaSource))
-            .Where(m => DisabledPattern().IsMatch(m.Value))
-            .Select(m => m.Groups["name"].Value)
-            .ToHashSet(StringComparer.Ordinal);
+    /// <summary>The tests of a Java source disabled via <c>@Disabled</c> (before or after
+    /// <c>@Test</c>, or on the class declaration).</summary>
+    internal static HashSet<string> DisabledTestsOf(string javaSource)
+    {
+        var cleaned = WithoutComments(javaSource);
+        var classMatch = Regex.Match(cleaned, @"\bclass\s+\w+");
+        if (classMatch.Success && DisabledPattern().IsMatch(cleaned[..classMatch.Index]))
+        {
+            return TestsOf(javaSource).ToHashSet(StringComparer.Ordinal);
+        }
+        var disabled = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match m in TestPattern().Matches(cleaned))
+        {
+            var prev = Math.Max(cleaned.LastIndexOf('{', m.Index), Math.Max(cleaned.LastIndexOf('}', m.Index), cleaned.LastIndexOf(';', m.Index)));
+            var block = cleaned[(prev + 1)..(m.Index + m.Length)];
+            if (DisabledPattern().IsMatch(block))
+            {
+                disabled.Add(m.Groups["name"].Value);
+            }
+        }
+        return disabled;
+    }
 
     /// <summary>A Java source without its comments, and with its string and char literals emptied:
     /// a <c>/*</c> or <c>//</c> in a literal starts no comment, and nothing in a literal or a comment
@@ -78,9 +86,13 @@ public partial class LiveTestParityTests
             var c = java[i];
             if (c == '"' && string.CompareOrdinal(java, i, "\"\"\"", 0, 3) == 0)
             {
-                var end = java.IndexOf("\"\"\"", i + 3, StringComparison.Ordinal);
+                var end = i + 3;
+                while (end < java.Length && string.CompareOrdinal(java, end, "\"\"\"", 0, 3) != 0)
+                {
+                    end += java[end] == '\\' ? 2 : 1;
+                }
                 result.Append("\"\"");
-                i = end < 0 ? java.Length : end + 3;
+                i = end >= java.Length ? java.Length : end + 3;
             }
             else if (c is '"' or '\'')
             {
@@ -90,7 +102,7 @@ public partial class LiveTestParityTests
                     end += java[end] == '\\' ? 2 : 1;
                 }
                 result.Append(c).Append(c);
-                i = end + 1;
+                i = end < java.Length && java[end] == c ? end + 1 : end;
             }
             else if (c == '/' && i + 1 < java.Length && java[i + 1] == '*')
             {
@@ -200,8 +212,9 @@ public partial class LiveTestParityTests
             var name = char.ToUpperInvariant(method[0]) + method[1..];
             expected.Add(name);
             var isExcluded = excluded.ContainsKey(javaClass + "#" + method);
+            var anyPort = active.Contains(name) || skipped.Contains(name);
             var present = active.Contains(name) || (disabled.Contains(method) && skipped.Contains(name));
-            if (isExcluded && present)
+            if (isExcluded && anyPort)
             {
                 problems.Add($"{method} is excluded in live-excluded.txt, but {port}.{name} exists: take the line off");
             }
@@ -260,7 +273,34 @@ public partial class LiveTestParityTests
                 """
             )
         );
-        Assert.Equal(["disabledOne"], DisabledTestsOf("@Test @Disabled(\"why\") void disabledOne() {} @Test void activeOne() {}"));
+        Assert.Equal(
+            ["after", "before"],
+            DisabledTestsOf("class T { @Disabled(\"x\") @Test void before() {} @Test @Disabled void after() {} @Test void active() {} }")
+                .Order(StringComparer.Ordinal)
+        );
+        Assert.Equal(["a", "b"], DisabledTestsOf("@Disabled class T { @Test void a() {} @Test void b() {} }").Order(StringComparer.Ordinal));
+    }
+
+#pragma warning disable xUnit1000 // Probe type inspected by reflection, not discovered by xUnit
+    private sealed class SkipProbe
+    {
+        [Fact]
+        public void Active() { }
+
+        [Fact(Skip = "disabled")]
+        public void Skipped() { }
+
+        [Live.Tm1Fact]
+        public void Conditional() { }
+    }
+#pragma warning restore xUnit1000
+
+    [Fact]
+    public void RejectsUnconditionalSkipAttributesWithoutConstructingRuntimeAttributes()
+    {
+        var (active, skipped) = SplitTestsOf(typeof(SkipProbe));
+        Assert.Equal(["Active", "Conditional"], active.Order(StringComparer.Ordinal));
+        Assert.Equal(["Skipped"], skipped.Order(StringComparer.Ordinal));
     }
 
     // @Test, @ParameterizedTest, @RepeatedTest or @TestTemplate, any annotations after it, then the method

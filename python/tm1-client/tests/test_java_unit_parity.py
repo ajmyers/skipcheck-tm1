@@ -63,21 +63,23 @@ def problems(java: dict[str, list[str]], here: Iterable[str], excluded: dict[tup
     """What keeps the unit tests from being Java's: ``here`` is every unit test of this client,
     a name as many times as there are tests of it (a Counter, or the names one by one)."""
     have = Counter(here)
+    # Keyed by normalized Python test name so acronym casing differences (readsUrl vs readsURL) share one bucket
     wanting: dict[str, list[str]] = {}
     for java_class, methods in java.items():
         for method in methods:
             if (java_class, None) not in excluded and (java_class, method) not in excluded:
-                wanting.setdefault(method, []).append(java_class)
+                wanting.setdefault(named(method), []).append(f"{java_class}#{method}")
 
     def spare(method: str) -> bool:
-        return have[named(method)] > len(wanting.get(method, []))
+        target = named(method)
+        return have[target] > len(wanting.get(target, []))
 
     out = []
     for (java_class, method), _reason in excluded.items():
         said = java_class if method is None else f"{java_class}#{method}"
         if java_class not in java:
             out.append(f"{EXCLUDED.name} excludes {said}, but Java has no unit test class {java_class}")
-        elif method is None and all(spare(each) for each in java[java_class]):
+        elif method is None and java[java_class] and all(spare(each) for each in java[java_class]):
             out.append(f"{EXCLUDED.name} excludes {said}, but every test of {java_class} is here: take the line off")
         elif method is not None and method not in java[java_class]:
             out.append(f"{EXCLUDED.name} excludes {said}, but {java_class} has no test {method}")
@@ -85,15 +87,15 @@ def problems(java: dict[str, list[str]], here: Iterable[str], excluded: dict[tup
             out.append(f"{EXCLUDED.name} excludes {said} and the whole of {java_class}")
         elif method is not None and spare(method):
             out.append(f"{EXCLUDED.name} excludes {said}, but {named(method)} is here: take the line off")
-    for method, classes in wanting.items():
-        count = have[named(method)]
-        if count >= len(classes):
+    for target, owners in wanting.items():
+        count = have[target]
+        if count >= len(owners):
             continue
-        if len(classes) == 1:
-            out.append(f"{classes[0]}#{method} has no {named(method)} here: port the test (and what it tests), or say why not in {EXCLUDED.name}")
+        if len(owners) == 1:
+            out.append(f"{owners[0]} has no {target} here: port the test (and what it tests), or say why not in {EXCLUDED.name}")
         else:
             out.append(
-                f"{', '.join(classes)} each have a test {method}, so {len(classes)} tests named {named(method)} belong here, "
+                f"{', '.join(owners)} each map to {target}, so {len(owners)} tests named {target} belong here, "
                 f"and {count} {'is' if count == 1 else 'are'} here: port the missing ones (and what they test), or say why not in {EXCLUDED.name}"
             )
     return out

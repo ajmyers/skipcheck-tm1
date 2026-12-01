@@ -57,22 +57,28 @@ function unitTestsHere(): Map<string, number> {
 /** What keeps the unit tests here from being Java's: `java` is Java's unit test classes and their
  * methods, `here` the count of every runnable unit test of this client by key. */
 export function problems(java: Map<string, string[]>, here: Map<string, number>, excluded: Exclusions): string[] {
+  // Keyed by normalized key(method) so acronym casing differences (readsUrl vs readsURL) share one bucket
   const wanting = new Map<string, string[]>();
   for (const [cls, methods] of java) {
     for (const method of methods) {
       if (!excluded.classes.has(cls) && !excluded.methods.has(`${cls}#${method}`)) {
-        const list = wanting.get(method) ?? [];
-        list.push(cls);
-        wanting.set(method, list);
+        const k = key(method);
+        const list = wanting.get(k) ?? [];
+        list.push(`${cls}#${method}`);
+        wanting.set(k, list);
       }
     }
   }
-  const spare = (method: string): boolean => (here.get(key(method)) ?? 0) > (wanting.get(method)?.length ?? 0);
+  const spare = (method: string): boolean => {
+    const k = key(method);
+    return (here.get(k) ?? 0) > (wanting.get(k)?.length ?? 0);
+  };
 
   const out = excluded.malformed.map((l) => `${EXCLUDED}: '${l}' isn't 'Class#method: reason' or 'Class: reason', or is there twice`);
   for (const name of excluded.classes.keys()) {
     if (!java.has(name)) out.push(`${EXCLUDED}: Java has no unit test class ${name}`);
-    else if (java.get(name)!.every(spare)) out.push(`${EXCLUDED} excludes ${name}, but every test of ${name} is here: take the line off`);
+    else if (java.get(name)!.length > 0 && java.get(name)!.every(spare))
+      out.push(`${EXCLUDED} excludes ${name}, but every test of ${name} is here: take the line off`);
   }
   for (const name of excluded.methods.keys()) {
     const [cls, method] = name.split("#") as [string, string];
@@ -81,14 +87,14 @@ export function problems(java: Map<string, string[]>, here: Map<string, number>,
     else if (excluded.classes.has(cls)) out.push(`${EXCLUDED} excludes ${name} and the whole of ${cls}`);
     else if (spare(method)) out.push(`${EXCLUDED} excludes ${name}, but it is here: take the line off`);
   }
-  for (const [method, classes] of wanting) {
-    const count = here.get(key(method)) ?? 0;
-    if (count >= classes.length) continue;
-    if (classes.length === 1) {
-      out.push(`${classes[0]}#${method} has no test here: port it (and what it tests), or say why not in ${EXCLUDED}`);
+  for (const [k, owners] of wanting) {
+    const count = here.get(k) ?? 0;
+    if (count >= owners.length) continue;
+    if (owners.length === 1) {
+      out.push(`${owners[0]} has no test here: port it (and what it tests), or say why not in ${EXCLUDED}`);
     } else {
       out.push(
-        `${classes.join(", ")} each have a test ${method}, so ${classes.length} tests for it belong here, ` +
+        `${owners.join(", ")} each share a test name, so ${owners.length} tests for it belong here, ` +
           `and ${count} ${count === 1 ? "is" : "are"} here: port the missing ones (and what they test), or say why not in ${EXCLUDED}`,
       );
     }
@@ -166,7 +172,7 @@ describe("Java unit test parity", () => {
         ["ODataQueryTest", ["isImmutable"]],
       ]);
       expect(problems(dup, counts(["isimmutable"]), exclusions([]))).toEqual([
-        `Tm1RequestTest, ODataQueryTest each have a test isImmutable, so 2 tests for it belong here, and 1 is here: port the missing ones (and what they test), or say why not in ${EXCLUDED}`,
+        `Tm1RequestTest#isImmutable, ODataQueryTest#isImmutable each share a test name, so 2 tests for it belong here, and 1 is here: port the missing ones (and what they test), or say why not in ${EXCLUDED}`,
       ]);
       expect(problems(dup, counts(["isimmutable", "isimmutable"]), exclusions([]))).toEqual([]);
     });
