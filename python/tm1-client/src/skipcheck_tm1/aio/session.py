@@ -1041,7 +1041,8 @@ class AsyncTm1Session:
                     yield item
                 if page.next_link is None:
                     return
-                page = await pages.execute(p.Call("GET", page.next_link, read=call.read, contextual=False))
+                # A GET with no body, whatever the first call was, with its headers (#414)
+                page = await pages.execute(p.Call("GET", page.next_link, headers=call.headers, read=call.read, contextual=False))
 
     async def _delete_monitor(self, monitor: str, *, check_status: bool = False) -> None:
         try:
@@ -1209,7 +1210,7 @@ class AsyncTm1SessionBatch:
         items = list(page.items)
         try:
             while page.next_link is not None:
-                page = await self._sender.execute(p.Call("GET", page.next_link, read=call.read, contextual=False))
+                page = await self._sender.execute(p.Call("GET", page.next_link, headers=call.headers, read=call.read, contextual=False))
                 items.extend(page.items)
         except Exception as e:  # noqa: BLE001
             deferred._fail(e)

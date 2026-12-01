@@ -264,6 +264,26 @@ def test_streams_collections_across_next_links(rt: Runtime) -> None:
         assert rt.run(streamed()) == ["a", "b", "c"]
 
 
+def test_follows_a_next_link_with_a_get_without_the_body(rt: Runtime) -> None:
+    """A next link names a page to read: it's followed with a GET, with no body, whatever the
+    request was. Sending the original POST to it would run the action again, or be refused. The
+    request's own headers go with it."""
+    pages = {
+        "POST Cubes('Sales')/tm1.CheckFeeders": {"value": [{"Name": "a"}], "@odata.nextLink": "Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2"},
+        "GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2": {"value": [{"Name": "b"}]},
+    }
+    rt.fake.respond = lambda r: pages[target(r)]
+    check = Tm1Request.post_list(ODataPath.of("Cubes").key("Sales").action("tm1.CheckFeeders"), {}, dict).with_header("X-Trace", "t1")
+
+    assert [d["Name"] for d in rt.run(rt.session().collect(check))] == ["a", "b"]
+
+    assert [target(r) for r in rt.fake.requests].count("POST Cubes('Sales')/tm1.CheckFeeders") == 1
+    nxt = next(r for r in rt.fake.requests if target(r) == "GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2")
+    assert nxt.content == b""
+    assert "content-type" not in nxt.headers
+    assert nxt.headers["x-trace"] == "t1"
+
+
 def test_refuses_to_stream_a_single_response(rt: Runtime) -> None:
     with pytest.raises(ValueError):
         rt.session().stream(SERVER)
