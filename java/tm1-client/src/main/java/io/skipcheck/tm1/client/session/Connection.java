@@ -932,6 +932,9 @@ final class Connection {
 		if (status >= 400) {
 			return Flux.error(errorFrom(status, body, method, uri));
 		}
+		if (status >= 300) {
+			return Flux.error(unexpectedStatus(status, null, method, uri));
+		}
 		return switch (request.response()) {
 			case NONE -> Flux.empty();
 			case TEXT -> Flux.just(request.type().cast(new String(body, StandardCharsets.UTF_8)));

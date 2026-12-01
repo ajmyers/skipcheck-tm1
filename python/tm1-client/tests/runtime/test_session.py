@@ -541,13 +541,20 @@ def test_shares_one_relogin_between_requests_that_saw_the_same_expiry(rt: Runtim
                 errors.append(e)
 
         threads = [threading.Thread(target=run_one, args=(i,), daemon=True) for i in range(3)]
-        for t in threads:
-            t.start()
-        assert relogin_arrived.wait(5)
-        relogin_release.set()
-        for t in threads:
-            t.join(5)
-            assert not t.is_alive()
+        try:
+            for t in threads:
+                t.start()
+            assert relogin_arrived.wait(5)
+            relogin_release.set()
+            for t in threads:
+                t.join(5)
+        except BaseException:
+            barrier.abort()
+            relogin_release.set()
+            for t in threads:
+                t.join(5)
+            raise
+        assert all(not t.is_alive() for t in threads)
         assert not errors, errors
     else:
         arrived = 0
@@ -576,9 +583,17 @@ def test_shares_one_relogin_between_requests_that_saw_the_same_expiry(rt: Runtim
 
         async def scenario() -> list[Any]:
             tasks = [asyncio.create_task(session.execute(SERVER)) for _ in range(3)]
-            await asyncio.wait_for(relogin_arrived.wait(), 5)
-            relogin_release.set()
-            return list(await asyncio.wait_for(asyncio.gather(*tasks), 5))
+            try:
+                await asyncio.wait_for(relogin_arrived.wait(), 5)
+                relogin_release.set()
+                return list(await asyncio.wait_for(asyncio.gather(*tasks), 5))
+            finally:
+                all_expired.set()
+                relogin_release.set()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
         results = rt.run(scenario())
 
@@ -657,11 +672,13 @@ def test_doesnt_log_in_again_once_closed(rt: Runtime) -> None:
                 caught.append(e)
 
         in_flight = threading.Thread(target=run_request, daemon=True)
-        in_flight.start()
-        assert arrived.wait(5)
-        rt.run(session.close())
-        release.set()
-        in_flight.join(5)
+        try:
+            in_flight.start()
+            assert arrived.wait(5)
+            rt.run(session.close())
+        finally:
+            release.set()
+            in_flight.join(5)
         assert not in_flight.is_alive()
         assert len(caught) == 1 and isinstance(caught[0], Tm1SessionClosedError)
     else:
@@ -679,11 +696,17 @@ def test_doesnt_log_in_again_once_closed(rt: Runtime) -> None:
 
         async def scenario() -> None:
             in_flight = asyncio.create_task(session.execute(SERVER))
-            await asyncio.wait_for(arrived_async.wait(), 5)
-            await asyncio.wait_for(session.close(), 5)
-            release_async.set()
-            with pytest.raises(Tm1SessionClosedError):
-                await asyncio.wait_for(in_flight, 5)
+            try:
+                await asyncio.wait_for(arrived_async.wait(), 5)
+                await asyncio.wait_for(session.close(), 5)
+                release_async.set()
+                with pytest.raises(Tm1SessionClosedError):
+                    await asyncio.wait_for(in_flight, 5)
+            finally:
+                release_async.set()
+                if not in_flight.done():
+                    in_flight.cancel()
+                await asyncio.gather(in_flight, return_exceptions=True)
 
         rt.run(scenario())
 

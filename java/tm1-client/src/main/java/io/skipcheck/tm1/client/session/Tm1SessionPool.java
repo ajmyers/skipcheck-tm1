@@ -8,10 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Subscription;
@@ -80,8 +77,8 @@ public final class Tm1SessionPool {
 	/** Sessions in least-recently-used order. Guarded by this. */
 	private final LinkedHashMap<Tm1Identity, Entry> entries = new LinkedHashMap<>(16, 0.75f, true);
 
-	/** Evicted sessions waiting out their grace period, with the pending close. */
-	private final Map<Tm1Session, Disposable> closing = new ConcurrentHashMap<>();
+	/** Evicted sessions waiting out their grace period or closing. Guarded by this. */
+	private final Map<Tm1Session, Closer> closing = new LinkedHashMap<>();
 
 	private final Disposable sweep;
 
@@ -100,7 +97,7 @@ public final class Tm1SessionPool {
 
 	private long evictedSize;
 
-	private final AtomicLong closedSessions = new AtomicLong();
+	private long closedSessions;
 
 	private Tm1SessionPool(Builder builder) {
 		this.sessions = builder.sessions;
@@ -192,8 +189,7 @@ public final class Tm1SessionPool {
 	 * @return a snapshot
 	 */
 	public synchronized Stats stats() {
-		return new Stats(entries.size(), closing.size(), created, evictedIdle, evictedAge, evictedSize,
-				closedSessions.get());
+		return new Stats(entries.size(), closing.size(), created, evictedIdle, evictedAge, evictedSize, closedSessions);
 	}
 
 	/**
@@ -203,29 +199,33 @@ public final class Tm1SessionPool {
 	 */
 	public Mono<Void> close() {
 		return Mono.defer(() -> {
+			List<Disposable> toDispose = new ArrayList<>();
+			Mono<Void> result;
 			synchronized (this) {
 				if (closeAll == null) {
 					closed = true;
-					sweep.dispose();
-					List<Tm1Session> all = new ArrayList<>();
-					entries.values().forEach(e -> all.add(e.session));
+					toDispose.add(sweep);
+					List<Mono<Void>> closes = new ArrayList<>();
+					entries.values().forEach(e -> closes.add(closeOne(e.session, null)));
 					entries.clear();
-					for (Map.Entry<Tm1Session, Disposable> pending : Set.copyOf(closing.entrySet())) {
-						if (closing.remove(pending.getKey(), pending.getValue())) {
-							pending.getValue().dispose();
-							all.add(pending.getKey());
+					for (Map.Entry<Tm1Session, Closer> pending : new ArrayList<>(closing.entrySet())) {
+						Closer closer = pending.getValue();
+						if (closer.started != null) {
+							closes.add(closer.started);
+						}
+						else {
+							toDispose.add(closer);
+							closes.add(closeOne(pending.getKey(), null));
 						}
 					}
-					log.info("Closing {} TM1 session(s) at {}", all.size(), serviceRoot());
-					closeAll = Flux.fromIterable(all)
-						.flatMap(session -> session.close()
-							.doOnSuccess(v -> closedSessions.incrementAndGet())
-							.onErrorResume(e -> Mono.empty()))
-						.then()
-						.cache();
+					closing.clear();
+					log.info("Closing {} TM1 session(s) at {}", closes.size(), serviceRoot());
+					closeAll = Flux.merge(closes).then().cache();
 				}
-				return closeAll;
+				result = closeAll;
 			}
+			toDispose.forEach(Disposable::dispose);
+			return result;
 		});
 	}
 
@@ -288,16 +288,34 @@ public final class Tm1SessionPool {
 		Tm1Session session = entry.session;
 		Closer closer = new Closer(session);
 		closing.put(session, closer);
-		Mono.delay(closeGrace, scheduler).then(closeWhenFree(session)).subscribe(closer);
+		Mono.delay(closeGrace, scheduler).then(closeWhenFree(session, closer)).subscribe(closer);
 	}
 
 	/**
 	 * Closes {@code session} once no request is running on it, looking again every
 	 * {@link #BUSY_RECHECK}: closing it sooner would end those requests on TM1.
 	 */
-	private Mono<Void> closeWhenFree(Tm1Session session) {
-		return Mono.defer(() -> session.isBusy() ? Mono.delay(BUSY_RECHECK, scheduler).then(closeWhenFree(session))
-				: session.close());
+	private Mono<Void> closeWhenFree(Tm1Session session, Closer closer) {
+		return Mono.defer(() -> session.isBusy()
+				? Mono.delay(BUSY_RECHECK, scheduler).then(closeWhenFree(session, closer)) : closer.startClose());
+	}
+
+	private Mono<Void> closeOne(Tm1Session session, @Nullable Closer closer) {
+		return session.close().doOnSuccess(v -> {
+			synchronized (this) {
+				if (closer != null) {
+					closing.remove(session, closer);
+				}
+				closedSessions++;
+			}
+		}).doOnError(e -> {
+			synchronized (this) {
+				if (closer != null) {
+					closing.remove(session, closer);
+				}
+			}
+			log.warn("Couldn't close an evicted TM1 session at {}: {}", serviceRoot(), e.toString());
+		}).onErrorResume(e -> Mono.empty());
 	}
 
 	/**
@@ -342,15 +360,25 @@ public final class Tm1SessionPool {
 
 		private final Tm1Session session;
 
+		/** Guarded by Tm1SessionPool.this: set once the session close actually starts. */
+		private @Nullable Mono<Void> started;
+
 		Closer(Tm1Session session) {
 			this.session = session;
 		}
 
-		@Override
-		protected void hookOnComplete() {
-			if (closing.remove(session, this)) {
-				closedSessions.incrementAndGet();
-			}
+		Mono<Void> startClose() {
+			return Mono.defer(() -> {
+				Mono<Void> work;
+				synchronized (Tm1SessionPool.this) {
+					if (closing.get(session) != this) {
+						return Mono.empty();
+					}
+					work = closeOne(session, this).cache();
+					started = work;
+				}
+				return work;
+			});
 		}
 
 		@Override
@@ -360,7 +388,11 @@ public final class Tm1SessionPool {
 
 		@Override
 		protected void hookFinally(SignalType type) {
-			closing.remove(session, this);
+			synchronized (Tm1SessionPool.this) {
+				if (started == null) {
+					closing.remove(session, this);
+				}
+			}
 		}
 
 	}

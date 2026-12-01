@@ -294,6 +294,32 @@ class Tm1SessionPoolTest {
 	}
 
 	@Test
+	void waitsForInFlightEvictedCloseWhenPoolCloses() {
+		Sinks.One<ClientResponse> closeAnswer = Sinks.one();
+		tm1.on(FakeTm1.CLOSE, r -> closeAnswer.asMono());
+		Tm1Session alice = pool.session(Tm1Identity.impersonating("alice"));
+		alice.execute(SERVER).block();
+
+		// Evict alice and let its grace period expire so its tm1.Close is in flight
+		time.advanceTimeBy(Duration.ofMinutes(11));
+		time.advanceTimeBy(Duration.ofSeconds(30));
+		assertThat(tm1.requests(FakeTm1.CLOSE)).hasSize(1);
+		assertThat(pool.stats().closing()).isEqualTo(1);
+		assertThat(pool.stats().closed()).isZero();
+
+		AtomicReference<Boolean> poolClosed = new AtomicReference<>(false);
+		pool.close().doOnTerminate(() -> poolClosed.set(true)).subscribe();
+		assertThat(poolClosed.get()).as("pool.close() waits for the in-flight evicted close").isFalse();
+
+		closeAnswer.tryEmitValue(FakeTm1.status(204));
+		pool.close().block(Duration.ofSeconds(5));
+		assertThat(poolClosed.get()).isTrue();
+		assertThat(tm1.requests(FakeTm1.CLOSE)).hasSize(1);
+		assertThat(pool.stats().closing()).isZero();
+		assertThat(pool.stats().closed()).isEqualTo(pool.stats().created());
+	}
+
+	@Test
 	void observesEvictionsWithTheirReason() {
 		pool.session(Tm1Identity.impersonating("alice"));
 		time.advanceTimeBy(Duration.ofMinutes(10));

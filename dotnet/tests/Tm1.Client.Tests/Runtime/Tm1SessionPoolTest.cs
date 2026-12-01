@@ -303,6 +303,32 @@ public sealed class Tm1SessionPoolTest : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WaitsForInFlightEvictedCloseWhenPoolCloses()
+    {
+        var closeAnswer = new ScriptedTm1.Pending();
+        _tm1.On(ScriptedTm1.Close, _ => closeAnswer.Task);
+        var alice = _pool.Session(Tm1Identity.Impersonating("alice"));
+        await alice.ExecuteAsync(Server);
+
+        // Evict alice and let its grace period expire so its tm1.Close is in flight
+        _time.Advance(TimeSpan.FromMinutes(11));
+        _time.Advance(TimeSpan.FromSeconds(30));
+        await ScriptedTm1.Eventually(() => _tm1.Requests(ScriptedTm1.Close).Count == 1, "for the evicted close to start");
+        Assert.Equal(1, _pool.Stats().Closing);
+        Assert.Equal(0, _pool.Stats().Closed);
+
+        var closing = _pool.CloseAsync();
+        await Task.Delay(20);
+        Assert.False(closing.IsCompleted); // pool.CloseAsync waits for the in-flight evicted close
+
+        closeAnswer.Answer(ScriptedTm1.Status(204));
+        await closing.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(_tm1.Requests(ScriptedTm1.Close));
+        Assert.Equal(0, _pool.Stats().Closing);
+        Assert.Equal(_pool.Stats().Created, _pool.Stats().Closed);
+    }
+
+    [Fact]
     public async Task ClosesEverySessionAtOnceIncludingThoseInTheirGracePeriod()
     {
         var alice = _pool.Session(Tm1Identity.Impersonating("alice"));

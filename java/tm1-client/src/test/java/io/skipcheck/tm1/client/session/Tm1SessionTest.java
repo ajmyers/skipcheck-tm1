@@ -667,7 +667,8 @@ class Tm1SessionTest {
 	void doesNotFollowRedirects() throws IOException {
 		AtomicBoolean redirectLogin = new AtomicBoolean(true);
 		AtomicInteger redirectedHits = new AtomicInteger();
-		HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		HttpServer server = HttpServer
+			.create(new InetSocketAddress(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), 0), 0);
 		String base = "http://127.0.0.1:" + server.getAddress().getPort();
 		server.createContext("/redirected", exchange -> {
 			redirectedHits.incrementAndGet();
@@ -681,6 +682,7 @@ class Tm1SessionTest {
 		});
 		server.createContext("/api/v1/ActiveSession", exchange -> {
 			if (exchange.getRequestURI().getPath().endsWith("tm1.Close")) {
+				exchange.getRequestBody().readAllBytes();
 				exchange.sendResponseHeaders(204, -1);
 			}
 			else if (redirectLogin.get()) {

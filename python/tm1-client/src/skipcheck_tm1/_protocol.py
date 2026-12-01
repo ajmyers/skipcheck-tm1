@@ -211,10 +211,19 @@ def session_cookie(set_cookies: Iterable[str]) -> str | None:
     return None
 
 
+def unexpected_status(status: int, location: str | None, method: str, url: str) -> Tm1ProtocolError:
+    message = (
+        f"TM1 answered with unexpected redirect {status} to {location}" if location and location.strip() else f"TM1 answered with unexpected status {status}"
+    )
+    return Tm1ProtocolError(message, None, method, url)
+
+
 def check(method: str, url: str, reply: Reply, classifier: Any = None) -> Reply:
-    """The reply, or the :class:`~skipcheck_tm1.errors.Tm1ApiError` for a refusal."""
+    """The reply, or the error for a refusal or unexpected 3xx status."""
     if reply.status >= 400:
         raise api_error(method, url, reply.status, reply.content, classifier)
+    if reply.status >= 300:
+        raise unexpected_status(reply.status, reply.headers.get("location"), method, url)
     return reply
 
 

@@ -586,6 +586,7 @@ public class Tm1SessionTest
         listener.Start();
         var baseUrl = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
         using var done = new CancellationTokenSource();
+        var handlers = new List<Task>();
         var accepting = Task.Run(async () =>
         {
             try
@@ -593,64 +594,93 @@ public class Tm1SessionTest
                 while (true)
                 {
                     var client = await listener.AcceptTcpClientAsync(done.Token);
-                    _ = Task.Run(async () =>
-                    {
-                        using (client)
+                    handlers.Add(
+                        Task.Run(async () =>
                         {
-                            var stream = client.GetStream();
-                            try
+                            using (client)
                             {
-                                var head = new StringBuilder();
-                                var one = new byte[1];
-                                while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, done.Token) == 1)
+                                var stream = client.GetStream();
+                                try
                                 {
-                                    head.Append((char)one[0]);
+                                    using var raw = new MemoryStream();
+                                    var one = new byte[1];
+                                    var matched = 0;
+                                    while (matched < 4 && await stream.ReadAsync(one, done.Token) == 1)
+                                    {
+                                        raw.WriteByte(one[0]);
+                                        matched = (matched, one[0]) switch
+                                        {
+                                            (0, (byte)'\r') => 1,
+                                            (1, (byte)'\n') => 2,
+                                            (2, (byte)'\r') => 3,
+                                            (3, (byte)'\n') => 4,
+                                            (_, (byte)'\r') => 1,
+                                            _ => 0,
+                                        };
+                                    }
+                                    var lines = Encoding.ASCII.GetString(raw.ToArray()).Split("\r\n");
+                                    var firstLine = lines[0];
+                                    var contentLength = 0;
+                                    foreach (var line in lines.Skip(1))
+                                    {
+                                        if (
+                                            line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+                                            && int.TryParse(line["Content-Length:".Length..].Trim(), out var parsed)
+                                        )
+                                        {
+                                            contentLength = parsed;
+                                        }
+                                    }
+                                    if (contentLength > 0)
+                                    {
+                                        var drain = new byte[contentLength];
+                                        await stream.ReadExactlyAsync(drain, done.Token);
+                                    }
+                                    string response;
+                                    if (firstLine.Contains("/redirected", StringComparison.Ordinal))
+                                    {
+                                        Interlocked.Increment(ref redirectedHits);
+                                        const string body = "{\"ID\":99,\"Name\":\"redirected\"}";
+                                        response =
+                                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                            + "Set-Cookie: TM1SessionId=redirected; Path=/api/; HttpOnly\r\n"
+                                            + "Set-Cookie: cam_passport=redirected; Path=/; HttpOnly\r\n"
+                                            + $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+                                    }
+                                    else if (firstLine.Contains("tm1.Close", StringComparison.Ordinal))
+                                    {
+                                        response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                    }
+                                    else if (firstLine.Contains("/api/v1/ActiveSession", StringComparison.Ordinal))
+                                    {
+                                        response = Volatile.Read(ref redirectLogin)
+                                            ? $"HTTP/1.1 302 Found\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                            : "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: TM1SessionId=s1; Path=/api/; HttpOnly\r\n"
+                                                + "Content-Length: 8\r\nConnection: close\r\n\r\n{\"ID\":1}";
+                                    }
+                                    else if (firstLine.Contains("/api/v1/Server", StringComparison.Ordinal))
+                                    {
+                                        response = $"HTTP/1.1 302 Found\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                    }
+                                    else if (firstLine.Contains("/cognos/api/v1/session", StringComparison.Ordinal))
+                                    {
+                                        response =
+                                            $"HTTP/1.1 307 Temporary Redirect\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                    }
+                                    else
+                                    {
+                                        response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                    }
+                                    await stream.WriteAsync(Encoding.UTF8.GetBytes(response), done.Token);
+                                    await stream.FlushAsync(done.Token);
                                 }
-                                var firstLine = head.ToString().Split("\r\n")[0];
-                                string response;
-                                if (firstLine.Contains("/redirected", StringComparison.Ordinal))
+                                catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
                                 {
-                                    Interlocked.Increment(ref redirectedHits);
-                                    const string body = "{\"ID\":99,\"Name\":\"redirected\"}";
-                                    response =
-                                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                                        + "Set-Cookie: TM1SessionId=redirected; Path=/api/; HttpOnly\r\n"
-                                        + "Set-Cookie: cam_passport=redirected; Path=/; HttpOnly\r\n"
-                                        + $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}";
+                                    // The test ended or client closed
                                 }
-                                else if (firstLine.Contains("tm1.Close", StringComparison.Ordinal))
-                                {
-                                    response = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                                }
-                                else if (firstLine.Contains("/api/v1/ActiveSession", StringComparison.Ordinal))
-                                {
-                                    response = Volatile.Read(ref redirectLogin)
-                                        ? $"HTTP/1.1 302 Found\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                                        : "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: TM1SessionId=s1; Path=/api/; HttpOnly\r\n"
-                                            + "Content-Length: 8\r\nConnection: close\r\n\r\n{\"ID\":1}";
-                                }
-                                else if (firstLine.Contains("/api/v1/Server", StringComparison.Ordinal))
-                                {
-                                    response = $"HTTP/1.1 302 Found\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                                }
-                                else if (firstLine.Contains("/cognos/api/v1/session", StringComparison.Ordinal))
-                                {
-                                    response =
-                                        $"HTTP/1.1 307 Temporary Redirect\r\nLocation: {baseUrl}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                                }
-                                else
-                                {
-                                    response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-                                }
-                                await stream.WriteAsync(Encoding.UTF8.GetBytes(response), done.Token);
-                                await stream.FlushAsync(done.Token);
                             }
-                            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
-                            {
-                                // The test ended or client closed
-                            }
-                        }
-                    });
+                        })
+                    );
                 }
             }
             catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException)
@@ -682,6 +712,7 @@ public class Tm1SessionTest
             await done.CancelAsync();
             listener.Stop();
             await accepting;
+            await Task.WhenAll(handlers);
         }
     }
 
