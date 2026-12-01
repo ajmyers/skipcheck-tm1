@@ -12,6 +12,8 @@ import {
 } from "../errors/index.js";
 import { parseJson } from "../json.js";
 import { Tm1SupportFacts } from "../generated/support.js";
+import type { Tm1Operation } from "../operation.js";
+import { RequestFeatures } from "./features.js";
 import { Tm1Request } from "../request.js";
 import {
   Tm1Capabilities,
@@ -93,6 +95,26 @@ export interface SupportPolicy {
   readonly mode: Tm1SupportMode;
   /** The caller's listener, or undefined for no one. */
   readonly listener: ((warning: Tm1SupportWarning) => void) | undefined;
+}
+
+/** The refusal of the first refused feature, thrown, or the warnings, which are heard. */
+function decided(
+  checked: readonly { support: Tm1Support; outcome: Tm1SupportOutcome }[],
+  version: Tm1Version | null,
+  policy: SupportPolicy,
+): Tm1SupportWarning[] {
+  const refused = checked.find((c) => c.outcome === "REFUSE");
+  if (refused) throw Tm1SupportWarning.of(refused.support, version).refusal();
+  const warnings = checked.filter((c) => c.outcome === "WARN").map((c) => Tm1SupportWarning.of(c.support, version));
+  for (const warning of warnings) {
+    try {
+      policy.listener?.(warning);
+    } catch {
+      // The caller's listener can't fail the call: the warning is about the call, and the client
+      // logs nothing, so there's nowhere else to report it
+    }
+  }
+  return warnings;
 }
 
 /** `WARN`, heard by no one. @internal */
@@ -543,8 +565,8 @@ export class Connection {
    * call, which the listener has heard, each once. Unlike Java's, it logs nothing: the TypeScript
    * client never does (see the architecture test), so the listener is the only way to hear a
    * warning. A conditional feature's setting is read the first time it's needed. A session that doesn't
-   * check capabilities doesn't read `$metadata` for this either: the facts alone answer. Nothing calls
-   * this before a request yet: requests don't carry their features (#494). */
+   * check capabilities doesn't read `$metadata` for this either: the facts alone answer. A request's
+   * own features are checked by {@link checkRequest}, against the facts alone. */
   async checkSupport(features: readonly string[], policy: SupportPolicy, signal?: AbortSignal): Promise<Tm1SupportWarning[]> {
     if (features.length === 0) return [];
     // A session that doesn't check $metadata doesn't read it for this either: the facts alone answer
@@ -560,18 +582,54 @@ export class Connection {
       }
       checked.push({ support, outcome: Tm1SupportModes.outcome(policy.mode, support, setting) });
     }
-    const refused = checked.find((c) => c.outcome === "REFUSE");
-    if (refused) throw Tm1SupportWarning.of(refused.support, version).refusal();
-    const warnings = checked.filter((c) => c.outcome === "WARN").map((c) => Tm1SupportWarning.of(c.support, version));
-    for (const warning of warnings) {
-      try {
-        policy.listener?.(warning);
-      } catch {
-        // The caller's listener can't fail the call: the warning is about the call, and the client
-        // logs nothing, so there's nowhere else to report it
-      }
+    return decided(checked, version, policy);
+  }
+
+  /** Checks a request's features before it's sent, as the policy's mode says, as the Java client's
+   * `Connection.checkRequest`: rejects with the refusal, or warns. The features are derived from the
+   * request ({@link RequestFeatures}) and checked against the support facts only, never `$metadata`,
+   * whose checks the session's prepare step has made. Nothing is read unless a derived feature could
+   * be a fact's; then the version, and `$metadata` for a write's type (unless the session doesn't
+   * check capabilities: then a write isn't checked). `OFF` checks nothing. */
+  async checkRequest(
+    method: string,
+    path: string,
+    operation: Tm1Operation | undefined,
+    body: () => unknown,
+    policy: SupportPolicy,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (policy.mode === "OFF") return;
+    // The body is written only for a write whose properties could matter: most requests skip it
+    const derived = RequestFeatures.of(method, path, operation, body);
+    if (!derived.couldMatch(Tm1SupportFacts.ALL)) return;
+    let capabilities: Tm1Capabilities | undefined;
+    let version: Tm1Version;
+    try {
+      capabilities = this.checkCapabilities && derived.writeCouldMatch(Tm1SupportFacts.ALL) ? await this.capabilities(signal) : undefined;
+      version = await this.versionOf(signal);
+    } catch (e) {
+      // A cancelled call stays cancelled. Otherwise what the check needs couldn't be read (a
+      // transient error, a reply without a version): the request goes out unchecked, as it did
+      // before the check, and fails on its own if the server is really gone
+      if (signal?.aborted) throw e;
+      return;
     }
-    return warnings;
+    const checked: { support: Tm1Support; outcome: Tm1SupportOutcome }[] = [];
+    for (const feature of new Set(derived.features(capabilities))) {
+      let support: Tm1Support;
+      try {
+        support = Tm1Support.of(feature, version, Tm1SupportFacts.ALL);
+      } catch (e) {
+        // Not a feature, such as a property name outside the grammar: nothing to check
+        if (e instanceof RangeError) continue;
+        throw e;
+      }
+      const condition = support.fact?.condition ?? null;
+      const setting = support.status === "CONDITIONAL" && condition !== null ? await this.wait(this.setting(condition), signal) : null;
+      checked.push({ support, outcome: Tm1SupportModes.outcome(policy.mode, support, setting) });
+    }
+    decided(checked, version, policy);
   }
 
   /** Whether a server setting is on, read from `ActiveConfiguration` once per session, with

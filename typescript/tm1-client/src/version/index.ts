@@ -575,6 +575,22 @@ export class Tm1Capabilities {
     readonly facts: readonly Tm1SupportFact[] = [],
   ) {}
 
+  /** @internal Each entity set's and singleton's type, unqualified, by `EntitySet name` or
+   * `Singleton name`: what a write to it sets the properties of (#506). */
+  containerTypes: ReadonlyMap<string, string> = new Map();
+
+  /** @internal The type a write sets the properties of: `Create` into an entity set, `Patch` of
+   * one of its entities (`keyed`) or of a singleton; undefined for anything else. */
+  targetType(target: string, verb: string, keyed: boolean): string | undefined {
+    if ((verb === "Create") !== keyed && this.containerTypes.has("EntitySet " + target)) return this.containerTypes.get("EntitySet " + target);
+    return verb === "Patch" && !keyed ? this.containerTypes.get("Singleton " + target) : undefined;
+  }
+
+  private carrying(copy: Tm1Capabilities): Tm1Capabilities {
+    copy.containerTypes = this.containerTypes;
+    return copy;
+  }
+
   /** Reads a `$metadata` document.
    * @throws Tm1ProtocolException if it isn't XML, has a DOCTYPE, isn't CSDL, or defines something this
    * client can't model, such as a bound operation with no binding parameter: never any other error */
@@ -613,6 +629,7 @@ export class Tm1Capabilities {
     const bound = new Map<string, Set<string>>();
     const sets = new Set<string>();
     const singletons = new Set<string>();
+    const containerTypes = new Map<string, string>();
     const imports = new Set<string>();
     const references = new Set<string>();
     for (const include of descendants(top, "Include")) {
@@ -690,6 +707,8 @@ export class Tm1Capabilities {
           for (const item of childrenOf(c, tag)) {
             endpoints.add(`${tag} ${item.attributes["Name"]}`);
             set.add(item.attributes["Name"]!);
+            const typed = item.attributes["EntityType"] ?? item.attributes["Type"];
+            if (typed !== undefined && !tag.endsWith("Import")) containerTypes.set(`${tag} ${item.attributes["Name"]}`, simple(typed));
             const imported = item.attributes["Action"] ?? item.attributes["Function"];
             if (imported !== undefined) importsOf.set(item.attributes["Name"]!, qualify(imported));
           }
@@ -698,44 +717,50 @@ export class Tm1Capabilities {
     }
     // An import's parameters, under its own name, once every schema is read
     for (const [name, imported] of importsOf) parameters.set(name, unbound.get(imported) ?? []);
-    return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters);
+    const capabilities = new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters);
+    capabilities.containerTypes = containerTypes;
+    return capabilities;
   }
 
   /** A copy that knows the server's product version, for the message of a refusal and for which
    * facts hold. */
   withProductVersion(productVersion: Tm1Version | undefined): Tm1Capabilities {
-    return new Tm1Capabilities(
-      this.schemaVersion,
-      productVersion,
-      this.endpoints,
-      this.types,
-      this.bound,
-      this.entitySets,
-      this.singletons,
-      this.imports,
-      this.references,
-      this.aliases,
-      this.parameters,
-      this.facts,
+    return this.carrying(
+      new Tm1Capabilities(
+        this.schemaVersion,
+        productVersion,
+        this.endpoints,
+        this.types,
+        this.bound,
+        this.entitySets,
+        this.singletons,
+        this.imports,
+        this.references,
+        this.aliases,
+        this.parameters,
+        this.facts,
+      ),
     );
   }
 
   /** A copy that knows what TM1 versions do beyond their `$metadata`, for {@link status}: the session
    * gives `Tm1SupportFacts.ALL`. */
   withFacts(facts: readonly Tm1SupportFact[]): Tm1Capabilities {
-    return new Tm1Capabilities(
-      this.schemaVersion,
-      this.productVersion,
-      this.endpoints,
-      this.types,
-      this.bound,
-      this.entitySets,
-      this.singletons,
-      this.imports,
-      this.references,
-      this.aliases,
-      this.parameters,
-      Object.freeze([...facts]),
+    return this.carrying(
+      new Tm1Capabilities(
+        this.schemaVersion,
+        this.productVersion,
+        this.endpoints,
+        this.types,
+        this.bound,
+        this.entitySets,
+        this.singletons,
+        this.imports,
+        this.references,
+        this.aliases,
+        this.parameters,
+        Object.freeze([...facts]),
+      ),
     );
   }
 

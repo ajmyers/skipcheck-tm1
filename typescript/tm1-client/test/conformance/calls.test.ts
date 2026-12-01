@@ -6,6 +6,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Tm1SupportFacts } from "../../src/generated/index.js";
+import type { Tm1SupportWarning } from "../../src/index.js";
 import { FakeTm1 } from "../support/fake-tm1.js";
 import { Repo } from "../support/repo.js";
 import * as codec from "./codec.js";
@@ -30,6 +32,7 @@ interface Case {
   take?: number;
   schema?: string;
   productVersion?: string;
+  warnings?: { feature: string; status: string; certified: boolean }[];
   exchanges: Entry[];
   result?: any;
   error?: codec.EncodedError;
@@ -73,6 +76,8 @@ describe("conformance with the Java client's recorded calls", () => {
       (reason ? it.skip : it)(c.id, async () => {
         const tm1 = new FakeTm1();
         tm1.productVersion = c.productVersion ?? fixture.session.productVersion;
+        // The settings the support facts' conditions name: unset, as Java's ConformanceTm1 answers them
+        tm1.activeConfiguration = Object.fromEntries(Tm1SupportFacts.ALL.filter((f) => f.condition !== null).map((f) => [f.condition!, null]));
         const schema = c.schema ?? fixture.session.schema;
         if (schema) tm1.metadata = readFileSync(Repo.snapshotFor(schema));
         // Each entry a list of exchanges: one, or an unordered group's, answered by the equal request
@@ -97,7 +102,8 @@ describe("conformance with the Java client's recorded calls", () => {
                   : undefined;
           return FakeTm1.reply(r.status, body, r.headers ?? {});
         };
-        const client = tm1.client() as unknown as Record<string, Record<string, (...args: unknown[]) => unknown>>;
+        const heard: Tm1SupportWarning[] = [];
+        const client = tm1.client((b) => b.onWarning((w) => heard.push(w))) as unknown as Record<string, Record<string, (...args: unknown[]) => unknown>>;
         const service = client[c.service];
         if (!service) throw new codec.Unknown("Tm1Client has no " + c.service);
         const method = service[c.method];
@@ -131,6 +137,8 @@ describe("conformance with the Java client's recorded calls", () => {
         answered.forEach(([sent, expected], i) => expect(codec.comparable(sent), `request ${i + 1}`).toBe(codec.comparable(expected)));
         const recorded = c.exchanges.reduce((n, x) => n + ("unordered" in x ? x.unordered.length : 1), 0);
         expect(tm1.requests.length, "requests sent").toBe(recorded);
+        // What the call warned about, as Java heard it (#506)
+        expect(heard.map((w) => [w.feature, w.status.toLowerCase(), w.certified])).toEqual((c.warnings ?? []).map((w) => [w.feature, w.status, w.certified]));
 
         if (c.error) {
           expect("error" in outcome ? outcome.error : outcome, "the error").toSatisfy(

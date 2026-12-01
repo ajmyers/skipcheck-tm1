@@ -48,6 +48,10 @@ export class FakeTm1 implements Tm1Transport {
   logins = 0;
   metadata: Uint8Array = SNAPSHOT;
   productVersion = "11.8.03500.6";
+  /** When set, answers reads of the settings it holds, in `ActiveConfiguration`, without recording
+   * them, as the version and `$metadata` aren't: null is unset (204). The conformance replays' reads
+   * of the support facts' conditions (#506); any other read is recorded and answered as usual. */
+  activeConfiguration: Record<string, unknown> | undefined = undefined;
   respond: Respond = () => ({});
 
   get last(): Recorded {
@@ -77,6 +81,16 @@ export class FakeTm1 implements Tm1Transport {
     }
     if (path === "/api/v1/Server?$select=ProductVersion") return FakeTm1.toResponse(FakeTm1.reply(200, { ProductVersion: this.productVersion }));
     if (path === "/api/v1/$metadata") return { status: 200, headers: {}, body: this.metadata };
+    const setting = path.slice("/api/v1/ActiveConfiguration/".length);
+    if (
+      this.activeConfiguration !== undefined &&
+      request.method === "GET" &&
+      path.startsWith("/api/v1/ActiveConfiguration/") &&
+      setting in this.activeConfiguration
+    ) {
+      const value = this.activeConfiguration[setting];
+      return FakeTm1.toResponse(value === null ? FakeTm1.reply(204) : FakeTm1.reply(200, { value }));
+    }
     const recorded = new Recorded(
       request.method,
       path.startsWith("/api/v1/") ? path.slice("/api/v1/".length) : path,
