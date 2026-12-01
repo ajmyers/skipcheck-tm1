@@ -331,6 +331,13 @@
 		},
 		{
 			"service" : "elements",
+			"method" : "get",
+			"params" : [ "dimension", "hierarchy", "element", "query" ],
+			"args" : [ "${dim}", "${dim}", "Hub", { "$query" : { "select" : [ "Name" ], "expand" : { "Edges" : { } } } } ],
+			"expect" : { "fields" : { "Name" : "Hub", "Edges" : [ { "ParentName" : "Hub", "ComponentName" : "B", "Weight" : 1.0 } ] } }
+		},
+		{
+			"service" : "elements",
 			"method" : "update",
 			"params" : [ "dimension", "hierarchy", "element", "patch" ],
 			"args" : [ "${dim}", "${dim}", "Top", { "$patch" : "ElementPatch", "json" : { "Components@odata.bind" : [ "Dimensions('${dim}')/Hierarchies('${dim}')/Elements('B')" ] } } ],

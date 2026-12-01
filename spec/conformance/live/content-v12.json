@@ -334,6 +334,49 @@
 		},
 		{
 			"service": "contents",
+			"method": "content",
+			"params": [
+				"document"
+			],
+			"args": [
+				{
+					"$type": "ContentPath",
+					"factory": "child",
+					"args": [
+						{
+							"$type": "ContentPath",
+							"factory": "child",
+							"args": [
+								{
+									"$type": "ContentPath",
+									"factory": "applications",
+									"args": []
+								},
+								"${app}",
+								{
+									"$enum": "ContentScope",
+									"name": "PUBLIC",
+									"json": "PUBLIC"
+								}
+							]
+						},
+						"${doc}-ref",
+						{
+							"$enum": "ContentScope",
+							"name": "PUBLIC",
+							"json": "PUBLIC"
+						}
+					]
+				}
+			],
+			"expect": {
+				"fields": {
+					"$bytes": "aGVsbG8gdGhlcmU="
+				}
+			}
+		},
+		{
+			"service": "contents",
 			"method": "create",
 			"params": [
 				"folder",
