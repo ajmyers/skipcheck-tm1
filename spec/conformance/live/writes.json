@@ -57,29 +57,29 @@
 			"service" : "cubes",
 			"method" : "create",
 			"params" : [ "cube" ],
-			"args" : [ { "$patch" : "CubeCreate", "json" : { "Name" : "${cube}", "Dimensions@odata.bind" : [ "Dimensions('${dim}')", "Dimensions('${month}')", "Dimensions('${third}')" ], "Rules" : "SKIPCHECK;", "DrillthroughRules" : "['A'] = S: 'x';", "AllowPersistentHolds" : true, "CalculationThresholdForStorage" : 50, "CellSecurityMostRestrictive" : true, "ViewStorageMaxMemory" : 1000 } } ],
+			"args" : [ { "$patch" : "CubeCreate", "json" : { "Name" : "${cube}", "Dimensions@odata.bind" : [ "Dimensions('${dim}')", "Dimensions('${month}')", "Dimensions('${third}')" ], "Rules" : "SKIPCHECK;", "DrillthroughRules" : "['A'] = S: 'x';", "AllowPersistentHolds" : true, "CalculationThresholdForStorage" : 50, "CellSecurityDefaultValue" : "Read", "CellSecurityMostRestrictive" : true, "ViewStorageMaxMemory" : 1000 } } ],
 			"expect" : { "fields" : { "Name" : "${cube}" } }
 		},
 		{
 			"service" : "cubes",
 			"method" : "get",
 			"params" : [ "name", "query" ],
-			"args" : [ "${cube}", { "$query" : { "select" : [ "Rules", "DrillthroughRules", "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityMostRestrictive", "ViewStorageMaxMemory" ] } } ],
-			"expect" : { "fields" : { "Rules" : "SKIPCHECK;", "DrillthroughRules" : "['A'] = S: 'x';", "AllowPersistentHolds" : true, "CalculationThresholdForStorage" : 50, "CellSecurityMostRestrictive" : true, "ViewStorageMaxMemory" : 1000 } }
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Rules", "DrillthroughRules", "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityDefaultValue", "CellSecurityMostRestrictive", "ViewStorageMaxMemory" ] } } ],
+			"expect" : { "fields" : { "Rules" : "SKIPCHECK;", "DrillthroughRules" : "['A'] = S: 'x';", "AllowPersistentHolds" : true, "CalculationThresholdForStorage" : 50, "CellSecurityDefaultValue" : "Read", "CellSecurityMostRestrictive" : true, "ViewStorageMaxMemory" : 1000 } }
 		},
 		{
 			"service" : "cubes",
 			"method" : "update",
 			"params" : [ "name", "patch" ],
-			"args" : [ "${cube}", { "$patch" : "CubePatch", "json" : { "DrillthroughRules" : "['A'] = S: 'y';", "AllowPersistentHolds" : false, "CalculationThresholdForStorage" : 60, "CellSecurityMostRestrictive" : false, "ViewStorageMaxMemory" : 2000 } } ],
+			"args" : [ "${cube}", { "$patch" : "CubePatch", "json" : { "DrillthroughRules" : "['A'] = S: 'y';", "AllowPersistentHolds" : false, "CalculationThresholdForStorage" : 60, "CellSecurityDefaultValue" : "Write", "CellSecurityMostRestrictive" : false, "ViewStorageMaxMemory" : 2000, "MeasuresDimension@odata.bind" : "Dimensions('${third}')", "TimeDimension@odata.bind" : "Dimensions('${month}')" } } ],
 			"expect" : { "none" : true }
 		},
 		{
 			"service" : "cubes",
 			"method" : "get",
 			"params" : [ "name", "query" ],
-			"args" : [ "${cube}", { "$query" : { "select" : [ "DrillthroughRules", "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityMostRestrictive", "ViewStorageMaxMemory" ] } } ],
-			"expect" : { "fields" : { "DrillthroughRules" : "['A'] = S: 'y';", "AllowPersistentHolds" : false, "CalculationThresholdForStorage" : 60, "CellSecurityMostRestrictive" : false, "ViewStorageMaxMemory" : 2000 } }
+			"args" : [ "${cube}", { "$query" : { "select" : [ "DrillthroughRules", "AllowPersistentHolds", "CalculationThresholdForStorage", "CellSecurityDefaultValue", "CellSecurityMostRestrictive", "ViewStorageMaxMemory" ] } } ],
+			"expect" : { "fields" : { "DrillthroughRules" : "['A'] = S: 'y';", "AllowPersistentHolds" : false, "CalculationThresholdForStorage" : 60, "CellSecurityDefaultValue" : "Write", "CellSecurityMostRestrictive" : false, "ViewStorageMaxMemory" : 2000 } }
 		},
 		{
 			"service" : "views",
@@ -564,7 +564,14 @@
 			"expect" : { "items" : { "Name" : [ "mine" ] } }
 		},
 		{
-			"tm1Before" : "12.0",
+			"tm1From" : "12.0",
+			"service" : "contents",
+			"method" : "create",
+			"params" : [ "folder", "scope", "entry" ],
+			"args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [  ] }, { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" }, { "$patch" : "FolderCreate", "json" : { "@odata.type" : "#ibm.tm1.api.v1.Folder", "Name" : "${app}" } } ],
+			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.Folder", "Name" : "${app}" } }
+		},
+		{
 			"service" : "contents",
 			"method" : "create",
 			"params" : [ "folder", "scope", "entry" ],
@@ -572,7 +579,6 @@
 			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.ChoreReference", "Name" : "${chore}" } }
 		},
 		{
-			"tm1Before" : "12.0",
 			"service" : "contents",
 			"method" : "create",
 			"params" : [ "folder", "scope", "entry" ],
@@ -580,7 +586,6 @@
 			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.DimensionReference", "Name" : "${dim}" } }
 		},
 		{
-			"tm1Before" : "12.0",
 			"service" : "contents",
 			"method" : "create",
 			"params" : [ "folder", "scope", "entry" ],
@@ -588,7 +593,6 @@
 			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.ProcessReference", "Name" : "${process}" } }
 		},
 		{
-			"tm1Before" : "12.0",
 			"service" : "contents",
 			"method" : "create",
 			"params" : [ "folder", "scope", "entry" ],
@@ -596,7 +600,6 @@
 			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.SubsetReference", "Name" : "${subset}" } }
 		},
 		{
-			"tm1Before" : "12.0",
 			"service" : "contents",
 			"method" : "create",
 			"params" : [ "folder", "scope", "entry" ],
@@ -610,6 +613,14 @@
 			"params" : [ "folder", "scope", "query" ],
 			"args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [  ] }, "${app}", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }, { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" }, { "$query" : { "select" : [ "Name" ], "orderBy" : [ "Name" ] } } ],
 			"expect" : { "items" : { "Name" : [ "inner", "${chore}", "${dim}", "${native}", "${process}", "${subset}" ] } }
+		},
+		{
+			"tm1From" : "12.0",
+			"service" : "contents",
+			"method" : "contents",
+			"params" : [ "folder", "scope", "query" ],
+			"args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [  ] }, "${app}", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }, { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" }, { "$query" : { "select" : [ "Name" ], "orderBy" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "${chore}", "${dim}", "${native}", "${process}", "${subset}" ] } }
 		},
 		{
 			"service" : "subsets",
@@ -741,7 +752,6 @@
 			"args" : [ "${dim}", "Sub", { "$enum" : "SubsetScope", "name" : "PRIVATE", "json" : "PRIVATE" }, "mine" ]
 		},
 		{
-			"tm1Before" : "12.0",
 			"service" : "contents",
 			"method" : "delete",
 			"params" : [ "entry" ],

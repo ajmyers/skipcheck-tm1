@@ -2,7 +2,7 @@
 	"specVersion" : 1,
 	"name" : "v12-operations",
 	"tm1From" : "12.5",
-	"description" : "TM1 v12 operations and navigations: Chore.ExecuteWithReturn (saved and transient), Cube rule stats, Cube MeasuresDimension/TimeDimension, and ExecuteMDX / MDXView.Execute with Context.",
+	"description" : "TM1 v12 operations and navigations: Chore.ExecuteWithReturn (saved and transient), Cube rule stats, Cube MeasuresDimension/TimeDimension, client-side refusal for removed v11 Cube.Reserve, and ExecuteMDX / MDXView.Execute with Context.",
 	"names" : [ "region", "measure", "cube", "view", "process", "chore", "transientChore", "cellset", "viewCellset" ],
 	"steps" : [
 		{
@@ -72,6 +72,13 @@
 			"params" : [ "name" ],
 			"args" : [ "${cube}" ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "reserve",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "error" : { "category" : "unsupported" } }
 		},
 		{
 			"service" : "cellsets",
