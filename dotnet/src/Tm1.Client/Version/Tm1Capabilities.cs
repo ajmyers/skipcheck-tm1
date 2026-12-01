@@ -22,6 +22,10 @@ public sealed class Tm1Capabilities
     private readonly Dictionary<string, HashSet<string>> _bound;
     private readonly HashSet<string> _entitySets;
     private readonly HashSet<string> _singletons;
+
+    /// <summary>Each entity set's and singleton's type, unqualified, by kind and name: what a write to it
+    /// sets the properties of (#506).</summary>
+    internal IReadOnlyDictionary<(string Kind, string Name), string> ContainerTypes { get; init; } = new Dictionary<(string, string), string>();
     private readonly HashSet<string> _imports;
     private readonly HashSet<string> _references;
     private readonly Dictionary<string, string> _aliases;
@@ -135,6 +139,7 @@ public sealed class Tm1Capabilities
         var parameters = new Dictionary<string, List<HashSet<string>>>();
         var unbound = new Dictionary<string, List<HashSet<string>>>();
         var importsOf = new Dictionary<string, string>();
+        var containerTypes = new Dictionary<(string, string), string>();
         var sets = new HashSet<string>();
         var singletons = new HashSet<string>();
         var imports = new HashSet<string>();
@@ -214,6 +219,13 @@ public sealed class Tm1Capabilities
                     {
                         endpoints.Add($"{tag} {Required(item, "Name")}");
                         set.Add(Required(item, "Name"));
+                        if (
+                            ((string?)item.Attribute("EntityType") ?? (string?)item.Attribute("Type")) is { } typed
+                            && !tag.EndsWith("Import", StringComparison.Ordinal)
+                        )
+                        {
+                            containerTypes[(tag, Required(item, "Name"))] = typed[(typed.LastIndexOf('.') + 1)..];
+                        }
                         if (((string?)item.Attribute("Action") ?? (string?)item.Attribute("Function")) is { } imported)
                         {
                             importsOf[Required(item, "Name")] = Qualify(imported);
@@ -227,7 +239,10 @@ public sealed class Tm1Capabilities
         {
             parameters[name] = unbound.TryGetValue(imported, out var overloads) ? overloads : [];
         }
-        return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters, []);
+        return new Tm1Capabilities(version, productVersion, endpoints, types, bound, sets, singletons, imports, references, aliases, parameters, [])
+        {
+            ContainerTypes = containerTypes,
+        };
     }
 
     private static void Add(Dictionary<string, List<HashSet<string>>> parameters, string key, IEnumerable<string> names)
@@ -242,7 +257,10 @@ public sealed class Tm1Capabilities
     /// <summary>A copy that knows the server's product version, for messages and for which facts
     /// hold.</summary>
     public Tm1Capabilities WithProductVersion(Tm1Version? productVersion) =>
-        new(SchemaVersion, productVersion, Endpoints, _types, _bound, _entitySets, _singletons, _imports, _references, _aliases, _parameters, Facts);
+        new(SchemaVersion, productVersion, Endpoints, _types, _bound, _entitySets, _singletons, _imports, _references, _aliases, _parameters, Facts)
+        {
+            ContainerTypes = ContainerTypes,
+        };
 
     /// <summary>A copy that knows what TM1 versions do beyond their <c>$metadata</c>, for
     /// <see cref="Status"/>.</summary>
@@ -262,7 +280,21 @@ public sealed class Tm1Capabilities
             _aliases,
             _parameters,
             facts.ToList().AsReadOnly()
-        );
+        )
+        {
+            ContainerTypes = ContainerTypes,
+        };
+    }
+
+    /// <summary>The type a write sets the properties of: <c>Create</c> into an entity set, <c>Patch</c> of
+    /// one of its entities (<paramref name="keyed"/>) or of a singleton; null for anything else.</summary>
+    internal string? TargetType(string target, string verb, bool keyed)
+    {
+        if ((verb == "Create") != keyed && ContainerTypes.TryGetValue(("EntitySet", target), out var set))
+        {
+            return set;
+        }
+        return verb == "Patch" && !keyed && ContainerTypes.TryGetValue(("Singleton", target), out var singleton) ? singleton : null;
     }
 
     /// <summary>What the server does with a feature. Its <c>$metadata</c> comes first: an endpoint it

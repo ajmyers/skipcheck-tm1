@@ -63,6 +63,12 @@ public sealed class FakeTm1 : HttpMessageHandler
 
     public string ProductVersion { get; set; } = "11.8.03500.6";
 
+    /// <summary>When set, answers reads of the settings it holds, in <c>ActiveConfiguration</c>, without
+    /// recording them, as the version and <c>$metadata</c> aren't: null is unset (204). The conformance
+    /// replays' reads of the support facts' conditions (#506); any other read is recorded and answered as
+    /// usual.</summary>
+    public Dictionary<string, object?>? ActiveConfiguration { get; set; }
+
     /// <summary>The answer to a recorded request: JSON (any object), a string (text), null (204), or an <see cref="HttpResponseMessage"/>.</summary>
     public Func<Recorded, object?> Respond { get; set; } = _ => new Dictionary<string, object?>();
 
@@ -96,6 +102,15 @@ public sealed class FakeTm1 : HttpMessageHandler
         if (path == "/api/v1/Server?$select=ProductVersion")
         {
             return Json(new Dictionary<string, object?> { ["ProductVersion"] = ProductVersion });
+        }
+        if (
+            ActiveConfiguration is not null
+            && request.Method == HttpMethod.Get
+            && path.StartsWith("/api/v1/ActiveConfiguration/", StringComparison.Ordinal)
+            && ActiveConfiguration.TryGetValue(path["/api/v1/ActiveConfiguration/".Length..], out var value)
+        )
+        {
+            return value is null ? new HttpResponseMessage(HttpStatusCode.NoContent) : Json(new Dictionary<string, object?> { ["value"] = value });
         }
         if (path == "/api/v1/$metadata")
         {

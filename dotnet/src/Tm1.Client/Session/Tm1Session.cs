@@ -253,6 +253,7 @@ public sealed class Tm1Session : IAsyncDisposable
             return (T)(await _batch.Add(this, request, r => Read(request, r)).ConfigureAwait(false))!;
         }
         request = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
+        await CheckRequestAsync(request, cancellationToken).ConfigureAwait(false);
         var reply = await SendAsync(request, Target(request.RelativeUri()), _async, _asyncWait, cancellationToken).ConfigureAwait(false);
         return Read(request, reply);
     }
@@ -284,6 +285,7 @@ public sealed class Tm1Session : IAsyncDisposable
             {
                 running = _connection.Running();
                 request = await PrepareAsync(request, cancellationToken).ConfigureAwait(false);
+                await CheckRequestAsync(request, cancellationToken).ConfigureAwait(false);
                 page = ReadPage(request, await SendAsync(request, Target(request.RelativeUri()), _async, _asyncWait, cancellationToken).ConfigureAwait(false));
             }
             while (true)
@@ -326,6 +328,19 @@ public sealed class Tm1Session : IAsyncDisposable
         }
         return capabilities;
     }
+
+    /// <summary>Checks the request's features before it's sent, as this view's mode says (#506): the
+    /// refusal, or warnings its listener hears. Once per call: a collection's next pages aren't
+    /// checked.</summary>
+    private Task CheckRequestAsync<T>(Tm1Request<T> request, CancellationToken ct) =>
+        _connection.CheckRequestAsync(
+            request.Method,
+            request.Path.ToString(),
+            request.Operation,
+            () => request.Body is null or byte[] ? null : request.Encode().Content,
+            Support,
+            ct
+        );
 
     /// <summary>The request as it can be sent to this server, as Java's <c>Connection.prepare</c>: what
     /// it needs is checked first, and so are the parameters an action's body or a function's path sends,
@@ -756,6 +771,8 @@ internal sealed class BatchQueue
         {
             Operation = request.Operation,
             Defaults = request.ParameterDefaults,
+            Path = request.Path.ToString(),
+            Support = view.Support,
         };
         lock (_entries)
         {
@@ -792,7 +809,19 @@ internal sealed class BatchQueue
             try
             {
                 var capabilities = await _sender.CheckAsync(e.Requirement, ct).ConfigureAwait(false);
-                sendable.Add(capabilities is null ? e : Prepared(e, capabilities, _sender.ServiceRoot()));
+                var ready = capabilities is null ? e : Prepared(e, capabilities, _sender.ServiceRoot());
+                // Then its features, as outside a batch: a refusal fails this call alone
+                await connection
+                    .CheckRequestAsync(
+                        ready.Method,
+                        ready.Path,
+                        ready.Operation,
+                        () => ready.Body is { } b ? JsonSerializer.SerializeToUtf8Bytes(b) : null,
+                        ready.Support,
+                        ct
+                    )
+                    .ConfigureAwait(false);
+                sendable.Add(ready);
             }
             catch (Exception error)
             {
@@ -926,6 +955,12 @@ internal sealed class BatchQueue
         public Tm1Operation? Operation { get; init; }
 
         public IReadOnlyDictionary<string, object> Defaults { get; init; } = new Dictionary<string, object>();
+
+        /// <summary>The request's path, relative to the service root, for its features.</summary>
+        public string Path { get; init; } = "";
+
+        /// <summary>How the view that queued it holds its features.</summary>
+        public SupportPolicy Support { get; init; } = SupportPolicy.Default;
     }
 }
 

@@ -693,8 +693,8 @@ internal sealed class Connection
     /// warnings for the call, which the listener has heard, each once. Unlike Java's, it logs
     /// nothing: the .NET client never does (see ArchitectureTests), so the listener is the only way to
     /// hear a warning. A conditional feature's setting is read the first time it's needed. A session that
-    /// doesn't check capabilities doesn't read <c>$metadata</c> for this either: the facts alone answer. Nothing calls
-    /// this before a request yet: requests don't carry their features (#494).</summary>
+    /// doesn't check capabilities doesn't read <c>$metadata</c> for this either: the facts alone answer. A request's own
+    /// features are checked by <see cref="CheckRequestAsync"/>, against the facts alone.</summary>
     internal async Task<IReadOnlyList<Tm1SupportWarning>> CheckSupportAsync(IReadOnlyList<string> features, SupportPolicy policy, CancellationToken ct)
     {
         if (features.Count == 0)
@@ -715,6 +715,90 @@ internal sealed class Connection
             }
             checkedOutcomes.Add((support, policy.Mode.Outcome(support, setting)));
         }
+        return Decided(checkedOutcomes, version, policy);
+    }
+
+    /// <summary>Checks a request's features before it's sent, as the policy's mode says, as the Java
+    /// client's <c>Connection.checkRequest</c>: throws the refusal, or warns. The features are derived
+    /// from the request (<see cref="RequestFeatures"/>) and checked against the support facts only, never
+    /// <c>$metadata</c>, whose checks the session's prepare step has made. Nothing is read unless a derived
+    /// feature could be a fact's; then the version, and <c>$metadata</c> for a write's type (unless the
+    /// session doesn't check capabilities: then a write isn't checked). <see cref="Tm1SupportMode.Off"/>
+    /// checks nothing.</summary>
+    internal async Task CheckRequestAsync(string method, string path, Tm1Operation? operation, Func<byte[]?> body, SupportPolicy policy, CancellationToken ct)
+    {
+        if (policy.Mode == Tm1SupportMode.Off)
+        {
+            return;
+        }
+        // The body is written only for a write whose properties could matter: most requests skip it
+        var derived = RequestFeatures.Of(method, path, operation, () => WrittenJson(body()));
+        if (!derived.CouldMatch(Model.Tm1SupportFacts.All))
+        {
+            return;
+        }
+        Tm1Capabilities? capabilities;
+        Tm1Version version;
+        try
+        {
+            capabilities = CheckCapabilities && derived.WriteCouldMatch(Model.Tm1SupportFacts.All) ? await CapabilitiesAsync(ct).ConfigureAwait(false) : null;
+            version = await VersionAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // What the check needs couldn't be read (a transient error, a reply without a version): the
+            // request goes out unchecked, as it did before the check, and fails on its own if the server
+            // is really gone
+            return;
+        }
+        var checkedOutcomes = new List<(Tm1Support Support, Tm1SupportOutcome Outcome)>();
+        foreach (var feature in derived.Features(capabilities).Distinct())
+        {
+            Tm1Support support;
+            try
+            {
+                support = Tm1Support.Of(feature, version, Model.Tm1SupportFacts.All);
+            }
+            catch (ArgumentException)
+            {
+                // Not a feature, such as a property name outside the grammar: nothing to check
+                continue;
+            }
+            bool? setting = null;
+            if (support.Status == Tm1SupportStatus.Conditional && support.Fact?.Condition is { } condition)
+            {
+                setting = await SettingAsync(condition).WaitAsync(ct).ConfigureAwait(false);
+            }
+            checkedOutcomes.Add((support, policy.Mode.Outcome(support, setting)));
+        }
+        Decided(checkedOutcomes, version, policy);
+    }
+
+    private static JsonElement? WrittenJson(byte[]? body)
+    {
+        if (body is null)
+        {
+            return null;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            // Not JSON: there are no properties to check
+            return null;
+        }
+    }
+
+    /// <summary>The refusal of the first refused feature, thrown, or the warnings, which are heard.</summary>
+    private static List<Tm1SupportWarning> Decided(
+        List<(Tm1Support Support, Tm1SupportOutcome Outcome)> checkedOutcomes,
+        Tm1Version? version,
+        SupportPolicy policy
+    )
+    {
         foreach (var (support, outcome) in checkedOutcomes)
         {
             if (outcome == Tm1SupportOutcome.Refuse)
