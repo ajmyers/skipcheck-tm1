@@ -125,4 +125,9 @@ export class KeycloakContainer extends GenericContainer {
     if (response.status !== 200 || !m) throw new IllegalStateException(`Keycloak refused ${user} (HTTP ${response.status}): ${body}`);
     return m[1]!;
   }
+  /** Stops Keycloak, then removes a network a `Tm1EngineContainer` made and left under it, if
+   * nothing else of yours is still on it. */
+  override async stop(): Promise<void> {
+    await super.stop();
+  }
 }

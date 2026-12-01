@@ -60,6 +60,9 @@ export abstract class GenericContainer implements Startable {
   #reuse = false;
   #wait: WaitFor | undefined;
   #container: StartedTestContainer | undefined;
+  // What's left to do once it stops, once for each key: removing a network an engine made and
+  // left under it
+  readonly #afterStop = new Map<Network, () => Promise<void>>();
   #starting: Promise<void> | undefined;
 
   protected constructor(image: string) {
@@ -295,10 +298,24 @@ export abstract class GenericContainer implements Startable {
    * run on. */
   async stop(): Promise<void> {
     await this.#starting?.catch(() => undefined);
-    const c = this.#container;
-    if (!c) return;
-    this.#container = undefined;
-    await c.stop();
+    try {
+      const c = this.#container;
+      if (!c) return;
+      this.#container = undefined;
+      await c.stop();
+    } finally {
+      // Whatever removing the container said. Cleanup for another container: this one is stopped
+      // whatever it says, and a network Docker won't remove doesn't fail the stop
+      const pending = [...this.#afterStop.values()];
+      this.#afterStop.clear();
+      for (const action of pending) await action().catch(() => undefined);
+    }
+  }
+
+  /** Has `action` run once it next stops: once for `key`, however often it's asked for.
+   * @internal */
+  afterStop(key: Network, action: () => Promise<void>): void {
+    this.#afterStop.set(key, action);
   }
 
   /** Stops it, for `await using`: the same as {@link stop}. */
