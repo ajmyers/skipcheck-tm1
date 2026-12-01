@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Repo } from "../support/repo.js";
 import { allMembers, declarations } from "../support/sources.js";
@@ -69,12 +69,27 @@ const PENDING = new Set<string>([]);
 
 const JAVA = Repo.javaClient;
 
-/** The public methods of a Java class, or of its nested class `nested`. An interface's members
- * count as public. */
+/** The public methods (and record components) of a Java class, or of its nested class `nested`. An
+ * interface's members count as public. */
 export function javaMembers(file: string, nested: string | undefined): string[] {
-  const lines = readFileSync(file, "utf8").split("\n");
+  const source = readFileSync(file, "utf8");
+  const lines = source.split("\n");
   const isInterface = lines.some((l) => /^public\s+(sealed\s+)?interface\s+/.test(l));
   const result: string[] = [];
+  const owner = nested ?? basename(file, ".java");
+  const recordRe =
+    nested === undefined ? new RegExp(`public\\s+record\\s+${owner}\\s*\\(([^)]*)\\)`, "s") : new RegExp(`\\brecord\\s+${owner}\\s*\\(([^)]*)\\)`, "s");
+  const record = recordRe.exec(source);
+  if (record) {
+    for (const component of record[1]!.split(",")) {
+      const parts = component
+        .replace(/@Nullable\b/g, "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      if (parts.length > 0) result.push(parts[parts.length - 1]!);
+    }
+  }
   let current: string | undefined;
   for (const line of lines) {
     const type = /^\t(public\s+)?(static\s+)?(final\s+)?(sealed\s+)?(class|record|interface|enum)\s+(?<name>\w+)/.exec(line);
@@ -128,6 +143,11 @@ describe("Java runtime parity", () => {
       return;
     }
     expect(found, `${name} lacks`).toEqual([]);
+  });
+
+  it("reads Java record components as members", () => {
+    expect(javaMembers(join(JAVA, "session/Tm1Timeouts.java"), undefined)).toEqual(expect.arrayContaining(["connect", "refusedLogin"]));
+    expect(javaMembers(join(JAVA, "session/Tm1SessionPool.java"), "Stats")).toEqual(expect.arrayContaining(["held", "evictedIdle"]));
   });
 
   it("lists only Java members that exist", () => {
