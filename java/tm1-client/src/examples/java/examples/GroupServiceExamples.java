@@ -2,6 +2,8 @@
 
 package examples;
 
+import java.util.stream.Stream;
+
 import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.model.Group;
 import io.skipcheck.tm1.client.model.GroupCreate;
@@ -29,6 +31,19 @@ final class GroupServiceExamples {
 		ODataPath users = ODataPath.of("Users");
 		return tm1.groups()
 			.create(GroupCreate.builder().name("Planners").bindUsers(users.key("alice"), users.key("bob")).build());
+		// @end
+	}
+
+	Mono<Void> addUser(Tm1Client tm1) {
+		// @start region = add-user
+		// alice added to an existing group, keeping her others: setGroups replaces her
+		// groups, so it gets the ones she's in plus this one
+		return tm1.users()
+			.groups("alice", ODataQuery.none().select(Group.NAME))
+			.map(Group::name)
+			.collectList()
+			.flatMap(groups -> tm1.users()
+				.setGroups("alice", Stream.concat(groups.stream(), Stream.of("Planners")).toList()));
 		// @end
 	}
 

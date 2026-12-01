@@ -9,14 +9,20 @@ using Skipcheck.Tm1.Client.Session;
 
 namespace Skipcheck.Tm1.Client.Services;
 
-/// <summary>Security groups: <c>/Groups</c> and their users. A user's membership is set from the
-/// user's side, with <see cref="UserService.SetGroupsAsync"/>.
+/// <summary>Security groups: <c>/Groups</c> and their users. A user joins an existing group from the
+/// user's side: <see cref="UserService.SetGroupsAsync"/> replaces all of the user's groups, so it
+/// takes the groups they're in plus the new one.
 /// <para>List a group's members:</para>
 /// <code>await foreach (var user in tm1.Groups.UsersAsync("Finance")) { Console.WriteLine(user.Name); }</code>
 /// <para>Create a group with its users:</para>
 /// <code>
 /// var users = ODataPath.Of("Users");
 /// await tm1.Groups.CreateAsync(GroupCreate.Builder().Name("Planners").BindUsers(users.Key("alice"), users.Key("bob")).Build());
+/// </code>
+/// <para>Add a user to an existing group, keeping their other groups:</para>
+/// <code>
+/// var groups = await tm1.Users.GroupsAsync("alice").Select(g => g.Name!).ToListAsync();
+/// await tm1.Users.SetGroupsAsync("alice", [.. groups, "Planners"]);
 /// </code>
 /// </summary>
 public sealed class GroupService : Tm1Service
@@ -39,8 +45,9 @@ public sealed class GroupService : Tm1Service
 
     /// <summary><c>POST Groups</c>: creates a group, with the users the create binds
     /// (<c>GroupCreate.CreateBuilder.BindUsers</c>) or nests (new users, created with it). It needs a name.
-    /// Afterwards, a user's membership is set from the user's side, <see cref="UserService.SetGroupsAsync"/>:
-    /// a group PATCH would replace its users.</summary>
+    /// Afterwards, a user joins it from the user's side, with the groups they're in plus this one
+    /// (<see cref="UserService.SetGroupsAsync"/> replaces them all): a group PATCH would replace the
+    /// group's users.</summary>
     [Tm1Endpoint("EntitySet Groups")]
     public Task<Group> CreateAsync(GroupCreate group, CancellationToken cancellationToken = default) =>
         Session.ExecuteAsync(Tm1Request.Post<Group>(Groups, Require(group, nameof(group))), cancellationToken);

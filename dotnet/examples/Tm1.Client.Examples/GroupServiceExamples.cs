@@ -27,4 +27,14 @@ public static class GroupServiceExamples
         return await tm1.Groups.CreateAsync(GroupCreate.Builder().Name("Planners").BindUsers(users.Key("alice"), users.Key("bob")).Build());
         // @end
     }
+
+    public static async Task AddUser(Tm1Client tm1)
+    {
+        // @start region = add-user
+        // alice added to an existing group, keeping her others: SetGroupsAsync replaces her
+        // groups, so it gets the ones she's in plus this one
+        var groups = await tm1.Users.GroupsAsync("alice", ODataQuery.None().Select(Group.Fields.Name)).Select(group => group.Name!).ToListAsync();
+        await tm1.Users.SetGroupsAsync("alice", [.. groups, "Planners"]);
+        // @end
+    }
 }

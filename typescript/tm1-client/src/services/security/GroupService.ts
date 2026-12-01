@@ -10,8 +10,9 @@ import { Tm1Service, type Tm1Endpoints } from "../service.js";
 
 const GROUPS = ODataPath.of("Groups");
 
-/** Security groups: `/Groups` and their users. A user's membership is set from the user's side,
- * with `UserService.setGroups`.
+/** Security groups: `/Groups` and their users. A user joins an existing group from the user's side:
+ * `UserService.setGroups` replaces all of the user's groups, so it takes the groups they're in plus the
+ * new one.
  *
  * List a group's members:
  * ```ts
@@ -21,6 +22,11 @@ const GROUPS = ODataPath.of("Groups");
  * ```ts
  * const users = ODataPath.of("Users");
  * await tm1.groups.create(GroupCreate.builder().name("Planners").bindUsers(users.key("alice"), users.key("bob")).build());
+ * ```
+ * Add a user to an existing group, keeping their other groups:
+ * ```ts
+ * const groups = (await tm1.users.groups("alice").toArray()).map((g) => g.Name!);
+ * await tm1.users.setGroups("alice", [...groups, "Planners"]);
  * ```
  */
 export class GroupService extends Tm1Service {
@@ -46,8 +52,8 @@ export class GroupService extends Tm1Service {
 
   /** `POST Groups`: creates a group, with the users the create binds (`GroupCreate.builder().bindUsers(…)`)
    * or nests (new users, created with it). It needs a name; returns the group as created. Afterwards, a
-   * user's membership is set from the user's side, `UserService.setGroups`: a group PATCH would replace
-   * its users. */
+   * user joins it from the user's side, with the groups they're in plus this one (`UserService.setGroups`
+   * replaces them all): a group PATCH would replace the group's users. */
   create(group: GroupCreate, options?: Tm1CallOptions): Promise<Group> {
     return this.session.execute(Tm1Request.post(GROUPS, required(group, "group"), Group), options);
   }

@@ -20,3 +20,12 @@ def create(tm1: Tm1Client) -> Group:
     users = ODataPath.of("Users")
     return tm1.groups.create(GroupCreate.builder().name("Planners").bind_users(users.key("alice"), users.key("bob")).build())
     # @end
+
+
+def add_user(tm1: Tm1Client) -> None:
+    # @start region = add-user
+    # alice added to an existing group, keeping her others: set_groups replaces her
+    # groups, so it gets the ones she's in plus this one
+    groups = [group.name for group in tm1.users.groups("alice", ODataQuery.none().select(Group.NAME)) if group.name]
+    tm1.users.set_groups("alice", [*groups, "Planners"])
+    # @end

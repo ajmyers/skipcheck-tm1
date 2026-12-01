@@ -127,8 +127,9 @@ def _action(operation: Tm1Operation, path: ODataPath) -> Tm1Request[Any]:
 
 
 class GroupService(Service):
-    """Security groups: ``/Groups`` and their users. A user's membership is set from the user's
-    side, with ``UserService.set_groups``.
+    """Security groups: ``/Groups`` and their users. A user joins an existing group from the user's
+    side: ``UserService.set_groups`` replaces all of the user's groups, so it takes the groups
+    they're in plus the new one.
 
     List a group's members::
 
@@ -138,6 +139,11 @@ class GroupService(Service):
 
         users = ODataPath.of("Users")
         await tm1.groups.create(GroupCreate.builder().name("Planners").bind_users(users.key("alice"), users.key("bob")).build())
+
+    Add a user to an existing group, keeping their other groups::
+
+        groups = [g.name for g in await tm1.users.groups("alice", ODataQuery.none().select(Group.NAME)) if g.name]
+        await tm1.users.set_groups("alice", [*groups, "Planners"])
     """
 
     @endpoint("EntitySet Groups")
@@ -154,8 +160,9 @@ class GroupService(Service):
     async def create(self, group: Any) -> Group:
         """``POST Groups``: creates a group, with the users the create binds
         (``GroupCreate.Builder.bind_users``) or nests (new users, created with it). It needs a name.
-        Afterwards, a user's membership is set from the user's side, ``UserService.set_groups``: a
-        group PATCH would replace its users."""
+        Afterwards, a user joins it from the user's side, with the groups they're in plus this one
+        (``UserService.set_groups`` replaces them all): a group PATCH would replace the group's
+        users."""
         return await self._session.execute(Tm1Request.post(_GROUPS, _require(group, "group"), Group))
 
     @endpoint("EntitySet Groups")
