@@ -283,9 +283,11 @@ export class Tm1Session implements AsyncDisposable {
   private async *items<T>(request: Tm1Request<T>, first: Page<T>, signal: AbortSignal | undefined): AsyncGenerator<T> {
     // The link carries the query and TM1's options already. A GET with no body, whatever the first
     // request was (#414): the link names a page to read, and an action's POST sent to it would run
-    // the action again. The request's headers and timeout go with it
+    // the action again. The request's timeout goes with it, and its headers but NOT_ON_A_NEXT_PAGE
     let later = Tm1Request.list<T>(request.path, ODataQuery.none(), request.type);
-    for (const [name, value] of Object.entries(request.headers)) later = later.withHeader(name, value);
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (!NOT_ON_A_NEXT_PAGE.has(name.toLowerCase())) later = later.withHeader(name, value);
+    }
     if (request.timeout !== undefined) later = later.withTimeout(request.timeout);
     // A stream is a request still running until it is finished or stopped, however long the caller
     // takes over a page: a pool keeps its session open meanwhile
@@ -479,6 +481,19 @@ function encode(request: Tm1Request<unknown>): [Uint8Array | undefined, string |
 
 /** A collection's page, as Java's `ODataCollectionDecoder`: its items (nulls dropped) and its next
  * link. An error, or anything but a collection, is a {@link Tm1ProtocolException}. */
+/** The headers of a request that a collection's next page leaves off, in lower case: those about a
+ * body, which the page's GET doesn't have, and the conditions on the first request's resource (RFC
+ * 9110 §13.1), which aren't about the page. Every client leaves off the same ones. */
+const NOT_ON_A_NEXT_PAGE: ReadonlySet<string> = new Set([
+  "content-type",
+  "content-length",
+  "if-match",
+  "if-none-match",
+  "if-modified-since",
+  "if-unmodified-since",
+  "if-range",
+]);
+
 function readPage<T>(request: Tm1Request<T>, reply: Reply): Page<T> {
   if (reply.body.length === 0) throw new Tm1ProtocolException(`TM1 sent an empty response where a collection was expected for ${request.toString()}`);
   const doc = parse(request, reply);
