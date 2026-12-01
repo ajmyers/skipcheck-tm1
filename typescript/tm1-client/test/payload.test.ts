@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as model from "../src/generated/index.js";
@@ -104,24 +104,47 @@ const JAVA_DATE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d*[1-9])?)?Z$/;
 /** The payloads the Java client captured from a real TM1 read into the model and back, as its
  * PayloadRoundTripTest: what reading changes (enum fallbacks) would show as a difference. */
 describe("payloads", () => {
-  const payloads: [string, Tm1Model<unknown>][] = [
-    ["server", model.Server],
-    ["configuration", model.Configuration],
-    ["active-session", model.Session],
-    ["users", model.User],
-    ["groups", model.Group],
-    ["dimension", model.Dimension],
-    ["members", model.Member],
-    ["cube", model.Cube],
-    ["views", model.View],
-    ["process", model.Process],
-    ["chore", model.Chore],
-    ["threads", model.Thread],
-    ["cellset", model.Cellset],
-  ];
+  const payloadTypes: Record<string, Tm1Model<unknown>> = {
+    server: model.Server,
+    configuration: model.Configuration,
+    "static-configuration": model.ServerSettings,
+    "active-session": model.Session,
+    users: model.User,
+    groups: model.Group,
+    dimension: model.Dimension,
+    members: model.Member,
+    cube: model.Cube,
+    views: model.View,
+    process: model.Process,
+    chore: model.Chore,
+    threads: model.Thread,
+    contents: model.Entry,
+    cellset: model.Cellset,
+    metrics: model.Metric,
+    "chore-execute-result": model.ChoreExecuteResult,
+  };
+  const versions = readdirSync(Repo.payloads, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort();
+  if (!versions.includes("11.8.35") || !versions.includes("12.6.0")) {
+    throw new Error(`expected 11.8.35 and 12.6.0 payload directories, found ${versions.join(", ")}`);
+  }
+  const payloads: [string, string, Tm1Model<unknown>][] = versions.flatMap((version) => {
+    const files = readdirSync(join(Repo.payloads, version))
+      .filter((f) => f.endsWith(".json"))
+      .sort();
+    if (files.length === 0) throw new Error(`no payload files in ${version}`);
+    return files.map((f) => {
+      const stem = f.slice(0, -".json".length);
+      const type = payloadTypes[stem];
+      if (!type) throw new Error(`unmapped payload ${version}/${stem}`);
+      return [version, stem, type] as [string, string, Tm1Model<unknown>];
+    });
+  });
 
-  it.each(payloads)("decodes and encodes back to the same JSON: %s", (payload, type) => {
-    const text = readFileSync(join(Repo.payloads, payload + ".json"), "utf8");
+  it.each(payloads)("decodes and encodes back to the same JSON: %s/%s", (version, payload, type) => {
+    const text = readFileSync(join(Repo.payloads, version, payload + ".json"), "utf8");
     const doc = JSON.parse(text) as Record<string, unknown>;
     const items = Array.isArray(doc["value"]) ? (doc["value"] as unknown[]) : [doc];
     expect(items.length).toBeGreaterThan(0);
@@ -151,8 +174,11 @@ describe("payloads", () => {
   });
 
   it("chooses a subtype by @odata.type", () => {
-    const views = (JSON.parse(readFileSync(join(Repo.payloads, "views.json"), "utf8")) as { value: View[] }).value.map((v) => readAs(View, v));
-    for (const v of views) expect(["NativeView", "MDXView"]).toContain(typeOf(View, v));
+    for (const version of versions) {
+      const views = (JSON.parse(readFileSync(join(Repo.payloads, version, "views.json"), "utf8")) as { value: View[] }).value.map((v) => readAs(View, v));
+      expect(views.length).toBeGreaterThan(0);
+      for (const v of views) expect(["NativeView", "MDXView"]).toContain(typeOf(View, v));
+    }
     expect(typeOf(View, readAs(View, { "@odata.type": "#tm1.MDXView", Name: "a" }))).toBe("MDXView");
     const unknown = readAs(View, { "@odata.type": "#tm1.FutureView", Name: "a" });
     expect([typeOf(View, unknown), unknown.Name]).toEqual(["View", "a"]);

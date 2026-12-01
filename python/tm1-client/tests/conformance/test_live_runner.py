@@ -377,6 +377,7 @@ ONE_REQUEST_V12 = [
     "content-v12",
     "jobs",
     "round-trips-v12",
+    "settings-v12",
     "v12-operations",
     "writes-v12",
 ]

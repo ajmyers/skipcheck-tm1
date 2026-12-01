@@ -287,7 +287,7 @@ class ConformanceScenariosTest {
 			"logs", "sandboxes-operations");
 
 	private static final List<String> ONE_REQUEST_V12 = List.of("content-multipart", "content-v12", "jobs",
-			"round-trips-v12", "v12-operations", "writes-v12");
+			"round-trips-v12", "settings-v12", "v12-operations", "writes-v12");
 
 	private static List<String> oneRequestV11() {
 		return ONE_REQUEST_V11;

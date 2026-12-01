@@ -2,6 +2,9 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  Annotation,
+  AnnotationCreate,
+  ApplicationContextFacetValueCreate,
   Chore,
   ChoreCreate,
   ChorePatch,
@@ -114,5 +117,22 @@ describe("writes made from what was read", () => {
     expect(JSON.stringify(root)).toBe('{"Name":"Default"}');
     // What a subtype's create needs is its own builder's to check
     expect(() => NativeViewCreate.builder().name("Default").build()).toThrow(/Columns/);
+  });
+
+  it("binds annotation dimensional context members with escaping", () => {
+    const read = readAs(Annotation, {
+      Text: "note",
+      DimensionalContext: [
+        { Name: "O'Brien", UniqueName: "[Region].[O'Brien]" },
+        { Name: "Jan", UniqueName: "[Month].[Fiscal].[Jan]" },
+      ],
+    });
+    const facet = ApplicationContextFacetValueCreate.builder().bindFacet(ODataPath.of("ApplicationContextFacets").key("}Cubes")).value("Sales").build();
+    const create = JSON.parse(JSON.stringify(AnnotationCreate.builder(read).applicationContext([facet]).build())) as Record<string, unknown>;
+    expect(create.Text).toBe("note");
+    expect(create["DimensionalContext@odata.bind"]).toEqual([
+      "Dimensions('Region')/Hierarchies('Region')/Members('O''Brien')",
+      "Dimensions('Month')/Hierarchies('Fiscal')/Members('Jan')",
+    ]);
   });
 });

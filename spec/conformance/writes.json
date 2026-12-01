@@ -845,6 +845,453 @@
 					}
 				]
 			}
+		},
+		{
+			"id": "a native view's create copies Columns, Rows, Titles, flags, and undeclared properties while binding Title Selected",
+			"type": "NativeView",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.NativeView",
+				"Name": "Summary",
+				"SuppressEmptyColumns": true,
+				"SuppressEmptyRows": false,
+				"FormatString": "0.00",
+				"Columns": [
+					{
+						"Subset": {
+							"Name": "Months",
+							"UniqueName": "[Month].[Month].[Months]"
+						}
+					}
+				],
+				"Rows": [
+					{
+						"Subset": {
+							"Name": "Regions",
+							"UniqueName": "[Region].[Region].[Regions]"
+						}
+					}
+				],
+				"Titles": [
+					{
+						"Subset": {
+							"Name": "Measures",
+							"UniqueName": "[Measure].[Measure].[Measures]"
+						},
+						"Selected": {
+							"Name": "Amount",
+							"UniqueName": "[Measure].[Measure].[Amount]"
+						}
+					}
+				],
+				"Attributes": {
+					"Caption": "Summary"
+				},
+				"CustomTag": "v1"
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.NativeView",
+				"Name": "Summary",
+				"SuppressEmptyColumns": true,
+				"SuppressEmptyRows": false,
+				"FormatString": "0.00",
+				"Columns": [
+					{}
+				],
+				"Rows": [
+					{}
+				],
+				"Titles": [
+					{
+						"Selected@odata.bind": "Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"
+					}
+				],
+				"CustomTag": "v1"
+			}
+		},
+		{
+			"id": "a native view's create needs Columns",
+			"type": "NativeView",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.NativeView",
+				"Name": "MissingCols",
+				"Rows": [
+					{}
+				]
+			},
+			"error": "Columns"
+		},
+		{
+			"id": "a native view's create needs Rows",
+			"type": "NativeView",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.NativeView",
+				"Name": "MissingRows",
+				"Columns": [
+					{}
+				]
+			},
+			"error": "Rows"
+		},
+		{
+			"id": "a native view's patch keeps Columns, Rows, Titles, and flags without Name or Attributes",
+			"type": "NativeView",
+			"write": "patch",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.NativeView",
+				"Name": "Summary",
+				"SuppressEmptyColumns": false,
+				"SuppressEmptyRows": true,
+				"FormatString": "0.0",
+				"Columns": [
+					{
+						"Subset": {
+							"Name": "Months"
+						}
+					}
+				],
+				"Rows": [
+					{
+						"Subset": {
+							"Name": "Regions"
+						}
+					}
+				],
+				"Titles": [
+					{
+						"Selected": {
+							"Name": "Amount",
+							"UniqueName": "[Measure].[Amount]"
+						}
+					}
+				],
+				"Attributes": {
+					"Caption": "Summary"
+				}
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.NativeView",
+				"SuppressEmptyColumns": false,
+				"SuppressEmptyRows": true,
+				"FormatString": "0.0",
+				"Columns": [
+					{}
+				],
+				"Rows": [
+					{}
+				],
+				"Titles": [
+					{
+						"Selected@odata.bind": "Dimensions('Measure')/Hierarchies('Measure')/Elements('Amount')"
+					}
+				]
+			}
+		},
+		{
+			"id": "an MDX view's patch copies MDX and undeclared properties without Name or Attributes",
+			"type": "MDXView",
+			"write": "patch",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.MDXView",
+				"Name": "Q1",
+				"MDX": "SELECT {} ON 0 FROM [Sales]",
+				"Attributes": {
+					"Caption": "Q1"
+				},
+				"Note": "open"
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.MDXView",
+				"MDX": "SELECT {} ON 0 FROM [Sales]",
+				"Note": "open"
+			}
+		},
+		{
+			"id": "a process data source's patch copies open properties without nulls or annotations",
+			"type": "ProcessDataSource",
+			"write": "patch",
+			"read": {
+				"Type": "ASCII",
+				"asciiDelimiterChar": ",",
+				"asciiHeaderRecords": 1,
+				"ignored": null,
+				"@odata.etag": "W/\"1\""
+			},
+			"expect": {
+				"Type": "ASCII",
+				"asciiDelimiterChar": ",",
+				"asciiHeaderRecords": 1
+			}
+		},
+		{
+			"id": "a process's create copies an open DataSource and preserves empty nested collections",
+			"type": "Process",
+			"write": "create",
+			"read": {
+				"Name": "Import",
+				"DataSource": {
+					"Type": "ASCII",
+					"asciiDelimiterChar": ";",
+					"ignored": null
+				},
+				"Parameters": [],
+				"Variables": [],
+				"VariablesUIData": []
+			},
+			"expect": {
+				"Name": "Import",
+				"DataSource": {
+					"Type": "ASCII",
+					"asciiDelimiterChar": ";"
+				},
+				"Parameters": [],
+				"Variables": [],
+				"VariablesUIData": []
+			}
+		},
+		{
+			"id": "a process's patch omits a null nested DataSource while preserving empty Parameters",
+			"type": "Process",
+			"write": "patch",
+			"read": {
+				"Name": "Import",
+				"DataSource": null,
+				"Parameters": []
+			},
+			"expect": {
+				"Parameters": []
+			}
+		},
+		{
+			"id": "a debug breakpoint's root create dispatches LineBreakpoint with its subtype fields",
+			"type": "ProcessDebugContextBreakpoint",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint",
+				"ID": 1,
+				"Enabled": true,
+				"HitMode": "BreakAlways",
+				"HitCount": 0,
+				"Expression": "nX > 0",
+				"ProcessName": "Load",
+				"Procedure": "Prolog",
+				"LineNumber": 4
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint",
+				"ID": 1,
+				"Enabled": true,
+				"HitMode": "BreakAlways",
+				"HitCount": 0,
+				"Expression": "nX > 0",
+				"ProcessName": "Load",
+				"Procedure": "Prolog",
+				"LineNumber": 4
+			}
+		},
+		{
+			"id": "a debug breakpoint's root create dispatches DataBreakpoint with VariableName",
+			"type": "ProcessDebugContextBreakpoint",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint",
+				"ID": 2,
+				"Enabled": true,
+				"VariableName": "vRegion"
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint",
+				"ID": 2,
+				"Enabled": true,
+				"VariableName": "vRegion"
+			}
+		},
+		{
+			"id": "a debug breakpoint's root create dispatches LockBreakpoint with its lock fields",
+			"type": "ProcessDebugContextBreakpoint",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint",
+				"ID": 3,
+				"Enabled": false,
+				"ObjectName": "Sales",
+				"ObjectType": "Cube",
+				"LockMode": "Write"
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint",
+				"ID": 3,
+				"Enabled": false,
+				"ObjectName": "Sales",
+				"ObjectType": "Cube",
+				"LockMode": "Write"
+			}
+		},
+		{
+			"id": "a debug breakpoint's root create refuses an unknown subtype",
+			"type": "ProcessDebugContextBreakpoint",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.FutureBreakpoint",
+				"ID": 9
+			},
+			"error": "has no create"
+		},
+		{
+			"id": "a line breakpoint's patch copies its subtype fields and omits ID",
+			"type": "ProcessDebugContextLineBreakpoint",
+			"write": "patch",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint",
+				"ID": 1,
+				"Enabled": false,
+				"HitMode": "BreakEqual",
+				"HitCount": 2,
+				"Expression": "nX = 2",
+				"ProcessName": "Load",
+				"Procedure": "Epilog",
+				"LineNumber": 9
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint",
+				"Enabled": false,
+				"HitMode": "BreakEqual",
+				"HitCount": 2,
+				"Expression": "nX = 2",
+				"ProcessName": "Load",
+				"Procedure": "Epilog",
+				"LineNumber": 9
+			}
+		},
+		{
+			"id": "a data breakpoint's patch copies VariableName and omits ID",
+			"type": "ProcessDebugContextDataBreakpoint",
+			"write": "patch",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint",
+				"ID": 2,
+				"Enabled": true,
+				"VariableName": "vAmount"
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint",
+				"Enabled": true,
+				"VariableName": "vAmount"
+			}
+		},
+		{
+			"id": "a lock breakpoint's patch copies lock fields and omits ID",
+			"type": "ProcessDebugContextLockBreakpoint",
+			"write": "patch",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint",
+				"ID": 3,
+				"Enabled": true,
+				"ObjectName": "Sales",
+				"ObjectType": "Cube",
+				"LockMode": "Read"
+			},
+			"expect": {
+				"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint",
+				"Enabled": true,
+				"ObjectName": "Sales",
+				"ObjectType": "Cube",
+				"LockMode": "Read"
+			}
+		},
+		{
+			"id": "a subset's create escapes single quotes and brackets in UniqueName bindings",
+			"type": "Subset",
+			"write": "create",
+			"read": {
+				"Name": "Quoted",
+				"Elements": [
+					{
+						"Name": "O'Brien",
+						"UniqueName": "[Dim'1].[Hier'2].[O'Brien]"
+					},
+					{
+						"Name": "S]'x",
+						"UniqueName": "[O'Brien].[S]]'x]"
+					}
+				]
+			},
+			"expect": {
+				"Name": "Quoted",
+				"Elements@odata.bind": [
+					"Dimensions('Dim''1')/Hierarchies('Hier''2')/Elements('O''Brien')",
+					"Dimensions('O''Brien')/Hierarchies('O''Brien')/Elements('S%5D''x')"
+				]
+			}
+		},
+		{
+			"id": "a view title's patch escapes single quotes in Selected UniqueName",
+			"type": "ViewTitle",
+			"write": "patch",
+			"read": {
+				"Selected": {
+					"Name": "O'Brien",
+					"UniqueName": "[Region].[O'Brien]"
+				}
+			},
+			"expect": {
+				"Selected@odata.bind": "Dimensions('Region')/Hierarchies('Region')/Elements('O''Brien')"
+			}
+		},
+		{
+			"id": "a server settings patch omits null nested objects at top and nested levels",
+			"type": "ServerSettings",
+			"write": "patch",
+			"read": {
+				"Administration": null,
+				"Performance": {
+					"Memory": null,
+					"PrivilegeGenerationOptimization": true
+				},
+				"EncryptionAtRest": null
+			},
+			"expect": {
+				"Performance": {
+					"PrivilegeGenerationOptimization": true
+				}
+			}
+		},
+		{
+			"id": "a translation's create copies open Attributes without nulls",
+			"type": "LocalizedAttributes",
+			"write": "create",
+			"read": {
+				"LocaleID": "de",
+				"Attributes": {
+					"Caption": "Umsatz",
+					"Custom": "x",
+					"Empty": null
+				}
+			},
+			"expect": {
+				"LocaleID": "de",
+				"Attributes": {
+					"Caption": "Umsatz",
+					"Custom": "x"
+				}
+			}
+		},
+		{
+			"id": "an annotation's create needs ApplicationContext even when DimensionalContext is read",
+			"type": "Annotation",
+			"write": "create",
+			"read": {
+				"Text": "note",
+				"DimensionalContext": [
+					{
+						"Name": "O'Brien",
+						"UniqueName": "[Region].[O'Brien]"
+					}
+				]
+			},
+			"error": "ApplicationContext"
 		}
 	]
 }

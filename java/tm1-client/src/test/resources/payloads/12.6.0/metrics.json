@@ -1,0 +1,94 @@
+{
+  "@odata.context" : "$metadata#Collection(ibm.tm1s.api.v1.Metric)",
+  "value" : [ {
+    "Name" : "cube_memory_used",
+    "Value" : 20,
+    "Unit" : "KB",
+    "Timestamp" : "2026-12-01T17:38:04.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : "RoundTrip"
+  }, {
+    "Name" : "cube_memory_used_for_cell_values",
+    "Value" : 20480,
+    "Unit" : "B",
+    "Timestamp" : "2026-12-01T17:38:04.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : "RoundTrip"
+  }, {
+    "Name" : "cube_memory_used_for_feeder_flags",
+    "Value" : 0,
+    "Unit" : "B",
+    "Timestamp" : "2026-12-01T17:38:04.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : "RoundTrip"
+  }, {
+    "Name" : "cube_num_fed_cells",
+    "Value" : 0,
+    "Unit" : "#",
+    "Timestamp" : "2026-12-01T17:38:04.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : "RoundTrip"
+  }, {
+    "Name" : "cube_num_populated_numeric_cells",
+    "Value" : 1,
+    "Unit" : "#",
+    "Timestamp" : "2026-12-01T17:38:04.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : "RoundTrip"
+  }, {
+    "Name" : "cube_num_populated_string_cells",
+    "Value" : 0,
+    "Unit" : "#",
+    "Timestamp" : "2026-12-01T17:38:04.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : "RoundTrip"
+  }, {
+    "Name" : "replica_cpu_available",
+    "Value" : 100,
+    "Unit" : "%",
+    "Timestamp" : "2026-12-01T17:37:56.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : null
+  }, {
+    "Name" : "replica_cpu_limit",
+    "Value" : 24000,
+    "Unit" : "millicore",
+    "Timestamp" : "2026-12-01T17:37:52.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : null
+  }, {
+    "Name" : "replica_cpu_used",
+    "Value" : 73,
+    "Unit" : "millicore",
+    "Timestamp" : "2026-12-01T17:38:02.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : null
+  }, {
+    "Name" : "replica_memory_available",
+    "Value" : 71,
+    "Unit" : "%",
+    "Timestamp" : "2026-12-01T17:37:52.000Z",
+    "ReplicaID" : 0,
+    "DatabaseID" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+    "DatabaseName" : "tm1",
+    "CubeName" : null
+  } ]
+}

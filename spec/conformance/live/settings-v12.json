@@ -1,0 +1,45 @@
+{
+	"specVersion" : 1,
+	"name" : "settings-v12",
+	"tm1From" : "12.0",
+	"description" : "All 44 shared static configuration settings that TM1 v12 accepts (Administration, Modelling, Performance), written through ServerSettingsPatch, read back, and restored to the fresh TM1 v12 container defaults (in finally too). Complements settings.json (v11) and writes-v12.json (v12-only settings).",
+	"names" : [ ],
+	"steps" : [
+		{
+			"service" : "server",
+			"method" : "updateStaticConfiguration",
+			"params" : [ "patch" ],
+			"args" : [ { "$patch" : "ServerSettingsPatch", "json" : { "Administration" : { "Language" : "Probe", "UnicodeUpperLowerCase" : true, "AllowReadOnlyChoreReschedule" : true, "EnableSandboxDimension" : false, "TopLog" : { "Enable" : true, "ScanMode" : "Threads", "ScanFrequency" : "PT48H" }, "FileRetry" : { "FileRetryCount" : 1, "FileRetryDelayMilliseconds" : 1, "FileRetryFileSpec" : [ "probe*.cub" ] } }, "Modelling" : { "Spreading" : { "SpreadingPrecision" : 1, "ProportionSpreadToZeroCells" : true }, "TI" : { "UseExcelSerialDate" : true, "MaximumTILockObjects" : 2000, "EnableTIDebugging" : true }, "Rules" : { "AllowSeparateNandCRules" : false, "AutomaticallyAddCubeDependencies" : true, "ForceReevaluationOfFeedersForFedCellsOnDataChange" : false }, "Startup" : { "PersistentFeeders" : false, "MaximumCubeLoadThreads" : 1 } }, "Performance" : { "PrivilegeGenerationOptimization" : true, "Memory" : { "ApplyMaximumViewSizeToEntireTransaction" : true, "MaximumUserSandboxSizeMB" : 1, "MaximumMemoryForSubsetUndoKB" : 1 }, "MTCubeLoad" : { "Enabled" : true, "Weight" : 1, "MinFileSize" : 1, "UseBookmarkFiles" : true }, "MTFeeders" : { "Enabled" : true, "AtStartup" : false }, "MTQ" : { "UseAllThreads" : true, "NumberOfThreadsToUse" : 1, "SingleCellConsolidation" : true, "ImmediateCheckForSplit" : true, "OperationProgressCheckSkipLoopSize" : 1, "MTQQuery" : true }, "ViewCalculation" : { "MagnitudeDifferenceToBeZero" : 1, "CheckFeedersMaximumCells" : 1, "CalculationThresholdForStorage" : 1, "ViewConsolidationOptimization" : true, "ViewConsolidationOptimizationMethod" : "Tree" }, "Stargate" : { "ZeroWeightOptimization" : true, "AllRuleCalcStargateOptimization" : true, "UseStargateForRules" : true } } } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "server",
+			"method" : "staticConfiguration",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : {  } } ],
+			"expect" : { "fields" : { "Administration" : { "Language" : "Probe", "DataBaseDirectory" : ".", "UnicodeUpperLowerCase" : true, "AllowReadOnlyChoreReschedule" : true, "EnableSandboxDimension" : false, "TopLog" : { "Enable" : true, "ScanMode" : "Threads", "ScanFrequency" : "PT48H" }, "ExternalDatabase" : {  }, "FileRetry" : { "FileRetryCount" : 1, "FileRetryDelayMilliseconds" : 1, "FileRetryFileSpec" : [ "probe*.cub" ] } }, "Modelling" : { "Spreading" : { "SpreadingPrecision" : 1, "ProportionSpreadToZeroCells" : true }, "TI" : { "UseExcelSerialDate" : true, "MaximumTILockObjects" : 2000, "EnableTIDebugging" : true }, "Rules" : { "AllowSeparateNandCRules" : false, "AutomaticallyAddCubeDependencies" : true, "ForceReevaluationOfFeedersForFedCellsOnDataChange" : false }, "Startup" : { "PersistentFeeders" : false, "MaximumCubeLoadThreads" : 1 } }, "Performance" : { "PrivilegeGenerationOptimization" : true, "Memory" : { "ApplyMaximumViewSizeToEntireTransaction" : true, "MaximumUserSandboxSizeMB" : 1, "MaximumMemoryForSubsetUndoKB" : 1 }, "MTCubeLoad" : { "Enabled" : true, "Weight" : 1, "MinFileSize" : 1, "UseBookmarkFiles" : true }, "MTFeeders" : { "Enabled" : true, "AtStartup" : false }, "MTQ" : { "UseAllThreads" : false, "NumberOfThreadsToUse" : 1, "SingleCellConsolidation" : true, "ImmediateCheckForSplit" : true, "OperationProgressCheckSkipLoopSize" : 1, "MTQQuery" : true }, "ViewCalculation" : { "MagnitudeDifferenceToBeZero" : 1, "CheckFeedersMaximumCells" : 1, "CalculationThresholdForStorage" : 1, "ViewConsolidationOptimization" : true, "ViewConsolidationOptimizationMethod" : "Tree" }, "Stargate" : { "ZeroWeightOptimization" : true, "AllRuleCalcStargateOptimization" : true, "UseStargateForRules" : true } } } }
+		},
+		{
+			"service" : "server",
+			"method" : "updateStaticConfiguration",
+			"params" : [ "patch" ],
+			"args" : [ { "$patch" : "ServerSettingsPatch", "json" : { "Administration" : { "Language" : "eng", "UnicodeUpperLowerCase" : null, "AllowReadOnlyChoreReschedule" : null, "EnableSandboxDimension" : null, "TopLog" : { "Enable" : null, "ScanMode" : null, "ScanFrequency" : null }, "FileRetry" : { "FileRetryCount" : null, "FileRetryDelayMilliseconds" : null, "FileRetryFileSpec" : [  ] } }, "Modelling" : { "Spreading" : { "SpreadingPrecision" : null, "ProportionSpreadToZeroCells" : null }, "TI" : { "UseExcelSerialDate" : null, "MaximumTILockObjects" : null, "EnableTIDebugging" : false }, "Rules" : { "AllowSeparateNandCRules" : null, "AutomaticallyAddCubeDependencies" : null, "ForceReevaluationOfFeedersForFedCellsOnDataChange" : null }, "Startup" : { "PersistentFeeders" : true, "MaximumCubeLoadThreads" : null } }, "Performance" : { "PrivilegeGenerationOptimization" : null, "Memory" : { "ApplyMaximumViewSizeToEntireTransaction" : null, "MaximumUserSandboxSizeMB" : null, "MaximumMemoryForSubsetUndoKB" : null }, "MTCubeLoad" : { "Enabled" : false, "Weight" : null, "MinFileSize" : null, "UseBookmarkFiles" : null }, "MTFeeders" : { "Enabled" : false, "AtStartup" : null }, "MTQ" : { "UseAllThreads" : null, "NumberOfThreadsToUse" : null, "SingleCellConsolidation" : null, "ImmediateCheckForSplit" : null, "OperationProgressCheckSkipLoopSize" : null, "MTQQuery" : null }, "ViewCalculation" : { "MagnitudeDifferenceToBeZero" : null, "CheckFeedersMaximumCells" : null, "CalculationThresholdForStorage" : null, "ViewConsolidationOptimization" : null, "ViewConsolidationOptimizationMethod" : null }, "Stargate" : { "ZeroWeightOptimization" : null, "AllRuleCalcStargateOptimization" : null, "UseStargateForRules" : null } } } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "server",
+			"method" : "staticConfiguration",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : {  } } ],
+			"expect" : { "fields" : { "Administration" : { "Language" : "eng", "DataBaseDirectory" : ".", "TopLog" : {  }, "ExternalDatabase" : {  }, "FileRetry" : {  } }, "Modelling" : { "Spreading" : {  }, "TI" : { "EnableTIDebugging" : false }, "Rules" : {  }, "Startup" : { "PersistentFeeders" : true } }, "Performance" : { "Memory" : {  }, "MTCubeLoad" : { "Enabled" : false }, "MTFeeders" : { "Enabled" : false }, "MTQ" : {  }, "ViewCalculation" : {  }, "Stargate" : {  } } } }
+		}
+	],
+	"finally" : [
+		{
+			"service" : "server",
+			"method" : "updateStaticConfiguration",
+			"params" : [ "patch" ],
+			"args" : [ { "$patch" : "ServerSettingsPatch", "json" : { "Administration" : { "Language" : "eng", "UnicodeUpperLowerCase" : null, "AllowReadOnlyChoreReschedule" : null, "EnableSandboxDimension" : null, "TopLog" : { "Enable" : null, "ScanMode" : null, "ScanFrequency" : null }, "FileRetry" : { "FileRetryCount" : null, "FileRetryDelayMilliseconds" : null, "FileRetryFileSpec" : [  ] } }, "Modelling" : { "Spreading" : { "SpreadingPrecision" : null, "ProportionSpreadToZeroCells" : null }, "TI" : { "UseExcelSerialDate" : null, "MaximumTILockObjects" : null, "EnableTIDebugging" : false }, "Rules" : { "AllowSeparateNandCRules" : null, "AutomaticallyAddCubeDependencies" : null, "ForceReevaluationOfFeedersForFedCellsOnDataChange" : null }, "Startup" : { "PersistentFeeders" : true, "MaximumCubeLoadThreads" : null } }, "Performance" : { "PrivilegeGenerationOptimization" : null, "Memory" : { "ApplyMaximumViewSizeToEntireTransaction" : null, "MaximumUserSandboxSizeMB" : null, "MaximumMemoryForSubsetUndoKB" : null }, "MTCubeLoad" : { "Enabled" : false, "Weight" : null, "MinFileSize" : null, "UseBookmarkFiles" : null }, "MTFeeders" : { "Enabled" : false, "AtStartup" : null }, "MTQ" : { "UseAllThreads" : null, "NumberOfThreadsToUse" : null, "SingleCellConsolidation" : null, "ImmediateCheckForSplit" : null, "OperationProgressCheckSkipLoopSize" : null, "MTQQuery" : null }, "ViewCalculation" : { "MagnitudeDifferenceToBeZero" : null, "CheckFeedersMaximumCells" : null, "CalculationThresholdForStorage" : null, "ViewConsolidationOptimization" : null, "ViewConsolidationOptimizationMethod" : null }, "Stargate" : { "ZeroWeightOptimization" : null, "AllRuleCalcStargateOptimization" : null, "UseStargateForRules" : null } } } } ]
+		}
+	]
+}

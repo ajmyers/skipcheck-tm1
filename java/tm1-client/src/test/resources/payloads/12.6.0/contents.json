@@ -1,0 +1,12 @@
+{
+  "@odata.context" : "$metadata#Contents",
+  "value" : [ {
+    "Name" : "Applications"
+  }, {
+    "Name" : "Files"
+  }, {
+    "Name" : "Home"
+  }, {
+    "Name" : "Session"
+  } ]
+}

@@ -1,0 +1,12 @@
+{
+  "@odata.context" : "$metadata#Users(Groups)",
+  "value" : [ {
+    "Name" : "Admin",
+    "FriendlyName" : "Admin",
+    "Type" : "Admin",
+    "IsActive" : true,
+    "Groups" : [ {
+      "Name" : "ADMIN"
+    } ]
+  } ]
+}

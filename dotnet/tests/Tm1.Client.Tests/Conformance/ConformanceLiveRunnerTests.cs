@@ -564,7 +564,16 @@ public class ConformanceLiveRunnerTests
         "sandboxes-operations",
     ];
 
-    private static readonly string[] OneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];
+    private static readonly string[] OneRequestV12 =
+    [
+        "content-multipart",
+        "content-v12",
+        "jobs",
+        "round-trips-v12",
+        "settings-v12",
+        "v12-operations",
+        "writes-v12",
+    ];
 
     public static System.Collections.Generic.IEnumerable<object[]> OneRequestV11Data() => OneRequestV11.Select(name => new object[] { name });
 

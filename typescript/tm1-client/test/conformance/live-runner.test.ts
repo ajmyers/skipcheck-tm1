@@ -470,7 +470,7 @@ describe("the live conformance runner", () => {
     "sandboxes-operations",
   ];
 
-  const oneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];
+  const oneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "settings-v12", "v12-operations", "writes-v12"];
 
   it.each(oneRequestV11)("runs a scenario sending one request per step: %s", async (name) => {
     const s = live.scenarios().find((x) => x.name === name)!;

@@ -6,10 +6,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -36,7 +40,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 class PayloadRoundTripTest {
 
-	private static final String DIR = "/payloads/11.8.35/";
+	private static final Path PAYLOADS = Path.of("src/test/resources/payloads");
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -44,22 +48,65 @@ class PayloadRoundTripTest {
 	private static final Map<String, Set<String>> UNKNOWN = Map.of();
 
 	// Configuration is deprecated (since schema 11.0.0, no reason given) but still served
-	// still served
 	@SuppressWarnings("deprecation")
-	static Stream<Arguments> payloads() {
-		return Stream.of(Arguments.of("server", Server.class), Arguments.of("configuration", Configuration.class),
-				Arguments.of("active-session", Session.class), Arguments.of("users", User.class),
-				Arguments.of("groups", Group.class), Arguments.of("dimension", Dimension.class),
-				Arguments.of("members", Member.class), Arguments.of("cube", Cube.class),
-				Arguments.of("views", View.class), Arguments.of("process", Process.class),
-				Arguments.of("chore", Chore.class), Arguments.of("threads", Thread.class),
-				Arguments.of("cellset", Cellset.class));
+	private static final Map<String, Class<?>> TYPES = types();
+
+	@SuppressWarnings("deprecation")
+	private static Map<String, Class<?>> types() {
+		Map<String, Class<?>> map = new LinkedHashMap<>();
+		map.put("server", Server.class);
+		map.put("configuration", Configuration.class);
+		map.put("static-configuration", ServerSettings.class);
+		map.put("active-session", Session.class);
+		map.put("users", User.class);
+		map.put("groups", Group.class);
+		map.put("dimension", Dimension.class);
+		map.put("members", Member.class);
+		map.put("cube", Cube.class);
+		map.put("views", View.class);
+		map.put("process", Process.class);
+		map.put("chore", Chore.class);
+		map.put("threads", Thread.class);
+		map.put("contents", Entry.class);
+		map.put("cellset", Cellset.class);
+		map.put("metrics", Metric.class);
+		map.put("chore-execute-result", ChoreExecuteResult.class);
+		return Map.copyOf(map);
 	}
 
-	@ParameterizedTest(name = "{0}")
+	static Stream<Arguments> payloads() throws IOException {
+		List<Path> versions;
+		try (Stream<Path> dirs = Files.list(PAYLOADS)) {
+			versions = dirs.filter(Files::isDirectory)
+				.sorted(Comparator.comparing(p -> p.getFileName().toString()))
+				.toList();
+		}
+		assertThat(versions.stream().map(p -> p.getFileName().toString()).toList()).contains("11.8.35", "12.6.0");
+		List<Arguments> cases = new ArrayList<>();
+		for (Path dir : versions) {
+			String version = dir.getFileName().toString();
+			List<Path> files;
+			try (Stream<Path> json = Files.list(dir)) {
+				files = json.filter(p -> p.getFileName().toString().endsWith(".json"))
+					.sorted(Comparator.comparing(p -> p.getFileName().toString()))
+					.toList();
+			}
+			assertThat(files).as("payload files in " + version).isNotEmpty();
+			for (Path file : files) {
+				String name = file.getFileName().toString();
+				String payload = name.substring(0, name.length() - ".json".length());
+				Class<?> type = TYPES.get(payload);
+				assertThat(type).as("model type for payload " + version + "/" + payload).isNotNull();
+				cases.add(Arguments.of(version, payload, type));
+			}
+		}
+		return cases.stream();
+	}
+
+	@ParameterizedTest(name = "{0}/{1}")
 	@MethodSource("payloads")
-	void decodesAndEncodesBackToTheSameJson(String payload, Class<?> type) throws IOException {
-		JsonNode original = read(payload);
+	void decodesAndEncodesBackToTheSameJson(String version, String payload, Class<?> type) throws IOException {
+		JsonNode original = read(version, payload);
 		List<String> differences = new ArrayList<>();
 		Set<String> unknown = new TreeSet<>();
 		JsonNode items = original.get("value");
@@ -73,8 +120,8 @@ class PayloadRoundTripTest {
 			compare(original, roundTrip(original, type), "", differences, unknown);
 		}
 		assertThat(differences).as("what changed in the round trip").isEmpty();
-		assertThat(unknown).as("properties the model doesn't know")
-			.containsExactlyInAnyOrderElementsOf(UNKNOWN.getOrDefault(payload, Set.of()));
+		Set<String> allowed = UNKNOWN.getOrDefault(version + "/" + payload, UNKNOWN.getOrDefault(payload, Set.of()));
+		assertThat(unknown).as("properties the model doesn't know").containsExactlyInAnyOrderElementsOf(allowed);
 	}
 
 	private static JsonNode roundTrip(JsonNode json, Class<?> type) {
@@ -155,9 +202,10 @@ class PayloadRoundTripTest {
 		return false;
 	}
 
-	private static JsonNode read(String payload) throws IOException {
-		try (InputStream in = PayloadRoundTripTest.class.getResourceAsStream(DIR + payload + ".json")) {
-			assertThat(in).as(payload).isNotNull();
+	private static JsonNode read(String version, String payload) throws IOException {
+		try (InputStream in = PayloadRoundTripTest.class
+			.getResourceAsStream("/payloads/" + version + "/" + payload + ".json")) {
+			assertThat(in).as(version + "/" + payload).isNotNull();
 			return JSON.readTree(in);
 		}
 	}

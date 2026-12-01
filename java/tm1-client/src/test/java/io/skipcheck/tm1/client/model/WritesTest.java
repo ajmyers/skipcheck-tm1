@@ -5,6 +5,8 @@ package io.skipcheck.tm1.client.model;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 import io.skipcheck.tm1.client.odata.ODataPath;
@@ -72,6 +74,24 @@ class WritesTest {
 			.name("Sales")
 			.bindDimensions(dimensions.key("Region"), dimensions.key("Month"))
 			.build()).path("Dimensions@odata.bind").size()).isEqualTo(2);
+	}
+
+	@Test
+	void bindsAnnotationDimensionalContextMembersWithEscaping() {
+		Annotation read = JSON.readValue("""
+				{"Text": "note", "DimensionalContext": [
+				  {"Name": "O'Brien", "UniqueName": "[Region].[O'Brien]"},
+				  {"Name": "Jan", "UniqueName": "[Month].[Fiscal].[Jan]"}]}""", Annotation.class);
+		JsonNode create = json(AnnotationCreate.builder(read)
+			.applicationContext(List.of(ApplicationContextFacetValueCreate.builder()
+				.bindFacet(ODataPath.of("ApplicationContextFacets").key("}Cubes"))
+				.value("Sales")
+				.build()))
+			.build());
+		assertThat(create.path("Text").asString()).isEqualTo("note");
+		assertThat(create.path("DimensionalContext@odata.bind")).containsExactly(
+				JSON.getNodeFactory().stringNode("Dimensions('Region')/Hierarchies('Region')/Members('O''Brien')"),
+				JSON.getNodeFactory().stringNode("Dimensions('Month')/Hierarchies('Fiscal')/Members('Jan')"));
 	}
 
 }
