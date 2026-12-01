@@ -4,12 +4,13 @@
 session for every request that doesn't bring one back in its TM1SessionId cookie (even for $metadata,
 which needs no login, and for a 401). The check runs every 10 s for the life of a container, so it
 has to keep one session rather than open one each time (#447). The real curl runs, through a shim on
-PATH that sends it to the stand-in rather than to port 8010, and keeps its cookie jar in the test's
-folder rather than /tmp."""
+PATH that sends it to the stand-in's port rather than 8010 (still at localhost, over http, as with
+the default UseSSL=F), and keeps its cookie jar in the test's folder rather than /tmp."""
 
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import threading
@@ -36,6 +37,7 @@ class FakeTm1:
         self.sessions: set[str] = set()
         self.opened = 0
         self.status = 200
+        self.secure = False
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -50,7 +52,8 @@ class FakeTm1:
                     fake.opened += 1
                     session = f"session{fake.opened}"
                     fake.sessions.add(session)
-                    self.send_header("Set-Cookie", f"TM1SessionId={session}; Path=/api/; HttpOnly")
+                    secure = "; Secure" if fake.secure else ""
+                    self.send_header("Set-Cookie", f"TM1SessionId={session}; Path=/api/; HttpOnly{secure}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
@@ -75,7 +78,7 @@ def tm1() -> Iterator[FakeTm1]:
     fake.server.server_close()
 
 
-def check(tm1: FakeTm1, tmp_path: Path, jar: Path | None = None) -> int:
+def check(tm1: FakeTm1, tmp_path: Path, jar: Path | None = None, env: dict[str, str] | None = None) -> int:
     """Runs the health check, with curl sent to the fake and its jar moved into tmp_path."""
     jar = jar or tmp_path / "cookies"
     shim = tmp_path / "bin"
@@ -87,14 +90,14 @@ def check(tm1: FakeTm1, tmp_path: Path, jar: Path | None = None) -> int:
         '  shift\n'
         '  case "$a" in\n'
         f'    {JAR}) a="$SHIM_JAR" ;;\n'
-        '    *://localhost:8010/*) a="http://127.0.0.1:$SHIM_PORT/${a#*://localhost:8010/}" ;;\n'
+        '    *://localhost:8010/*) a="http://localhost:$SHIM_PORT/${a#*://localhost:8010/}" ;;\n'
         "  esac\n"
         '  set -- "$@" "$a"\n'
         "done\n"
-        f'exec {shutil.which("curl")} "$@"\n'
+        f'exec {shlex.quote(str(shutil.which("curl")))} "$@"\n'
     )
     curl.chmod(0o755)
-    env = {**os.environ, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}", "SHIM_PORT": str(tm1.port), "SHIM_JAR": str(jar)}
+    env = {**os.environ, **(env or {}), "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}", "SHIM_PORT": str(tm1.port), "SHIM_JAR": str(jar)}
     return subprocess.run(["sh", str(CHECK)], env=env, timeout=60).returncode
 
 
@@ -102,6 +105,7 @@ def test_keeps_one_session_however_often_it_runs(tm1: FakeTm1, tmp_path: Path) -
     for _ in range(5):
         assert check(tm1, tmp_path) == 0
     assert len(tm1.sessions) == 1, "a session for every run"
+    assert (tmp_path / "cookies").exists(), "the shim didn't move the jar: the script's path changed?"
 
 
 def test_opens_one_new_session_when_tm1_has_forgotten_its_own(tm1: FakeTm1, tmp_path: Path) -> None:
@@ -114,8 +118,10 @@ def test_opens_one_new_session_when_tm1_has_forgotten_its_own(tm1: FakeTm1, tmp_
 
 def test_healthy_when_the_jar_cant_be_written(tm1: FakeTm1, tmp_path: Path) -> None:
     jar = tmp_path / "missing" / "cookies"
-    assert check(tm1, tmp_path, jar) == 0
+    for _ in range(3):
+        assert check(tm1, tmp_path, jar) == 0
     assert not jar.exists()
+    assert tm1.opened == 3, "a session per run, as before"
 
 
 def test_unhealthy_unless_tm1_answers_200(tm1: FakeTm1, tmp_path: Path) -> None:
@@ -123,3 +129,12 @@ def test_unhealthy_unless_tm1_answers_200(tm1: FakeTm1, tmp_path: Path) -> None:
     assert check(tm1, tmp_path) == 1
     tm1.status = 503
     assert check(tm1, tmp_path) == 1
+
+def test_returns_a_secure_cookie_over_http_to_localhost(tm1: FakeTm1, tmp_path: Path) -> None:
+    # Were TM1 to mark its cookie Secure with UseSSL=F, curl must still send it back: it counts
+    # localhost as secure
+    tm1.secure = True
+    for _ in range(3):
+        assert check(tm1, tmp_path) == 0
+    assert tm1.opened == 1
+
