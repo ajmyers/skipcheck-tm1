@@ -40,6 +40,10 @@ tasks.withType<Test>().configureEach {
 	systemProperty("tm1.containerConformance.scenarios", scenarios.path)
 	systemProperty("tm1.containerConformance.output", rootDir.resolve("build/container-conformance").path)
 	inputs.dir(scenarios).withPathSensitivity(PathSensitivity.RELATIVE)
+	// Tm1SourceTest.findsItsOwnVersion: the version the jar should report, which picks the image's tag
+	val libraryVersion = project.version.toString()
+	systemProperty("tm1.libraryVersion", libraryVersion)
+	inputs.property("libraryVersion", libraryVersion)
 }
 
 // The container conformance tests on their own, for ./gradlew containerConformance: test runs them

@@ -3,6 +3,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Xml.Linq;
 
 namespace Skipcheck.Tm1.Testcontainers.Tests;
 
@@ -99,6 +101,23 @@ public class Tm1SourceTests : TempDir
         Assert.Equal("edge", Tm1ServerContainer.ImageTag("0.1.0-dev.1"));
         Assert.Equal("0.1.0-rc.1", Tm1ServerContainer.ImageTag("0.1.0-rc.1"));
         Assert.Equal("0.1.0", Tm1ServerContainer.ImageTag("0.1.0"));
+    }
+
+    [Fact]
+    public void TagsTheRollingReleaseWithEdge()
+    {
+        // latest-release.yml versions master's rolling packages 0.0.0-latest.N; master publishes only edge
+        Assert.Equal("edge", Tm1ServerContainer.ImageTag("0.0.0-latest.42"));
+    }
+
+    [Fact]
+    public void FindsItsOwnVersion()
+    {
+        // The version the project builds the package with, not the fallback: it picks the default
+        // image's tag
+        var project = XDocument.Load(Path.Combine(Repo.Root, "dotnet", "src", "Tm1.Testcontainers", "Tm1.Testcontainers.csproj"));
+        Assert.Equal(project.Descendants("Version").Single().Value, Testcontainers.Settings.LibraryVersion());
+        Assert.NotEqual("0.0.0-SNAPSHOT", Testcontainers.Settings.LibraryVersion());
     }
 
     [Fact]

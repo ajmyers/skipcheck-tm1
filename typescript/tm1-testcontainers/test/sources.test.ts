@@ -15,6 +15,7 @@ import {
   Tm1Source,
   Tm1WebSource,
 } from "../src/index.js";
+import { Settings } from "../src/settings.js";
 import { Repo, settings, useTempDir, without } from "./support/files.js";
 
 /** Java's Tm1SourceTest. */
@@ -97,6 +98,18 @@ describe("Tm1Source", () => {
     expect(Tm1ServerContainer.imageTag("0.1.0-dev.1")).toBe("edge");
     expect(Tm1ServerContainer.imageTag("0.1.0-rc.1")).toBe("0.1.0-rc.1");
     expect(Tm1ServerContainer.imageTag("0.1.0")).toBe("0.1.0");
+  });
+
+  it("tags the rolling release with edge", () => {
+    // latest-release.yml versions master's rolling packages 0.0.0-latest.N; master publishes only edge
+    expect(Tm1ServerContainer.imageTag("0.0.0-latest.42")).toBe("edge");
+  });
+
+  it("finds its own version", () => {
+    // The version package.json gives the package, not the fallback: it picks the default image's tag
+    const pkg = JSON.parse(readFileSync(join(Repo.root, "typescript", "tm1-testcontainers", "package.json"), "utf8")) as { version: string };
+    expect(Settings.libraryVersion()).toBe(pkg.version);
+    expect(Settings.libraryVersion()).not.toBe("0.0.0-dev");
   });
 
   it("uses the edge tm1-server image unless TM1_SERVER_IMAGE says otherwise", () => {

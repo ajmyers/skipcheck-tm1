@@ -8,6 +8,7 @@ from __future__ import annotations
 import atexit
 import base64
 import enum
+import re
 import threading
 from importlib import metadata
 from pathlib import Path
@@ -59,16 +60,31 @@ class Tm1Seed(enum.Enum):
 _SEED_LOGINS = {"empty": ("admin", ""), "sdata": ("admin", "apple")}
 
 
+# A version as Python normalizes it (PEP 440): a release, or a release's alpha, beta or candidate.
+# Anything else (a .devN, a .postN, a +local or an epoch) has no image of its own.
+_RELEASE = re.compile(r"(\d+\.\d+\.\d+)(?:(a|b|rc)(\d+))?")
+_PRE_RELEASE = {"a": "alpha", "b": "beta", "rc": "rc"}
+
+
 def image_tag(library_version: str) -> str:
-    """The image tag for a library version: ``edge`` for snapshots and development releases."""
-    if library_version.endswith("-SNAPSHOT") or ".dev" in library_version:
+    """The image tag for a library version: the tag the Docker workflow publishes for the release
+    the version came from, else ``edge``, built from master.
+
+    A release's tag ``vX.Y.Z-rc.N`` publishes images tagged ``X.Y.Z-rc.N`` (docker.yml), and the same
+    version, as Python normalizes it, is ``X.Y.ZrcN``: this turns it back. Alphas and betas go back
+    to ``-alpha.N`` and ``-beta.N``. Snapshots, development releases (master's rolling
+    ``0.0.0.devN`` among them), post-releases and local versions have no image tagged with their
+    version, so they use ``edge``."""
+    match = _RELEASE.fullmatch(library_version)
+    if match is None:
         return "edge"
-    return library_version
+    release, pre, number = match.groups()
+    return release if pre is None else f"{release}-{_PRE_RELEASE[pre]}.{number}"
 
 
 def library_version() -> str:
     try:
-        return metadata.version("tm1-testcontainers")
+        return metadata.version("skipcheck-tm1-testcontainers")
     except metadata.PackageNotFoundError:
         return "0.0.0.dev0"
 

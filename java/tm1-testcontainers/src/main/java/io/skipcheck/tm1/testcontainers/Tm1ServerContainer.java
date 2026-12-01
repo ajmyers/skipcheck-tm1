@@ -594,11 +594,12 @@ public class Tm1ServerContainer extends GenericContainer<Tm1ServerContainer> {
 	}
 
 	/**
-	 * Released libraries use the image of the same version; snapshots use {@code edge},
-	 * built from master.
+	 * Released libraries use the image of the same version; snapshots and the rolling
+	 * pre-release built from master ({@code 0.0.0-latest.N}, latest-release.yml) use
+	 * {@code edge}, which master publishes: no image is tagged with their version.
 	 */
 	static String imageTag(String libraryVersion) {
-		return libraryVersion.endsWith("-SNAPSHOT") ? "edge" : libraryVersion;
+		return libraryVersion.endsWith("-SNAPSHOT") || libraryVersion.contains("-latest.") ? "edge" : libraryVersion;
 	}
 
 	static String libraryVersion() {

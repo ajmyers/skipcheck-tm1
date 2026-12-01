@@ -88,6 +88,25 @@ class Tm1SourceTest {
 		assertThat(Tm1ServerContainer.imageTag("0.1.0")).isEqualTo("0.1.0");
 	}
 
+	@Test
+	void tagsTheRollingReleaseWithEdge() {
+		// latest-release.yml versions master's rolling packages 0.0.0-latest.N; master
+		// publishes
+		// only edge
+		assertThat(Tm1ServerContainer.imageTag("0.0.0-latest.42")).isEqualTo("edge");
+	}
+
+	@Test
+	void findsItsOwnVersion() {
+		// The version this build gives the library (Gradle's project.version), not a
+		// fallback: it picks the default image's tag
+		String expected = System.getProperty("tm1.libraryVersion");
+		assertThat(expected)
+			.as("the system property tm1.libraryVersion, which Gradle's test task sets: run this test with Gradle")
+			.isNotBlank();
+		assertThat(Tm1ServerContainer.libraryVersion()).isEqualTo(expected);
+	}
+
 	private Path fakeInstall() throws IOException {
 		Path install = temp.resolve("tm1_64");
 		Files.createDirectories(install.resolve("bin64"));

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import tomllib
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -80,6 +82,37 @@ def test_tags_snapshots_with_edge() -> None:
     assert Tm1ServerContainer.image_tag("0.1.0-SNAPSHOT") == "edge"
     assert Tm1ServerContainer.image_tag("0.1.0.dev0") == "edge"  # Python's snapshots
     assert Tm1ServerContainer.image_tag("0.1.0") == "0.1.0"
+
+
+def test_tags_the_rolling_release_with_edge() -> None:
+    # latest-release.yml versions master's rolling Python packages 0.0.0.devN (the others
+    # 0.0.0-latest.N); master publishes only edge
+    assert Tm1ServerContainer.image_tag("0.0.0.dev42") == "edge"
+
+
+# Python's own: a Python version, as PEP 440 normalizes it, asks for the tag docker.yml publishes
+
+
+def test_tags_a_release_as_the_docker_workflow_publishes_it() -> None:
+    # A tag v0.2.0-rc.1 publishes images tagged 0.2.0-rc.1, and a package whose version Python
+    # reads as 0.2.0rc1
+    assert Tm1ServerContainer.image_tag("0.2.0") == "0.2.0"
+    assert Tm1ServerContainer.image_tag("0.2.0rc1") == "0.2.0-rc.1"
+    assert Tm1ServerContainer.image_tag("0.2.0a1") == "0.2.0-alpha.1"
+    assert Tm1ServerContainer.image_tag("0.2.0b2") == "0.2.0-beta.2"
+    assert Tm1ServerContainer.image_tag("10.20.30rc12") == "10.20.30-rc.12"
+
+
+def test_tags_a_version_with_no_image_of_its_own_with_edge() -> None:
+    for version in ("0.2.0.dev1", "0.2.0rc1.dev1", "0.2.0.post1", "0.2.0+local", "0.2.0rc1+local", "1!0.2.0", "0.2", "0.2.0-SNAPSHOT"):
+        assert Tm1ServerContainer.image_tag(version) == "edge", version
+
+
+def test_finds_its_own_version() -> None:
+    # The installed distribution's version, under the name pyproject.toml gives it, not the
+    # fallback: it picks the default image's tag
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    assert Tm1ServerContainer.library_version() == metadata.version(pyproject["project"]["name"])
 
 
 # Python's own: the image and mounts for each source, as Java's Tm1ServerContainer sets them

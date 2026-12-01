@@ -403,9 +403,13 @@ export class Tm1ServerContainer extends GenericContainer {
 
   /** Released libraries use the image of the same version; development builds (Java's
    * `-SNAPSHOT`, npm's `-dev` and a published `-dev.1`) use `edge`, built from master: a
-   * development pre-release is published by hand, without the images a tagged release gets.
+   * development pre-release is published by hand, without the images a tagged release gets. The
+   * rolling pre-release built from master (`0.0.0-latest.N`, latest-release.yml) uses `edge` too,
+   * which master publishes.
    * @internal */
   static imageTag(libraryVersion: string): string {
-    return libraryVersion.endsWith("-SNAPSHOT") || libraryVersion.endsWith("-dev") || libraryVersion.includes("-dev.") ? "edge" : libraryVersion;
+    return libraryVersion.endsWith("-SNAPSHOT") || libraryVersion.endsWith("-dev") || libraryVersion.includes("-dev.") || libraryVersion.includes("-latest.")
+      ? "edge"
+      : libraryVersion;
   }
 }
