@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 
 import org.jspecify.annotations.Nullable;
 
@@ -96,6 +97,9 @@ final class BatchQueue {
 					chunks.add(sendable.subList(i, Math.min(sendable.size(), i + perRequest)));
 				}
 				return Flux.fromIterable(chunks).concatMap(this::send).then();
+			}).doOnCancel(() -> {
+				CancellationException cancelled = new CancellationException("The batch was cancelled");
+				all.forEach(entry -> entry.sink().tryEmitError(cancelled));
 			});
 		});
 	}

@@ -650,10 +650,19 @@ export class BatchQueue {
         await connection.checkRequest(e.method, e.path, e.operation, () => e.body, e.support, signal);
         all.push(e);
       } catch (error) {
+        if (signal?.aborted) {
+          for (const pending of this.entries) pending.reject(error);
+          throw error;
+        }
         e.reject(error);
       }
     }
     for (let start = 0; start < all.length; start += perRequest) {
+      if (signal?.aborted) {
+        const reason = signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+        for (let j = start; j < all.length; j++) all[j]!.reject(reason);
+        throw reason;
+      }
       const chunk = all.slice(start, start + perRequest);
       const requests = chunk.map((e) => {
         // TM1 (11.8) gives a request of a batch the batch's own Accept unless it has one, and
@@ -688,6 +697,10 @@ export class BatchQueue {
           }
         }
       } catch (error) {
+        if (signal?.aborted) {
+          for (let j = start; j < all.length; j++) all[j]!.reject(error);
+          throw error;
+        }
         for (const e of chunk) e.reject(error);
       }
     }

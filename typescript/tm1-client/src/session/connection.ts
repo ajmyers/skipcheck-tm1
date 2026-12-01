@@ -754,7 +754,7 @@ export function transport(failure: unknown, method: string, url: string, idempot
   let connect = false;
   for (let t: unknown = failure, depth = 0; t && !connect && depth < 32; t = (t as { cause?: unknown }).cause, depth++) {
     const code = (t as { code?: unknown }).code;
-    connect = typeof code === "string" && CONNECT_CODES.has(code);
+    connect = typeof code === "string" && (CONNECT_CODES.has(code) || /^(?:ERR_TLS_|ERR_SSL_)|CERT/.test(code));
   }
   return new Tm1TransportException(connect ? "Connect" : "Response", idempotent, method, url, failure);
 }

@@ -847,6 +847,14 @@ internal sealed class BatchQueue
                     .ConfigureAwait(false);
                 sendable.Add(ready);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                foreach (var pending in all)
+                {
+                    pending.Result.TrySetCanceled(ct);
+                }
+                throw;
+            }
             catch (Exception error)
             {
                 e.Result.TrySetException(error);
@@ -886,6 +894,7 @@ internal sealed class BatchQueue
                 .ToList();
             try
             {
+                ct.ThrowIfCancellationRequested();
                 var reply = await _sender
                     .ExecuteAsync(Tm1Request.Post<JsonElement>(ODataPath.Batch(), new Dictionary<string, object?> { ["requests"] = requests }), ct)
                     .ConfigureAwait(false);
@@ -932,6 +941,14 @@ internal sealed class BatchQueue
                         e.Result.TrySetException(error);
                     }
                 }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                for (int j = start; j < all.Count; j++)
+                {
+                    all[j].Result.TrySetCanceled(ct);
+                }
+                throw;
             }
             catch (Exception error)
             {
