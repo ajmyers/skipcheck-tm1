@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Docker.DotNet.Models;
@@ -276,6 +277,8 @@ public abstract class GenericContainer<TSelf> : IStartable, IGenericContainer
     /// <inheritdoc/>
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
+        // Whatever removing the container says, what it leaves behind isn't left; and its failure is the one thrown
+        ExceptionDispatchInfo? failed = null;
         try
         {
             if (container is { } c)
@@ -284,18 +287,25 @@ public abstract class GenericContainer<TSelf> : IStartable, IGenericContainer
                 await c.DisposeAsync().ConfigureAwait(false);
             }
         }
+#pragma warning disable CA1031 // thrown again below, once what's left is cleaned up
+        catch (Exception e)
+        {
+            failed = ExceptionDispatchInfo.Capture(e);
+        }
+        try
+        {
+            await StoppedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (failed is not null)
+        {
+            // The container's own failure is the one that's thrown
+        }
+#pragma warning restore CA1031
         finally
         {
-            // Whatever removing the container said: what it leaves behind isn't left
-            try
-            {
-                await StoppedAsync(cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                await RunAfterStopAsync().ConfigureAwait(false);
-            }
+            await RunAfterStopAsync().ConfigureAwait(false);
         }
+        failed?.Throw();
     }
 
     /// <summary>Runs and forgets what was asked to run once it stopped. Whatever an action says, the container is

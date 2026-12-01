@@ -965,6 +965,57 @@ public class Tm1EngineWiringTests : TempDir
     }
 
     [Fact]
+    public async Task ANetworkDockerWontRemoveDoesntFailTheEnginesStop()
+    {
+        // A container of someone else's still on it: it can't take the network over, so the engine tries, Docker
+        // refuses, and Testcontainers removes it after the run
+        var stuck = new Recording(refuses: true);
+        var engine = new Tm1EngineContainer(Source).WithOwnNetwork(stuck.Network).DependsOn(new Sidecar());
+        await engine.StopAsync();
+        Assert.Equal(1, stuck.Removed);
+        // It's still created: the next stop tries again, and a next start uses it as it is
+        await engine.DisposeAsync();
+        Assert.Equal(2, stuck.Removed);
+    }
+
+    [Fact]
+    public async Task AFailedStartWaitsForTheTm1ServerItIsStarting()
+    {
+        // The datastore fails at once (its network can't be created), while the server is still starting: the engine
+        // waits for it before stopping, so the server takes the network over rather than having it removed from under it
+        var server = new SlowServer(Tm1Server);
+        var own = new Recording(createFails: true);
+        var engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network).WithPassThrough(server);
+        await Assert.ThrowsAnyAsync<Exception>(() => engine.StartAsync());
+        Assert.True(server.Created);
+        Assert.Equal(0, own.Removed);
+        await server.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+    }
+
+    /// <summary>A container of someone else's, which isn't one of this library's.</summary>
+    private sealed class Sidecar : IStartable
+    {
+        public bool IsRunning => true;
+
+        public Task StartAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>A TM1 server that takes a while to start.</summary>
+    private sealed class SlowServer(Tm1Source source) : CreatedServer(source), IStartable
+    {
+        public new async Task StartAsync(CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(300, cancellationToken);
+            Created = true;
+        }
+    }
+
+    [Fact]
     public async Task RemovesItsOwnNetworkWhenItStops()
     {
         var own = new Recording();
@@ -991,6 +1042,11 @@ public class Tm1EngineWiringTests : TempDir
                     return refuses ? ValueTask.FromException(new InvalidOperationException("the network has active endpoints")) : ValueTask.CompletedTask;
                 }
             );
+            if (!createFails)
+            {
+                // Created, as a started engine's is: a network that never was isn't removed
+                Network.CreateAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
         }
 
         public Network Network { get; }

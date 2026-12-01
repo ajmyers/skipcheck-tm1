@@ -798,7 +798,18 @@ public partial class Tm1EngineContainer : GenericContainer<Tm1EngineContainer>
         var left = StillOn(own);
         if (left.Count == 0)
         {
-            await own.DisposeAsync().ConfigureAwait(false);
+#pragma warning disable CA1031 // the engine is stopped whatever removing the network says
+            try
+            {
+                await own.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Something else is still on it (a container of yours that joined it): left to Testcontainers, which
+                // removes it when the run ends. It stays created, so a next start uses it as it is. Not logged: the
+                // engine's logger is its container's, which is gone
+            }
+#pragma warning restore CA1031
         }
         foreach (var container in left)
         {
