@@ -1,0 +1,240 @@
+{
+	"specVersion" : 1,
+	"name" : "cubes-operations",
+	"description" : "Cube operations and queries: list/model/control cubes, storage order and reorderDimensions, v11/v12 dimensions, lock/unlock, unload/load, reserve/release, checkRules, traceCellCalculation, traceFeeders, checkFeeders, and If-Match ETag precondition enforcement.",
+	"names" : [ "region", "measure", "cube", "cubeEtag" ],
+	"steps" : [
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${region}", "Hierarchies" : [ { "Name" : "${region}", "Elements" : [ { "Name" : "Total", "Type" : "Consolidated" }, { "Name" : "North", "Type" : "Numeric" }, { "Name" : "South", "Type" : "Numeric" } ], "Edges" : [ { "ParentName" : "Total", "ComponentName" : "North", "Weight" : 1.0 }, { "ParentName" : "Total", "ComponentName" : "South", "Weight" : 1.0 } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${region}" } }
+		},
+		{
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${measure}", "Hierarchies" : [ { "Name" : "${measure}", "Elements" : [ { "Name" : "Amount", "Type" : "Numeric" }, { "Name" : "Double", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${measure}" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "create",
+			"params" : [ "cube" ],
+			"args" : [ { "$patch" : "CubeCreate", "json" : { "Name" : "${cube}", "Dimensions@odata.bind" : [ "Dimensions('${region}')", "Dimensions('${measure}')" ], "Rules" : "SKIPCHECK;\n['Double'] = N: ['Amount'] * 2;\nFEEDERS;\n['Amount'] => ['Double'];\n" } } ],
+			"expect" : { "fields" : { "Name" : "${cube}" } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "list",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '${cube}'" } } ],
+			"expect" : { "items" : { "Name" : [ "${cube}" ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "modelCubes",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '${cube}'" } } ],
+			"expect" : { "items" : { "Name" : [ "${cube}" ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "controlCubes",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '}ClientGroups'" } } ],
+			"expect" : { "items" : { "Name" : [ "}ClientGroups" ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "dimensionsStorageOrder",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "count" : 2 }
+		},
+		{
+			"service" : "cubes",
+			"method" : "reorderDimensions",
+			"params" : [ "name", "dimensions" ],
+			"args" : [ "${cube}", [ "${measure}", "${region}" ] ],
+			"expect" : { }
+		},
+		{
+			"service" : "cubes",
+			"method" : "dimensionsStorageOrder",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "${measure}", "${region}" ] } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "cubes",
+			"method" : "dimensions",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "Sandboxes", "${region}", "${measure}" ] } }
+		},
+		{
+			"tm1From" : "12.0",
+			"service" : "cubes",
+			"method" : "dimensions",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "${region}", "${measure}" ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "lock",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "unlock",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "cubes",
+			"method" : "unload",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "cubes",
+			"method" : "load",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"requires" : [ "Action Cube/Reserve" ],
+			"service" : "cubes",
+			"method" : "reserve",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"requires" : [ "Action Cube/Release" ],
+			"service" : "cubes",
+			"method" : "release",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "checkRules",
+			"params" : [ "name" ],
+			"args" : [ "${cube}" ],
+			"expect" : { "count" : 0 }
+		},
+		{
+			"service" : "cubes",
+			"method" : "checkRules",
+			"params" : [ "name", "rules" ],
+			"args" : [ "${cube}", "SKIPCHECK;\n['Double'] = N: ['Amount'] *;\n" ],
+			"expect" : { "items" : { "LineNumber" : [ 2 ] } }
+		},
+		{
+			"service" : "cells",
+			"method" : "update",
+			"params" : [ "cube", "tuple", "value" ],
+			"args" : [ "${cube}", { "$map" : { "${region}" : "North", "${measure}" : "Amount" } }, 5 ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "traceCellCalculation",
+			"params" : [ "name", "tuple", "query" ],
+			"args" : [ "${cube}", { "$map" : { "${region}" : "North", "${measure}" : "Double" } }, { "$query" : { "expand" : { "Cube" : { "select" : [ "Name" ] }, "Tuple" : { "select" : [ "Name" ] }, "Components/Cube" : { "select" : [ "Name" ] }, "Components/Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "fields" : { "Type" : "Rule", "Status" : "Data", "Value" : 10, "Statements" : [ "['Double'] = N: ['Amount'] * 2;" ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "traceCellCalculation",
+			"params" : [ "name", "tuple", "query" ],
+			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('North')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Double')" } ], { "$query" : { "expand" : { "Cube" : { "select" : [ "Name" ] }, "Tuple" : { "select" : [ "Name" ] }, "Components/Cube" : { "select" : [ "Name" ] }, "Components/Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "fields" : { "Type" : "Rule", "Status" : "Data", "Value" : 10, "Statements" : [ "['Double'] = N: ['Amount'] * 2;" ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "traceFeeders",
+			"params" : [ "name", "tuple", "query" ],
+			"args" : [ "${cube}", { "$map" : { "${region}" : "North", "${measure}" : "Amount" } }, { "$query" : { "expand" : { "FedCells/Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "fields" : { "Statements" : [ "['Amount'] => ['Double'];" ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "traceFeeders",
+			"params" : [ "name", "tuple", "query" ],
+			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('North')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" } ], { "$query" : { "expand" : { "FedCells/Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "fields" : { "Statements" : [ "['Amount'] => ['Double'];" ] } }
+		},
+		{
+			"tm1From" : "11.8.03200",
+			"service" : "cubes",
+			"method" : "checkFeeders",
+			"params" : [ "name", "tuple", "selection", "query" ],
+			"args" : [ "${cube}", { "$map" : { "${region}" : "Total", "${measure}" : "Double" } }, { "$enum" : "CheckFeedersSelection", "name" : "BOTH", "json" : "Both" }, { "$query" : { "expand" : { "Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "items" : { "Fed" : [ true ] } }
+		},
+		{
+			"service" : "cubes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${cube}", { "$query" : { } } ],
+			"expect" : { "fields" : { "Name" : "${cube}" } },
+			"save" : { "cubeEtag" : "@odata.etag" }
+		},
+		{
+			"service" : "cubes",
+			"method" : "update",
+			"params" : [ "name", "patch", "etag" ],
+			"args" : [ "${cube}", { "$patch" : "CubePatch", "json" : { "Rules" : "SKIPCHECK;\n['Double'] = N: ['Amount'] * 2;\nFEEDERS;\n['North', 'Amount'] => ['Double'];\n" } }, "${cubeEtag}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "cubes",
+			"method" : "update",
+			"params" : [ "name", "patch", "etag" ],
+			"args" : [ "${cube}", { "$patch" : "CubePatch", "json" : { "Rules" : "" } }, "${cubeEtag}" ],
+			"expect" : { "error" : { "category" : "api", "kind" : "PRECONDITION_FAILED", "status" : 412 } }
+		},
+		{
+			"service" : "cells",
+			"method" : "update",
+			"params" : [ "cube", "tuple", "value" ],
+			"args" : [ "${cube}", { "$map" : { "${region}" : "South", "${measure}" : "Amount" } }, 5 ],
+			"expect" : { "none" : true }
+		},
+		{
+			"tm1From" : "11.8.03200",
+			"service" : "cubes",
+			"method" : "checkFeeders",
+			"params" : [ "name", "tuple", "selection", "query" ],
+			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('Total')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Double')" } ], { "$enum" : "CheckFeedersSelection", "name" : "UNFED", "json" : "Unfed" }, { "$query" : { "expand" : { "Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "items" : { "Fed" : [ false ] } }
+		},
+		{
+			"tm1Before" : "11.8.03200",
+			"service" : "cubes",
+			"method" : "checkFeeders",
+			"params" : [ "name", "tuple", "selection", "query" ],
+			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('Total')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Double')" } ], { "$enum" : "CheckFeedersSelection", "name" : "UNFED", "json" : "Unfed" }, { "$query" : { "expand" : { "Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "count" : 1 }
+		}
+	],
+	"finally" : [
+		{ "service" : "cubes", "method" : "delete", "params" : [ "name" ], "args" : [ "${cube}" ] },
+		{ "service" : "dimensions", "method" : "delete", "params" : [ "name" ], "args" : [ "${region}" ] },
+		{ "service" : "dimensions", "method" : "delete", "params" : [ "name" ], "args" : [ "${measure}" ] }
+	]
+}

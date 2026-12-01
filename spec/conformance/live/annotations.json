@@ -1,8 +1,8 @@
 {
 	"specVersion" : 1,
 	"name" : "annotations",
-	"description" : "A comment on a cell of a fresh cube, as Workspace makes it: create, find it by cube, the cube's facet value, an ID that isn't one of TM1's; one built by hand, changed and read back by the ID TM1 gave it; both deleted.",
-	"names" : [ "region", "month", "cube", "missing", "note", "built" ],
+	"description" : "Comments on cells of a fresh cube: create as Workspace does and by hand, list, find by cube and cellset cell, read dimensional/application context, attachments, facets and facet values, update, delete with NOT_FOUND verification, and an invalid ID.",
+	"names" : [ "region", "month", "cube", "cellset", "missing", "note", "built" ],
 	"steps" : [
 		{
 			"service" : "dimensions",
@@ -71,6 +71,84 @@
 		},
 		{
 			"service" : "annotations",
+			"method" : "list",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "ID" ], "filter" : "ID eq '${built}'" } } ],
+			"expect" : { "items" : { "ID" : [ "${built}" ] } }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "execute",
+			"params" : [ "mdx", "query" ],
+			"args" : [ "SELECT {[${month}].[${month}].[Jan]} ON 0, {[${region}].[${region}].[North]} ON 1 FROM [${cube}]", { "$query" : { "select" : [ "ID" ] } } ],
+			"expect" : { "fields" : { } },
+			"save" : { "cellset" : "ID" }
+		},
+		{
+			"service" : "annotations",
+			"method" : "cellAnnotations",
+			"params" : [ "cellset", "ordinal", "query" ],
+			"args" : [ "${cellset}", 0, { "$query" : { "select" : [ "ID", "Text" ] } } ],
+			"expect" : { "items" : { "ID" : [ "${note}" ], "Text" : [ "first note" ] } }
+		},
+		{
+			"service" : "cellsets",
+			"method" : "delete",
+			"params" : [ "id" ],
+			"args" : [ "${cellset}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "annotations",
+			"method" : "dimensionalContext",
+			"params" : [ "id", "query" ],
+			"args" : [ "${note}", { "$query" : { "select" : [ "UniqueName" ] } } ],
+			"expect" : { "items" : { "UniqueName" : [ "[${region}].[${region}].[North]", "[${month}].[${month}].[Jan]" ] } }
+		},
+		{
+			"service" : "annotations",
+			"method" : "applicationContext",
+			"params" : [ "id", "query" ],
+			"args" : [ "${note}", { "$query" : { } } ],
+			"expect" : { "count" : 0 }
+		},
+		{
+			"service" : "annotations",
+			"method" : "attachments",
+			"params" : [ "id", "query" ],
+			"args" : [ "${note}", { "$query" : { } } ],
+			"expect" : { "count" : 0 }
+		},
+		{
+			"service" : "annotations",
+			"method" : "facets",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '}Cubes'" } } ],
+			"expect" : { "items" : { "Name" : [ "}Cubes" ] } }
+		},
+		{
+			"service" : "annotations",
+			"method" : "facetValues",
+			"params" : [ "facet", "query" ],
+			"args" : [ "}Cubes", { "$query" : { "select" : [ "Value" ], "filter" : "Value eq '${cube}'" } } ],
+			"expect" : { "items" : { "Value" : [ "${cube}" ] } }
+		},
+		{
+			"service" : "annotations",
+			"method" : "delete",
+			"params" : [ "id" ],
+			"args" : [ "${built}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "annotations",
+			"method" : "get",
+			"params" : [ "id", "query" ],
+			"args" : [ "${built}", { "$query" : { } } ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND" } }
+		},
+		{
+			"service" : "annotations",
 			"method" : "get",
 			"params" : [ "id", "query" ],
 			"args" : [ "${missing}", { "$query" : { } } ],
@@ -78,6 +156,7 @@
 		}
 	],
 	"finally" : [
+		{ "service" : "cellsets", "method" : "delete", "params" : [ "id" ], "args" : [ "${cellset}" ] },
 		{ "service" : "annotations", "method" : "delete", "params" : [ "id" ], "args" : [ "${note}" ] },
 		{ "service" : "annotations", "method" : "delete", "params" : [ "id" ], "args" : [ "${built}" ] },
 		{ "service" : "cubes", "method" : "delete", "params" : [ "name" ], "args" : [ "${cube}" ] },

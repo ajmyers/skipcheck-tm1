@@ -1,0 +1,98 @@
+{
+	"specVersion" : 1,
+	"name" : "logs",
+	"description" : "Log endpoints across TM1 11 and 12: errorLogFiles after an aborted process, missing errorLogContent 404, and TM1 11 transactionLogEntries, transactionLog, and auditLogEntries.",
+	"names" : [ "process", "region", "month", "cube", "missing" ],
+	"steps" : [
+		{
+			"service" : "processes",
+			"method" : "create",
+			"params" : [ "process" ],
+			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${process}", "PrologProcedure" : "ProcessError;\n" } } ],
+			"expect" : { "fields" : { "Name" : "${process}" } }
+		},
+		{
+			"service" : "processes",
+			"method" : "executeWithReturn",
+			"params" : [ "name", "parameters", "query" ],
+			"args" : [ "${process}", { "$map" : { } }, { "$query" : { "expand" : { "ErrorLogFile" : { } } } } ],
+			"expect" : { "fields" : { "ProcessExecuteStatusCode" : "Aborted" } }
+		},
+		{
+			"service" : "logs",
+			"method" : "errorLogFiles",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Filename" ], "filter" : "contains(Filename,'${process}')" } } ],
+			"expect" : { "count" : 1 }
+		},
+		{
+			"service" : "logs",
+			"method" : "errorLogContent",
+			"params" : [ "filename" ],
+			"args" : [ "${missing}.log" ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${region}", "Hierarchies" : [ { "Name" : "${region}", "Elements" : [ { "Name" : "North", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${region}" } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "dimensions",
+			"method" : "create",
+			"params" : [ "dimension" ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${month}", "Hierarchies" : [ { "Name" : "${month}", "Elements" : [ { "Name" : "Jan", "Type" : "Numeric" } ] } ] } } ],
+			"expect" : { "fields" : { "Name" : "${month}" } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "cubes",
+			"method" : "create",
+			"params" : [ "cube" ],
+			"args" : [ { "$patch" : "CubeCreate", "json" : { "Name" : "${cube}", "Dimensions@odata.bind" : [ "Dimensions('${region}')", "Dimensions('${month}')" ] } } ],
+			"expect" : { "fields" : { "Name" : "${cube}" } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "cells",
+			"method" : "update",
+			"params" : [ "cube", "tuple", "value" ],
+			"args" : [ "${cube}", { "$map" : { "${region}" : "North", "${month}" : "Jan" } }, 42 ],
+			"expect" : { "none" : true }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "logs",
+			"method" : "transactionLogEntries",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Cube", "NewValue" ], "filter" : "Cube eq '${cube}'" } } ],
+			"expect" : { "items" : { "Cube" : [ "${cube}" ], "NewValue" : [ 42 ] } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "logs",
+			"method" : "transactionLog",
+			"params" : [ "reverse", "ignoreStatusMessages", "query" ],
+			"args" : [ true, true, { "$query" : { "select" : [ "Cube", "NewValue" ], "filter" : "Cube eq '${cube}'" } } ],
+			"expect" : { "items" : { "Cube" : [ "${cube}" ], "NewValue" : [ 42 ] } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "logs",
+			"method" : "auditLogEntries",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "expand" : { "AuditDetails" : { } }, "filter" : "UserName eq '${missing}'", "top" : 5 } } ],
+			"expect" : { "count" : 0 }
+		}
+	],
+	"finally" : [
+		{ "service" : "processes", "method" : "delete", "params" : [ "name" ], "args" : [ "${process}" ] },
+		{ "tm1Before" : "12.0", "service" : "cubes", "method" : "delete", "params" : [ "name" ], "args" : [ "${cube}" ] },
+		{ "tm1Before" : "12.0", "service" : "dimensions", "method" : "delete", "params" : [ "name" ], "args" : [ "${region}" ] },
+		{ "tm1Before" : "12.0", "service" : "dimensions", "method" : "delete", "params" : [ "name" ], "args" : [ "${month}" ] }
+	]
+}

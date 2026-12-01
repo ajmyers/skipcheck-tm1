@@ -317,6 +317,7 @@ describe("the live conformance runner", () => {
       return FakeTm1.reply(200, { value: value.map(withBreakpointType) }, json);
     }
     if (step.method === "completeMultipartUpload") return FakeTm1.reply(200, { value: "completed" }, json);
+    if (step.method === "reorderDimensions") return FakeTm1.reply(200, { value: 0.0 }, json);
     return null;
   }
 
@@ -463,6 +464,10 @@ describe("the live conformance runner", () => {
     "settings",
     "writes",
     "writes-debug",
+    "cubes-operations",
+    "cellsets-navigations",
+    "logs",
+    "sandboxes-operations",
   ];
 
   const oneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];
