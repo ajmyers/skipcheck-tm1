@@ -197,6 +197,19 @@ public final class ConformanceScenarios {
 
 	}
 
+	/** How long a settling step waits before it reads again. */
+	static final long SETTLE_PAUSE_MILLIS = 500;
+
+	private static void pause() {
+		try {
+			Thread.sleep(SETTLE_PAUSE_MILLIS);
+		}
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while a step settled", e);
+		}
+	}
+
 	/**
 	 * Runs the scenario; the steps whose expectation failed. Its {@code finally} steps
 	 * always run. What a step saves joins {@code names}, so the traffic written after it
@@ -233,6 +246,17 @@ public final class ConformanceScenarios {
 				traffic.step("steps[" + i + "]");
 				ObjectNode outcome = outcome(client, step, names, kept);
 				String why = check(substitute(step.get("expect"), names), outcome);
+				// A read TM1 answers late settles: it's read again until it meets its
+				// expectation, or the step's time is up
+				if (why != null && step.has("settles")) {
+					long until = System.nanoTime() + (long) (step.get("settles").asDouble() * 1_000_000_000L);
+					// Read every half second, none after the step's time
+					while (why != null && System.nanoTime() + SETTLE_PAUSE_MILLIS * 1_000_000 <= until) {
+						pause();
+						outcome = outcome(client, step, names, kept);
+						why = check(substitute(step.get("expect"), names), outcome);
+					}
+				}
 				if (why == null) {
 					why = save(step, outcome, names);
 				}

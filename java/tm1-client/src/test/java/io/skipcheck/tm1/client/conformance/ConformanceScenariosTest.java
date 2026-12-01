@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,7 +40,9 @@ import io.skipcheck.tm1.client.service.content.ContentPath;
 import io.skipcheck.tm1.client.service.cube.CubeService;
 import io.skipcheck.tm1.client.version.Tm1Version;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -467,6 +470,60 @@ class ConformanceScenariosTest {
 				"finally[2]");
 	}
 
+	/**
+	 * A scenario whose one step reads the static configuration, which TM1 answers stale
+	 * first.
+	 */
+	private static JsonNode settling(double seconds) {
+		return JsonMapper.builder()
+			.build()
+			.readTree(
+					"""
+							{"specVersion": 1, "name": "settling", "names": [], "steps": [{"service": "server", "method": "staticConfiguration",
+							"params": ["query"], "args": [{"$query": {}}], "settles": %s, "repeats": "^GET StaticConfiguration",
+							"expect": {"fields": {"ServerName": "tm1"}}}]}"""
+						.formatted(seconds));
+	}
+
+	/** Answers the static configuration's first {@code stale} reads with the old name. */
+	private static ExchangeFunction staleFirst(int stale, AtomicInteger reads) {
+		ConformanceTm1 plumbing = new ConformanceTm1();
+		return request -> {
+			String target = ConformanceTm1.target(request.url());
+			if (!target.startsWith("StaticConfiguration")) {
+				return plumbing.exchange(request);
+			}
+			String name = reads.incrementAndGet() <= stale ? "old" : "tm1";
+			return Mono.just(ClientResponse.create(HttpStatus.OK)
+				.header(HttpHeaders.CONTENT_TYPE, "application/json")
+				.body("{\"ServerName\":\"" + name + "\"}")
+				.build());
+		};
+	}
+
+	@Test
+	void readsAgainUntilAStepThatSettlesMeetsItsExpectation() {
+		JsonNode scenario = settling(5);
+		Map<String, String> names = ConformanceScenarios.names(scenario);
+		ConformanceScenarios.Traffic traffic = new ConformanceScenarios.Traffic(ConformanceTm1.ROOT);
+		AtomicInteger reads = new AtomicInteger();
+		assertThat(ConformanceScenarios.run(client(traffic, staleFirst(2, reads)), traffic, scenario, names)).isEmpty();
+		assertThat(reads).hasValue(3);
+	}
+
+	@Test
+	void failsAStepThatDoesntSettleInItsTime() {
+		JsonNode scenario = settling(0.2);
+		Map<String, String> names = ConformanceScenarios.names(scenario);
+		ConformanceScenarios.Traffic traffic = new ConformanceScenarios.Traffic(ConformanceTm1.ROOT);
+		AtomicInteger reads = new AtomicInteger();
+		assertThat(ConformanceScenarios.run(client(traffic, staleFirst(100, reads)), traffic, scenario, names))
+			.singleElement()
+			.asString()
+			.startsWith("step 0 server.staticConfiguration");
+		assertThat(reads).as("none after its time").hasValue(1);
+	}
+
 	@Test
 	void appliesWhatTheServerHasAndIs() {
 		JsonNode scenario = ConformanceCodec.json()
@@ -554,6 +611,24 @@ class ConformanceScenariosTest {
 						.isIn("writable", "readOnly");
 				}
 			}
+			// A step that settles reads again, so it's a read, and its repeated reads
+			// compare as one
+			scenario.path("steps").forEach(step -> {
+				if (step.has("settles")) {
+					String where = file.getFileName() + " " + step.path("method").asString();
+					assertThat(step.get("settles").isNumber() && step.get("settles").asDouble() > 0)
+						.as(where + ": settles is a number of seconds")
+						.isTrue();
+					assertThat(step.path("repeats").asString("")).as(where + ": settles repeats GETs")
+						.startsWith("^GET ");
+					// Its reads, one per pause and the first, stay within what the
+					// traffic
+					// comparison takes in a row
+					double pauses = step.get("settles").asDouble() * 1000 / ConformanceScenarios.SETTLE_PAUSE_MILLIS;
+					assertThat(Math.floor(pauses) + 1).as(where + ": settles within maxRepeats")
+						.isLessThanOrEqualTo(step.path("maxRepeats").asInt(30));
+				}
+			});
 			// A step that may not run keeps nothing for the steps after it
 			scenario.path("steps").forEach(step -> {
 				if (step.has("requires") || step.has("tm1From") || step.has("tm1Before") || step.has("install")) {
