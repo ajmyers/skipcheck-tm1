@@ -38,7 +38,7 @@ import { ViewService } from "./services/cube/ViewService.js";
 import { Tm1Session, Tm1SessionBuilder, type Tm1CallOptions, type Tm1SessionBatch } from "./session/session.js";
 import type { Tm1Timeouts } from "./session/timeouts.js";
 import type { Tm1Transport } from "./session/transport.js";
-import type { Tm1Dialect } from "./version/index.js";
+import type { Tm1Dialect, Tm1SupportMode, Tm1SupportWarning } from "./version/index.js";
 
 /** The client for one TM1 server: one session, and every service built on it, as the Java client's
  * `Tm1Client`:
@@ -198,6 +198,18 @@ export class Tm1Client implements AsyncDisposable {
     return new Tm1Client(this.session.withChangeSet(id));
   }
 
+  /** A client on a view of this client's session that holds calls to what the server's version does
+   * as `mode` says ({@link Tm1Session.withSupportMode}). */
+  withSupportMode(mode: Tm1SupportMode): Tm1Client {
+    return new Tm1Client(this.session.withSupportMode(mode));
+  }
+
+  /** A client on a view of this client's session whose support warnings go to `listener` ({@link
+   * Tm1Session.withOnWarning}). */
+  withOnWarning(listener: (warning: Tm1SupportWarning) => void): Tm1Client {
+    return new Tm1Client(this.session.withOnWarning(listener));
+  }
+
   /** Logs in now, rather than on the first request. */
   async connect(options?: Tm1CallOptions): Promise<Tm1Client> {
     await this.session.connect(options);
@@ -316,6 +328,19 @@ export class Tm1ClientBuilder {
    * Tm1SessionBuilder.checkCapabilities}. */
   checkCapabilities(check: boolean): this {
     this.sessionBuilder.checkCapabilities(check);
+    return this;
+  }
+
+  /** How the session holds calls to what the server's version does. See {@link
+   * Tm1SessionBuilder.supportMode}. */
+  supportMode(mode: Tm1SupportMode): this {
+    this.sessionBuilder.supportMode(mode);
+    return this;
+  }
+
+  /** Who hears the session's support warnings. See {@link Tm1SessionBuilder.onWarning}. */
+  onWarning(listener: (warning: Tm1SupportWarning) => void): this {
+    this.sessionBuilder.onWarning(listener);
     return this;
   }
 

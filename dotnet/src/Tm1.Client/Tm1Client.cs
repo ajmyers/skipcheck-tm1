@@ -193,6 +193,14 @@ public sealed class Tm1Client : IAsyncDisposable
     /// <summary>A client whose writes are recorded in change set <paramref name="id"/>.</summary>
     public Tm1Client WithChangeSet(string id) => new(Session.WithChangeSet(id));
 
+    /// <summary>A client on a view of this client's session that holds calls to what the server's
+    /// version does as <paramref name="mode"/> says (<see cref="Tm1Session.WithSupportMode"/>).</summary>
+    public Tm1Client WithSupportMode(Tm1SupportMode mode) => new(Session.WithSupportMode(mode));
+
+    /// <summary>A client on a view of this client's session whose support warnings go to
+    /// <paramref name="listener"/> (<see cref="Tm1Session.WithOnWarning"/>).</summary>
+    public Tm1Client WithOnWarning(Action<Tm1SupportWarning> listener) => new(Session.WithOnWarning(listener));
+
     /// <summary>Logs in now, rather than on the first request.</summary>
     public async Task<Tm1Client> ConnectAsync(CancellationToken cancellationToken = default)
     {
@@ -284,6 +292,14 @@ public sealed class Tm1ClientBuilder
     /// <summary>Whether requests check the server's <c>$metadata</c> for what they need: see
     /// <see cref="Tm1SessionBuilder.CheckCapabilities"/>.</summary>
     public Tm1ClientBuilder CheckCapabilities(bool check) => Do(() => _session.CheckCapabilities(check));
+
+    /// <summary>How the session holds calls to what the server's version does: see
+    /// <see cref="Tm1SessionBuilder.SupportMode"/>.</summary>
+    public Tm1ClientBuilder SupportMode(Tm1SupportMode mode) => Do(() => _session.SupportMode(mode));
+
+    /// <summary>Who hears the session's support warnings: see
+    /// <see cref="Tm1SessionBuilder.OnWarning"/>.</summary>
+    public Tm1ClientBuilder OnWarning(Action<Tm1SupportWarning> listener) => Do(() => _session.OnWarning(listener));
 
     /// <summary>The client. Nothing is sent to TM1 until the first request.</summary>
     public Tm1Client Build() => Tm1Client.Of(_session.Build());

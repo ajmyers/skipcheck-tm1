@@ -46,6 +46,34 @@ public sealed class Tm1Session : IAsyncDisposable
     /// <summary>The settings one by one, as the Java client's <c>Tm1Session.builder()</c>.</summary>
     public static Tm1SessionBuilder Builder() => new();
 
+    /// <summary>How this view holds calls to what the server's version does, and who hears the
+    /// warnings: every view derived from it keeps them.</summary>
+    internal SupportPolicy Support { get; init; } = SupportPolicy.Default;
+
+    /// <summary>A view of this session that holds calls to what the server's version does as
+    /// <paramref name="mode"/> says, rather than as the builder's
+    /// <see cref="Tm1SessionBuilder.SupportMode"/>. Like <see cref="WithSandbox"/>, the view shares
+    /// this session's login and connections.</summary>
+    public Tm1Session WithSupportMode(Tm1SupportMode mode) =>
+        new(_connection, _sandbox, _changeSet, _async, _batch, _asyncWait) { Support = Support with { Mode = mode } };
+
+    /// <summary>A view of this session whose support warnings go to <paramref name="listener"/>,
+    /// instead of the builder's <see cref="Tm1SessionBuilder.OnWarning"/>. Like
+    /// <see cref="WithSandbox"/>, the view shares this session's login and connections.</summary>
+    public Tm1Session WithOnWarning(Action<Tm1SupportWarning> listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        return new(_connection, _sandbox, _changeSet, _async, _batch, _asyncWait) { Support = Support with { Listener = listener } };
+    }
+
+    /// <summary>How this view holds calls to what the server's version does.</summary>
+    public Tm1SupportMode SupportMode() => Support.Mode;
+
+    /// <summary>Checks calls to features as this view's mode says, before sending: the warnings,
+    /// which its listener has heard, or the refusal.</summary>
+    internal Task<IReadOnlyList<Tm1SupportWarning>> CheckSupportAsync(IReadOnlyList<string> features, CancellationToken ct = default) =>
+        _connection.CheckSupportAsync(features, Support, ct);
+
     /// <summary>The encoding of the request headers TM1 reads as UTF-8: a user name in
     /// <c>TM1-Impersonate</c> and a label in <c>TM1-SessionContext</c>. TM1 (11.8) decodes them as
     /// UTF-8 and nothing else: a name sent as ISO 8859-1 bytes, percent-encoded or as an RFC 2047
@@ -98,12 +126,12 @@ public sealed class Tm1Session : IAsyncDisposable
         {
             throw new ArgumentException("sandbox name is blank");
         }
-        return new(_connection, name, _changeSet, _async, _batch, _asyncWait);
+        return new(_connection, name, _changeSet, _async, _batch, _asyncWait) { Support = Support };
     }
 
     /// <summary>A view of this session whose requests run outside any sandbox, in base data; this
     /// session if it has no sandbox.</summary>
-    public Tm1Session WithoutSandbox() => _sandbox is null ? this : new(_connection, null, _changeSet, _async, _batch, _asyncWait);
+    public Tm1Session WithoutSandbox() => _sandbox is null ? this : new(_connection, null, _changeSet, _async, _batch, _asyncWait) { Support = Support };
 
     /// <summary>A view of this session whose writes are recorded in change set
     /// <paramref name="id"/> (from <c>BeginChangeSet</c>): each request gets TM1's
@@ -117,12 +145,12 @@ public sealed class Tm1Session : IAsyncDisposable
         {
             throw new ArgumentException("change set ID is blank");
         }
-        return new(_connection, _sandbox, id, _async, _batch, _asyncWait);
+        return new(_connection, _sandbox, id, _async, _batch, _asyncWait) { Support = Support };
     }
 
     /// <summary>A view of this session whose writes go into no change set; this session if it has
     /// none.</summary>
-    public Tm1Session WithoutChangeSet() => _changeSet is null ? this : new(_connection, _sandbox, null, _async, _batch, _asyncWait);
+    public Tm1Session WithoutChangeSet() => _changeSet is null ? this : new(_connection, _sandbox, null, _async, _batch, _asyncWait) { Support = Support };
 
     /// <summary>A view of this session whose requests TM1 runs asynchronously (OData's <c>Prefer:
     /// respond-async</c>): each returns at once with a monitor, which the client polls every
@@ -139,7 +167,7 @@ public sealed class Tm1Session : IAsyncDisposable
         {
             throw new ArgumentException("The poll interval must be positive: " + every);
         }
-        return new(_connection, _sandbox, _changeSet, every, _batch);
+        return new(_connection, _sandbox, _changeSet, every, _batch) { Support = Support };
     }
 
     /// <summary>A view of this session whose requests TM1 runs asynchronously with OData's
@@ -162,20 +190,21 @@ public sealed class Tm1Session : IAsyncDisposable
         {
             throw new ArgumentException("The async wait duration must be whole seconds: " + wait);
         }
-        return new(_connection, _sandbox, _changeSet, every, _batch, wait);
+        return new(_connection, _sandbox, _changeSet, every, _batch, wait) { Support = Support };
     }
 
     /// <summary>A view of this session whose requests run synchronously, as usual; this session if
     /// it isn't async.</summary>
-    public Tm1Session WithoutAsync() => _async is null && _asyncWait is null ? this : new(_connection, _sandbox, _changeSet, null, _batch);
+    public Tm1Session WithoutAsync() =>
+        _async is null && _asyncWait is null ? this : new(_connection, _sandbox, _changeSet, null, _batch) { Support = Support };
 
     /// <summary>Starts a JSON <c>$batch</c>: its <see cref="Tm1SessionBatch.Session"/> is a view of
     /// this one whose requests are queued, and <c>RunAsync</c> sends them.</summary>
     public Tm1SessionBatch Batch()
     {
         // The $batch itself carries no sandbox: each request in it does
-        var queue = new BatchQueue(new Tm1Session(_connection, null, null, null, null));
-        return new Tm1SessionBatch(queue, new Tm1Session(_connection, _sandbox, _changeSet, null, queue));
+        var queue = new BatchQueue(new Tm1Session(_connection, null, null, null, null) { Support = Support });
+        return new Tm1SessionBatch(queue, new Tm1Session(_connection, _sandbox, _changeSet, null, queue) { Support = Support });
     }
 
     // Lifecycle
@@ -915,6 +944,7 @@ public class Tm1SessionBuilder
     private HttpMessageHandler? _handler;
     private bool _checkCapabilities = true;
     private Func<DateTimeOffset>? _clock;
+    private SupportPolicy _support = SupportPolicy.Default;
 
     /// <summary>The REST API's root, such as <c>http://tm1:8010/api/v1/</c>.</summary>
     public Tm1SessionBuilder BaseUrl(string baseUrl)
@@ -1031,6 +1061,27 @@ public class Tm1SessionBuilder
         return this;
     }
 
+    /// <summary>How the session holds calls to what the server's version does: a call the server would
+    /// refuse anyway is refused before it's sent, and one it would accept and then drop or answer with
+    /// nothing is sent with a warning. See <see cref="Tm1SupportMode"/>; <see cref="Tm1SupportMode.Warn"/>
+    /// unless set. <see cref="Tm1Session.WithSupportMode"/> changes it for a view.</summary>
+    public Tm1SessionBuilder SupportMode(Tm1SupportMode mode)
+    {
+        _support = _support with { Mode = mode };
+        return this;
+    }
+
+    /// <summary>Who hears the session's support warnings: <paramref name="listener"/> hears each
+    /// warning of each call, before it's sent. The client logs nothing, so without a listener a warning
+    /// goes unheard. A listener that throws doesn't fail the call.
+    /// <see cref="Tm1Session.WithOnWarning"/> changes it for a view.</summary>
+    public Tm1SessionBuilder OnWarning(Action<Tm1SupportWarning> listener)
+    {
+        ArgumentNullException.ThrowIfNull(listener);
+        _support = _support with { Listener = listener };
+        return this;
+    }
+
     /// <summary>A copy of these settings, for a pool to build one session per identity.</summary>
     public Tm1SessionBuilder Copy() => (Tm1SessionBuilder)MemberwiseClone();
 
@@ -1080,6 +1131,9 @@ public class Tm1SessionBuilder
             null,
             null,
             null
-        );
+        )
+        {
+            Support = _support,
+        };
     }
 }

@@ -2,7 +2,7 @@
 
 """Every case of spec/conformance/support.json, as the Java client's SupportConformanceTest: what a
 server's support status is for a feature, from the case's own facts, and its $metadata where the
-case has a schema."""
+case has a schema, and what each Tm1SupportMode does with a call to it."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from skipcheck_tm1 import Tm1Support, Tm1SupportFact, Tm1SupportStatus, Tm1Version
+from skipcheck_tm1 import Tm1Support, Tm1SupportFact, Tm1SupportMode, Tm1SupportStatus, Tm1Version
 from skipcheck_tm1.version import Tm1Capabilities
 
 from ..conftest import CONFORMANCE, snapshot
@@ -58,3 +58,7 @@ def test_answers_every_case(case: dict[str, Any]) -> None:
     assert support.status.value.lower() == expect["status"]
     assert support.certified is expect["certified"]
     assert support.fact == (None if expect["fact"] is None else facts[expect["fact"]])
+    setting = {"on": True, "off": False, "unreadable": None}[case.get("condition", "unreadable")]
+    assert len(expect["outcomes"]) == len(Tm1SupportMode)
+    for mode in Tm1SupportMode:
+        assert mode.outcome(support, setting).value.lower() == expect["outcomes"][mode.value.lower()], mode

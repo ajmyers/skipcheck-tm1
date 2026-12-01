@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Tm1Capabilities, Tm1Support, Tm1SupportFact, type Tm1SupportStatus, Tm1Version } from "../../src/index.js";
+import { Tm1Capabilities, Tm1Support, Tm1SupportFact, Tm1SupportModes, type Tm1SupportStatus, Tm1Version } from "../../src/index.js";
 import { Repo } from "../support/repo.js";
 
 interface SpecFact {
@@ -22,8 +22,9 @@ interface Case {
   feature: string;
   productVersion: string | null;
   schema?: string;
+  condition?: "on" | "off" | "unreadable";
   facts: SpecFact[];
-  expect: { status: string; fact: number | null; certified: boolean } | { error: string };
+  expect: { status: string; fact: number | null; certified: boolean; outcomes: Record<string, string> } | { error: string };
 }
 
 const FILE = JSON.parse(readFileSync(join(Repo.conformance, "support.json"), "utf8")) as { specVersion: number; cases: Case[] };
@@ -50,7 +51,7 @@ function answer(c: Case, facts: Tm1SupportFact[]): Tm1Support {
 
 /** Every case of spec/conformance/support.json, as the Java client's `SupportConformanceTest`: what a
  * server's support status is for a feature, from the case's own facts, and its `$metadata` where the
- * case has a schema. */
+ * case has a schema, and what each `Tm1SupportMode` does with a call to it. */
 describe("SupportConformance", () => {
   it("reads the file it knows", () => {
     expect(FILE.specVersion).toBe(1);
@@ -70,5 +71,10 @@ describe("SupportConformance", () => {
     expect(support.certified).toBe(c.expect.certified);
     const expected = c.expect.fact === null ? null : facts[c.expect.fact]!;
     expect(support.fact === null ? null : support.fact.equals(expected!) ? "same" : "other").toBe(expected === null ? null : "same");
+    const setting = { on: true, off: false, unreadable: null }[c.condition ?? "unreadable"];
+    expect(Object.keys(c.expect.outcomes)).toHaveLength(Tm1SupportModes.ALL.length);
+    for (const mode of Tm1SupportModes.ALL) {
+      expect(Tm1SupportModes.outcome(mode, support, setting).toLowerCase(), mode).toBe(c.expect.outcomes[mode.toLowerCase()]);
+    }
   });
 });

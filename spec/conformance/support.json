@@ -1,5 +1,5 @@
 {
-	"$comment": "What every client's support status gives (Tm1Support.of, and Tm1Capabilities.status where a case has a schema), edited by hand (#499). Each case brings its own facts, in spec/tm1-api.json's support shape, so re-probing the spec doesn't change them. schema, when given, is the $metadata snapshot (tm1-schema-<schema>.xml) the server serves; without it the facts alone answer. expect is status (lower case, supported included), fact (the index of the case's fact the answer comes from, or null) and certified, or error: argument for a call every client refuses.",
+	"$comment": "What every client's support status gives (Tm1Support.of, and Tm1Capabilities.status where a case has a schema), edited by hand (#499). Each case brings its own facts, in spec/tm1-api.json's support shape, so re-probing the spec doesn't change them. schema, when given, is the $metadata snapshot (tm1-schema-<schema>.xml) the server serves; without it the facts alone answer. condition, for a conditional feature, is the state of the setting it depends on: on, off, or unreadable. expect is status (lower case, supported included), fact (the index of the case's fact the answer comes from, or null) and certified, and outcomes (what each Tm1SupportMode does with a call to it: send, warn or refuse; #504), or error: argument for a call every client refuses.",
 	"specVersion": 1,
 	"cases": [
 		{
@@ -23,7 +23,12 @@
 			"expect": {
 				"status": "inert",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -47,7 +52,12 @@
 			"expect": {
 				"status": "inert",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -71,7 +81,12 @@
 			"expect": {
 				"status": "rejected",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -95,7 +110,12 @@
 			"expect": {
 				"status": "rejected",
 				"fact": 0,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -119,7 +139,12 @@
 			"expect": {
 				"status": "inert",
 				"fact": 0,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -143,7 +168,12 @@
 			"expect": {
 				"status": "inert",
 				"fact": 0,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -167,7 +197,12 @@
 			"expect": {
 				"status": "supported",
 				"fact": null,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "send",
+					"strict": "send",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -191,7 +226,12 @@
 			"expect": {
 				"status": "inert",
 				"fact": 0,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -215,7 +255,12 @@
 			"expect": {
 				"status": "supported",
 				"fact": null,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "send",
+					"strict": "send",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -239,7 +284,12 @@
 			"expect": {
 				"status": "supported",
 				"fact": null,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "send",
+					"strict": "send",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -263,7 +313,12 @@
 			"expect": {
 				"status": "supported",
 				"fact": null,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "send",
+					"strict": "send",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -299,11 +354,16 @@
 			"expect": {
 				"status": "rejected",
 				"fact": 1,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
-			"id": "aConditionalFeatureIsAnsweredAsThat",
+			"id": "aConditionalFeatureWhoseSettingIsUnreadableOnlyWarns",
 			"feature": "EntitySet TransactionLogEntries",
 			"productVersion": "12.6.7",
 			"facts": [
@@ -320,10 +380,105 @@
 					"condition": "Administration/LegacyTransactionLog"
 				}
 			],
+			"condition": "unreadable",
 			"expect": {
 				"status": "conditional",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "warn",
+					"off": "send"
+				}
+			}
+		},
+		{
+			"id": "aConditionalFeatureWhoseSettingIsOnIsSent",
+			"feature": "EntitySet TransactionLogEntries",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "EntitySet TransactionLogEntries",
+					"status": "conditional",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": "Administration/LegacyTransactionLog"
+				}
+			],
+			"condition": "on",
+			"expect": {
+				"status": "conditional",
+				"fact": 0,
+				"certified": true,
+				"outcomes": {
+					"warn": "send",
+					"strict": "send",
+					"off": "send"
+				}
+			}
+		},
+		{
+			"id": "aConditionalFeatureWhoseSettingIsOffIsInert",
+			"feature": "EntitySet TransactionLogEntries",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "EntitySet TransactionLogEntries",
+					"status": "conditional",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "r",
+					"replacement": null,
+					"condition": "Administration/LegacyTransactionLog"
+				}
+			],
+			"condition": "off",
+			"expect": {
+				"status": "conditional",
+				"fact": 0,
+				"certified": true,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
+			}
+		},
+		{
+			"id": "aPartialFeatureIsNeverHeld",
+			"feature": "ActionImport ExecuteMDXStatement",
+			"productVersion": "12.6.7",
+			"facts": [
+				{
+					"feature": "ActionImport ExecuteMDXStatement",
+					"status": "partial",
+					"from": "12.0",
+					"before": null,
+					"observed": [
+						"12.6.7"
+					],
+					"reason": "TM1 12 runs only CREATE and DROP statements; anything else answers 501.",
+					"replacement": null,
+					"condition": null
+				}
+			],
+			"expect": {
+				"status": "partial",
+				"fact": 0,
+				"certified": true,
+				"outcomes": {
+					"warn": "send",
+					"strict": "send",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -400,7 +555,12 @@
 			"expect": {
 				"status": "unsupported",
 				"fact": null,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "refuse"
+				}
 			}
 		},
 		{
@@ -412,7 +572,12 @@
 			"expect": {
 				"status": "unsupported",
 				"fact": null,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "refuse"
+				}
 			}
 		},
 		{
@@ -424,7 +589,12 @@
 			"expect": {
 				"status": "unsupported",
 				"fact": null,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "refuse"
+				}
 			}
 		},
 		{
@@ -436,7 +606,12 @@
 			"expect": {
 				"status": "unsupported",
 				"fact": null,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "refuse"
+				}
 			}
 		},
 		{
@@ -461,7 +636,12 @@
 			"expect": {
 				"status": "inert",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -486,7 +666,12 @@
 			"expect": {
 				"status": "unsupported",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -498,7 +683,12 @@
 			"expect": {
 				"status": "supported",
 				"fact": null,
-				"certified": false
+				"certified": false,
+				"outcomes": {
+					"warn": "send",
+					"strict": "send",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -523,7 +713,12 @@
 			"expect": {
 				"status": "rejected",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -547,7 +742,12 @@
 			"expect": {
 				"status": "ignored",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "warn",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -571,7 +771,12 @@
 			"expect": {
 				"status": "unsupported",
 				"fact": 0,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "send"
+				}
 			}
 		},
 		{
@@ -583,7 +788,12 @@
 			"expect": {
 				"status": "unsupported",
 				"fact": null,
-				"certified": true
+				"certified": true,
+				"outcomes": {
+					"warn": "refuse",
+					"strict": "refuse",
+					"off": "refuse"
+				}
 			}
 		}
 	]

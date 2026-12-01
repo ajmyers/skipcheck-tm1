@@ -15,6 +15,7 @@ Tm1Client.Builder.connector | Reactor Netty's ClientHttpConnector is Java's: Typ
 Tm1SessionPool.Builder.scheduler | Reactor's Scheduler is Java's: TypeScript's pool takes a clock (clock) for tests
 Tm1Capabilities.of | Takes tm1-csdl's CsdlDocument, a Java library: TypeScript reads $metadata itself (parse) and keeps no document
 Tm1Capabilities.metadata | Returns tm1-csdl's CsdlDocument, a Java library: TypeScript reads $metadata itself (parse) and keeps no document
+Tm1SupportMode.outcome | Tm1SupportMode is a string union here, as Tm1SupportStatus is, and a union has no methods: the static Tm1SupportModes.outcome(mode, support, setting) decides
 
 # Types. A line for a type covers the types nested in it.
 Tm1Request.Response -> Tm1Response | a type of its own beside Tm1Request, as in .NET

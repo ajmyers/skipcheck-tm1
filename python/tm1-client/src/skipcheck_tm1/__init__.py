@@ -41,7 +41,18 @@ from .request import Tm1Request
 from .resources import UNSET
 from .session import Tm1PoolStats, Tm1Session, Tm1SessionBatch, Tm1SessionBuilder, Tm1SessionPool, Tm1SessionPoolBuilder
 from .timeouts import Tm1Timeouts
-from .version import Tm1Capabilities, Tm1Capability, Tm1Dialect, Tm1Support, Tm1SupportFact, Tm1SupportStatus, Tm1Version
+from .version import (
+    Tm1Capabilities,
+    Tm1Capability,
+    Tm1Dialect,
+    Tm1Support,
+    Tm1SupportFact,
+    Tm1SupportMode,
+    Tm1SupportOutcome,
+    Tm1SupportStatus,
+    Tm1SupportWarning,
+    Tm1Version,
+)
 
 __all__ = [
     "UNSET",
@@ -65,7 +76,10 @@ __all__ = [
     "Tm1SessionPoolBuilder",
     "Tm1Support",
     "Tm1SupportFact",
+    "Tm1SupportMode",
+    "Tm1SupportOutcome",
     "Tm1SupportStatus",
+    "Tm1SupportWarning",
     "Tm1Timeouts",
     "Tm1Version",
     "ODataPath",

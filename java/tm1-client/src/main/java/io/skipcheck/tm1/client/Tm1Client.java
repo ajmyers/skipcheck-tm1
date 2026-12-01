@@ -4,6 +4,7 @@ package io.skipcheck.tm1.client;
 
 import java.time.Duration;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import org.springframework.http.client.reactive.ClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -47,6 +48,8 @@ import io.skipcheck.tm1.client.service.server.ServerService;
 import io.skipcheck.tm1.client.session.Tm1Session;
 import io.skipcheck.tm1.client.session.Tm1Timeouts;
 import io.skipcheck.tm1.client.version.Tm1Dialect;
+import io.skipcheck.tm1.client.version.Tm1SupportMode;
+import io.skipcheck.tm1.client.version.Tm1SupportWarning;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.ObjectMapper;
 
@@ -524,6 +527,26 @@ public final class Tm1Client {
 	}
 
 	/**
+	 * A client on a view of this client's session that holds calls to what the server's
+	 * version does as {@code mode} says ({@link Tm1Session#withSupportMode}).
+	 * @param mode the mode
+	 * @return the client
+	 */
+	public Tm1Client withSupportMode(Tm1SupportMode mode) {
+		return new Tm1Client(session.withSupportMode(mode));
+	}
+
+	/**
+	 * A client on a view of this client's session whose support warnings go to
+	 * {@code listener} ({@link Tm1Session#withOnWarning}).
+	 * @param listener hears each warning of each call, before it's sent
+	 * @return the client
+	 */
+	public Tm1Client withOnWarning(Consumer<Tm1SupportWarning> listener) {
+		return new Tm1Client(session.withOnWarning(listener));
+	}
+
+	/**
 	 * Logs in now rather than on the first request, and completes with this client.
 	 * @return a {@link Mono} emitting this client once logged in
 	 */
@@ -683,6 +706,26 @@ public final class Tm1Client {
 		 */
 		public Builder connector(ClientHttpConnector connector) {
 			session.connector(connector);
+			return this;
+		}
+
+		/**
+		 * See {@link Tm1Session.Builder#supportMode}.
+		 * @param mode the mode
+		 * @return this builder
+		 */
+		public Builder supportMode(Tm1SupportMode mode) {
+			session.supportMode(mode);
+			return this;
+		}
+
+		/**
+		 * See {@link Tm1Session.Builder#onWarning}.
+		 * @param listener the listener
+		 * @return this builder
+		 */
+		public Builder onWarning(Consumer<Tm1SupportWarning> listener) {
+			session.onWarning(listener);
 			return this;
 		}
 

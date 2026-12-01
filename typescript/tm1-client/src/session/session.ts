@@ -9,8 +9,16 @@ import type { Tm1Operation } from "../operation.js";
 import { Tm1Request } from "../request.js";
 import { Tm1Stream } from "../stream.js";
 import { delay } from "../util.js";
-import { Tm1Dialect, type Tm1Capabilities, type Tm1Capability, type Tm1Version } from "../version/index.js";
-import { asyncReply, CapabilitiesCache, Connection, JSON_ACCEPT, mergePrefer, textOf, type Reply } from "./connection.js";
+import {
+  Tm1Dialect,
+  type Tm1Capabilities,
+  type Tm1Capability,
+  type Tm1SupportMode,
+  Tm1SupportModes,
+  type Tm1SupportWarning,
+  type Tm1Version,
+} from "../version/index.js";
+import { asyncReply, CapabilitiesCache, Connection, DEFAULT_SUPPORT, JSON_ACCEPT, mergePrefer, type Reply, type SupportPolicy, textOf } from "./connection.js";
 import { Tm1Timeouts } from "./timeouts.js";
 import { fetchTransport, type Tm1Transport } from "./transport.js";
 
@@ -43,6 +51,7 @@ export class Tm1Session implements AsyncDisposable {
     private readonly asyncEvery: number | undefined,
     private readonly queue: BatchQueue | undefined,
     private readonly asyncWaitMs: number | undefined = undefined,
+    private readonly support: SupportPolicy = DEFAULT_SUPPORT,
   ) {}
 
   /** The settings one by one, as the Java client's `Tm1Session.builder()`. */
@@ -97,13 +106,15 @@ export class Tm1Session implements AsyncDisposable {
    * RangeError if `name` is blank */
   withSandbox(name: string): Tm1Session {
     if (typeof name !== "string" || !name.trim()) throw new RangeError("sandbox name is blank");
-    return new Tm1Session(this.connection, name, this.changeSetId, this.asyncEvery, this.queue, this.asyncWaitMs);
+    return new Tm1Session(this.connection, name, this.changeSetId, this.asyncEvery, this.queue, this.asyncWaitMs, this.support);
   }
 
   /** A view of this session whose requests run outside any sandbox, in base data: this session if
    * it has no sandbox. */
   withoutSandbox(): Tm1Session {
-    return this.sandboxName === undefined ? this : new Tm1Session(this.connection, undefined, this.changeSetId, this.asyncEvery, this.queue, this.asyncWaitMs);
+    return this.sandboxName === undefined
+      ? this
+      : new Tm1Session(this.connection, undefined, this.changeSetId, this.asyncEvery, this.queue, this.asyncWaitMs, this.support);
   }
 
   /** A view of this session whose writes are recorded in change set `id` (from `BeginChangeSet`):
@@ -112,12 +123,14 @@ export class Tm1Session implements AsyncDisposable {
    * connections; it keeps the sandbox, if any. @throws RangeError if `id` is blank */
   withChangeSet(id: string): Tm1Session {
     if (typeof id !== "string" || !id.trim()) throw new RangeError("change set ID is blank");
-    return new Tm1Session(this.connection, this.sandboxName, id, this.asyncEvery, this.queue, this.asyncWaitMs);
+    return new Tm1Session(this.connection, this.sandboxName, id, this.asyncEvery, this.queue, this.asyncWaitMs, this.support);
   }
 
   /** A view of this session whose writes go into no change set: this session if it has none. */
   withoutChangeSet(): Tm1Session {
-    return this.changeSetId === undefined ? this : new Tm1Session(this.connection, this.sandboxName, undefined, this.asyncEvery, this.queue, this.asyncWaitMs);
+    return this.changeSetId === undefined
+      ? this
+      : new Tm1Session(this.connection, this.sandboxName, undefined, this.asyncEvery, this.queue, this.asyncWaitMs, this.support);
   }
 
   /** A view of this session whose requests TM1 runs asynchronously (OData's `Prefer: respond-async`,
@@ -132,7 +145,7 @@ export class Tm1Session implements AsyncDisposable {
       throw new RangeError("The async wait duration must be non-negative whole seconds (in milliseconds): " + wait);
     }
     const normalizedWait = wait === 0 ? 0 : wait;
-    return new Tm1Session(this.connection, this.sandboxName, this.changeSetId, every, this.queue, normalizedWait);
+    return new Tm1Session(this.connection, this.sandboxName, this.changeSetId, every, this.queue, normalizedWait, this.support);
   }
 
   /** A view of this session whose requests run synchronously, as usual: this session if it isn't
@@ -140,15 +153,50 @@ export class Tm1Session implements AsyncDisposable {
   withoutAsync(): Tm1Session {
     return this.asyncEvery === undefined && this.asyncWaitMs === undefined
       ? this
-      : new Tm1Session(this.connection, this.sandboxName, this.changeSetId, undefined, this.queue);
+      : new Tm1Session(this.connection, this.sandboxName, this.changeSetId, undefined, this.queue, undefined, this.support);
+  }
+
+  /** A view of this session that holds calls to what the server's version does as `mode` says,
+   * rather than as the builder's {@link Tm1SessionBuilder.supportMode}. Like {@link withSandbox},
+   * the view shares this session's login and connections.
+   * @throws RangeError if `mode` isn't a {@link Tm1SupportMode} */
+  withSupportMode(mode: Tm1SupportMode): Tm1Session {
+    if (!Tm1SupportModes.ALL.includes(mode)) throw new RangeError(`Not a support mode: ${String(mode)}`);
+    return new Tm1Session(this.connection, this.sandboxName, this.changeSetId, this.asyncEvery, this.queue, this.asyncWaitMs, {
+      ...this.support,
+      mode,
+    });
+  }
+
+  /** A view of this session whose support warnings go to `listener`, instead of the builder's
+   * {@link Tm1SessionBuilder.onWarning}. Like {@link withSandbox}, the view shares this session's
+   * login and connections.
+   * @throws TypeError if `listener` isn't a function */
+  withOnWarning(listener: (warning: Tm1SupportWarning) => void): Tm1Session {
+    if (typeof listener !== "function") throw new TypeError("listener is a function");
+    return new Tm1Session(this.connection, this.sandboxName, this.changeSetId, this.asyncEvery, this.queue, this.asyncWaitMs, {
+      ...this.support,
+      listener,
+    });
+  }
+
+  /** How this view holds calls to what the server's version does. */
+  supportMode(): Tm1SupportMode {
+    return this.support.mode;
+  }
+
+  /** @internal Checks calls to features as this view's mode says, before sending: the warnings,
+   * which its listener has heard, or the refusal. */
+  checkSupport(features: readonly string[], options?: Tm1CallOptions): Promise<Tm1SupportWarning[]> {
+    return this.connection.checkSupport(features, this.support, options?.signal);
   }
 
   /** Starts a JSON `$batch`: its {@link Tm1SessionBatch.session} is a view of this one whose
    * requests are queued, and `run()` sends them. */
   batch(): Tm1SessionBatch {
     // The $batch itself carries no sandbox: each request in it does
-    const queue = new BatchQueue(new Tm1Session(this.connection, undefined, undefined, undefined, undefined));
-    return new Tm1SessionBatch(queue, new Tm1Session(this.connection, this.sandboxName, this.changeSetId, undefined, queue));
+    const queue = new BatchQueue(new Tm1Session(this.connection, undefined, undefined, undefined, undefined, undefined, this.support));
+    return new Tm1SessionBatch(queue, new Tm1Session(this.connection, this.sandboxName, this.changeSetId, undefined, queue, undefined, this.support));
   }
 
   // Lifecycle
@@ -618,6 +666,7 @@ export class Tm1SessionBuilder {
   private transportValue: Tm1Transport | undefined;
   private check = true;
   private clockValue: (() => number) | undefined;
+  private support: SupportPolicy = DEFAULT_SUPPORT;
 
   /** The service root, such as `http://localhost:8010/api/v1/`: an absolute URL with no query or
    * fragment. A missing trailing `/` is added.
@@ -734,6 +783,27 @@ export class Tm1SessionBuilder {
     return this;
   }
 
+  /** How the session holds calls to what the server's version does: a call the server would refuse
+   * anyway is refused before it's sent, and one it would accept and then drop or answer with nothing
+   * is sent with a warning. See {@link Tm1SupportMode}; `WARN` unless set. {@link
+   * Tm1Session.withSupportMode} changes it for a view.
+   * @throws RangeError if `mode` isn't a {@link Tm1SupportMode} */
+  supportMode(mode: Tm1SupportMode): this {
+    if (!Tm1SupportModes.ALL.includes(mode)) throw new RangeError(`Not a support mode: ${String(mode)}`);
+    this.support = { ...this.support, mode };
+    return this;
+  }
+
+  /** Who hears the session's support warnings: `listener` hears each warning of each call, before
+   * it's sent. The client logs nothing, so without a listener a warning goes unheard. A listener that
+   * throws doesn't fail the call. {@link Tm1Session.withOnWarning} changes it for a view.
+   * @throws TypeError if `listener` isn't a function */
+  onWarning(listener: (warning: Tm1SupportWarning) => void): this {
+    if (typeof listener !== "function") throw new TypeError("listener is a function");
+    this.support = { ...this.support, listener };
+    return this;
+  }
+
   /** A copy of these settings, for a pool to build one session per identity. */
   copy(): Tm1SessionBuilder {
     return Object.assign(Object.create(Tm1SessionBuilder.prototype) as Tm1SessionBuilder, this);
@@ -776,7 +846,7 @@ export class Tm1SessionBuilder {
       this.clockValue ?? Date.now,
       this.capabilitiesCache,
     );
-    return new Tm1Session(connection, undefined, undefined, undefined, undefined);
+    return new Tm1Session(connection, undefined, undefined, undefined, undefined, undefined, this.support);
   }
 }
 

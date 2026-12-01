@@ -25,7 +25,10 @@ __all__ = [
     "Tm1Departure",
     "Tm1Dialect",
     "Tm1SupportFact",
+    "Tm1SupportMode",
+    "Tm1SupportOutcome",
     "Tm1SupportStatus",
+    "Tm1SupportWarning",
     "Tm1Version",
 ]
 
@@ -249,6 +252,137 @@ class Tm1Support:
             return Tm1Support(feature, Tm1SupportStatus.SUPPORTED, None, False)
         fact = applying[0]
         return Tm1Support(feature, fact.status, fact, fact.observed_on(version))
+
+
+class Tm1SupportOutcome(enum.Enum):
+    """What a client does with a call to a feature, by its :class:`Tm1Support` and the
+    :class:`Tm1SupportMode`, as the Java client's ``Tm1SupportOutcome``."""
+
+    SEND = "SEND"
+    """Sends the call, saying nothing."""
+    WARN = "WARN"
+    """Sends the call, and warns the caller with a :class:`Tm1SupportWarning`."""
+    REFUSE = "REFUSE"
+    """Refuses the call before sending it, with a :class:`~skipcheck_tm1.errors.Tm1UnsupportedOperationError`."""
+
+
+class Tm1SupportMode(enum.Enum):
+    """How strictly a client holds calls to what the connected TM1 version does, as the Java
+    client's ``Tm1SupportMode``: a feature the server would refuse anyway is refused before
+    sending, and one it would accept and then drop or answer with nothing is sent with a warning.
+
+    What the server's own ``$metadata`` lacks (``UNSUPPORTED`` with no fact) is refused in every
+    mode: the modes govern the support facts, which can be out of date, not ``$metadata``, which
+    can't. ``PARTIAL`` depends on the call's arguments, so it's never held in any mode."""
+
+    WARN = "WARN"
+    """The default. A refusal the facts certify for this version is refused; one they only
+    extrapolate to it is sent with a warning, as is a read that answers with nothing (``INERT``)
+    and a write that's dropped (``IGNORED``)."""
+    STRICT = "STRICT"
+    """For tests and CI: every warning of ``WARN`` is a refusal instead, except a ``CONDITIONAL``
+    feature whose setting couldn't be read, which is only ever a warning."""
+    OFF = "OFF"
+    """The escape hatch for facts that are out of date: every call is sent, and the facts aren't
+    checked."""
+
+    def outcome(self, support: Tm1Support, setting: bool | None) -> Tm1SupportOutcome:
+        """What this mode does with a call to a feature. ``setting`` is, for a ``CONDITIONAL``
+        feature, whether the setting it depends on is on, or None if it couldn't be read; it's
+        ignored otherwise."""
+        status = support.status
+        # From $metadata, not the facts: the server doesn't declare it, whatever the mode
+        if status is Tm1SupportStatus.UNSUPPORTED and support.fact is None:
+            return Tm1SupportOutcome.REFUSE
+        if self is Tm1SupportMode.OFF:
+            return Tm1SupportOutcome.SEND
+        if status in (Tm1SupportStatus.SUPPORTED, Tm1SupportStatus.PARTIAL):
+            warned = Tm1SupportOutcome.SEND
+        elif status in (Tm1SupportStatus.INERT, Tm1SupportStatus.IGNORED):
+            warned = Tm1SupportOutcome.WARN
+        elif status in (Tm1SupportStatus.UNSUPPORTED, Tm1SupportStatus.REJECTED):
+            warned = Tm1SupportOutcome.REFUSE if support.certified else Tm1SupportOutcome.WARN
+        else:
+            # CONDITIONAL: on, it works; off, it answers with nothing, as INERT
+            warned = Tm1SupportOutcome.SEND if setting is True else Tm1SupportOutcome.WARN
+        unread = status is Tm1SupportStatus.CONDITIONAL and setting is None
+        if self is Tm1SupportMode.STRICT and warned is Tm1SupportOutcome.WARN and not unread:
+            return Tm1SupportOutcome.REFUSE
+        return warned
+
+
+_DOES = {
+    Tm1SupportStatus.SUPPORTED: "is supported",
+    Tm1SupportStatus.UNSUPPORTED: "is refused",
+    Tm1SupportStatus.INERT: "answers with nothing",
+    Tm1SupportStatus.IGNORED: "is accepted and dropped",
+    Tm1SupportStatus.REJECTED: "fails the request",
+    Tm1SupportStatus.PARTIAL: "depends on its arguments",
+}
+
+
+@dataclass(frozen=True)
+class Tm1SupportWarning:
+    """A call the connected TM1 version may not do what the caller expects with, sent anyway
+    because :class:`Tm1SupportMode` says so, as the Java client's ``Tm1SupportWarning``: a read
+    that answers with nothing, a write that's dropped, or a refusal the facts only extrapolate to
+    this version."""
+
+    feature: str
+    """The feature, such as ``EntitySet Threads``."""
+    status: Tm1SupportStatus
+    """What the server does with it."""
+    product_version: Tm1Version | None
+    """The server's product version, or None if not known."""
+    reason: str
+    """What TM1 does, in words."""
+    replacement: str | None = None
+    """The feature to use instead, or None."""
+    condition: str | None = None
+    """For ``CONDITIONAL``: the server setting it depends on, as a path in ``ActiveConfiguration``;
+    otherwise None."""
+    certified: bool = False
+    """Whether the status was seen on this very version, rather than extrapolated from others."""
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.feature, str) or not isinstance(self.reason, str):
+            raise TypeError("feature and reason are required")
+        if not isinstance(self.status, Tm1SupportStatus):
+            raise TypeError("status is required")
+
+    @staticmethod
+    def of(support: Tm1Support, product_version: Tm1Version | None) -> Tm1SupportWarning:
+        """The warning for a support answer, with the fact's reason, replacement and condition."""
+        fact = support.fact
+        return Tm1SupportWarning(
+            support.feature,
+            support.status,
+            product_version,
+            fact.reason if fact is not None else "The server's $metadata doesn't declare it.",
+            None if fact is None else fact.replacement,
+            None if fact is None else fact.condition,
+            support.certified,
+        )
+
+    def message(self) -> str:
+        """The warning in words, such as ``EntitySet Threads answers with nothing on TM1 12.6.7: TM1
+        12 lists running work as jobs. Use EntitySet Jobs instead.``"""
+        if self.status is Tm1SupportStatus.CONDITIONAL:
+            does = f"depends on the setting ActiveConfiguration/{self.condition}"
+        else:
+            does = _DOES[self.status]
+        version = "(version unknown)" if self.product_version is None else str(self.product_version)
+        message = f"{self.feature} {does} on TM1 {version}"
+        if not self.certified:
+            message += " (seen on other versions, not this one)"
+        message += f": {self.reason}"
+        if self.replacement is not None:
+            message += f" Use {self.replacement} instead."
+        return message
+
+    def refusal(self) -> Tm1UnsupportedOperationError:
+        """The refusal of a call to the feature, before sending it: ``missing`` is the feature."""
+        return Tm1UnsupportedOperationError(self.message(), self.feature)
 
 
 @dataclass(frozen=True)

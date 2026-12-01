@@ -246,6 +246,145 @@ export class Tm1Support {
   }
 }
 
+/** What a client does with a call to a feature, by its {@link Tm1Support} and the
+ * {@link Tm1SupportMode}, as the Java client's `Tm1SupportOutcome`: `SEND` sends it, saying nothing;
+ * `WARN` sends it and warns the caller with a {@link Tm1SupportWarning}; `REFUSE` refuses it before
+ * sending, with a `Tm1UnsupportedOperationException`. */
+export type Tm1SupportOutcome = "SEND" | "WARN" | "REFUSE";
+
+/** How strictly a client holds calls to what the connected TM1 version does, as the Java client's
+ * `Tm1SupportMode`: a feature the server would refuse anyway is refused before sending, and one it
+ * would accept and then drop or answer with nothing is sent with a warning.
+ * - `WARN`, the default: a refusal the facts certify for this version is refused; one they only
+ *   extrapolate to it is sent with a warning, as is a read that answers with nothing (`INERT`) and a
+ *   write that's dropped (`IGNORED`).
+ * - `STRICT`, for tests and CI: every warning of `WARN` is a refusal instead, except a `CONDITIONAL`
+ *   feature whose setting couldn't be read, which is only ever a warning.
+ * - `OFF`, the escape hatch for facts that are out of date: every call is sent, and the facts aren't
+ *   checked.
+ *
+ * What the server's own `$metadata` lacks (`UNSUPPORTED` with no fact) is refused in every mode: the
+ * modes govern the support facts, which can be out of date, not `$metadata`, which can't. `PARTIAL`
+ * depends on the call's arguments, so it's never held in any mode. {@link Tm1SupportModes.outcome}
+ * decides. */
+export type Tm1SupportMode = "WARN" | "STRICT" | "OFF";
+
+/** What each {@link Tm1SupportMode} does with a call: the Java enum's method. */
+export class Tm1SupportModes {
+  /** Every mode, in Java's order. */
+  static readonly ALL: readonly Tm1SupportMode[] = ["WARN", "STRICT", "OFF"];
+
+  private constructor() {}
+
+  /** What a mode does with a call to a feature. `setting` is, for a `CONDITIONAL` feature, whether
+   * the setting it depends on is on, or null if it couldn't be read; it's ignored otherwise. */
+  static outcome(mode: Tm1SupportMode, support: Tm1Support, setting: boolean | null): Tm1SupportOutcome {
+    if (!Tm1SupportModes.ALL.includes(mode)) throw new RangeError(`Not a support mode: ${String(mode)}`);
+    const status = support.status;
+    // From $metadata, not the facts: the server doesn't declare it, whatever the mode
+    if (status === "UNSUPPORTED" && support.fact === null) return "REFUSE";
+    if (mode === "OFF") return "SEND";
+    let warned: Tm1SupportOutcome;
+    switch (status) {
+      case "SUPPORTED":
+      case "PARTIAL":
+        warned = "SEND";
+        break;
+      case "INERT":
+      case "IGNORED":
+        warned = "WARN";
+        break;
+      case "UNSUPPORTED":
+      case "REJECTED":
+        warned = support.certified ? "REFUSE" : "WARN";
+        break;
+      case "CONDITIONAL":
+        // On, it works; off, it answers with nothing, as INERT
+        warned = setting === true ? "SEND" : "WARN";
+        break;
+    }
+    const unread = status === "CONDITIONAL" && setting === null;
+    return mode === "STRICT" && warned === "WARN" && !unread ? "REFUSE" : warned;
+  }
+}
+
+const DOES: Record<Exclude<Tm1SupportStatus, "CONDITIONAL">, string> = {
+  SUPPORTED: "is supported",
+  UNSUPPORTED: "is refused",
+  INERT: "answers with nothing",
+  IGNORED: "is accepted and dropped",
+  REJECTED: "fails the request",
+  PARTIAL: "depends on its arguments",
+};
+
+/** A call the connected TM1 version may not do what the caller expects with, sent anyway because
+ * {@link Tm1SupportMode} says so, as the Java client's `Tm1SupportWarning`: a read that answers with
+ * nothing, a write that's dropped, or a refusal the facts only extrapolate to this version. */
+export class Tm1SupportWarning {
+  /** @param feature the feature, such as `EntitySet Threads` @param status what the server does with
+   * it @param productVersion the server's product version, or null if not known @param reason what
+   * TM1 does, in words @param replacement the feature to use instead, or null @param condition for
+   * `CONDITIONAL`: the server setting it depends on, as a path in `ActiveConfiguration`; otherwise
+   * null @param certified whether the status was seen on this very version, rather than extrapolated
+   * from others */
+  constructor(
+    readonly feature: string,
+    readonly status: Tm1SupportStatus,
+    readonly productVersion: Tm1Version | null,
+    readonly reason: string,
+    readonly replacement: string | null,
+    readonly condition: string | null,
+    readonly certified: boolean,
+  ) {
+    if (typeof feature !== "string" || typeof reason !== "string") throw new TypeError("feature and reason are required");
+  }
+
+  /** The warning for a support answer, with the fact's reason, replacement and condition. */
+  static of(support: Tm1Support, productVersion: Tm1Version | null | undefined): Tm1SupportWarning {
+    const fact = support.fact;
+    return new Tm1SupportWarning(
+      support.feature,
+      support.status,
+      productVersion ?? null,
+      fact?.reason ?? "The server's $metadata doesn't declare it.",
+      fact?.replacement ?? null,
+      fact?.condition ?? null,
+      support.certified,
+    );
+  }
+
+  /** The warning in words, such as `EntitySet Threads answers with nothing on TM1 12.6.7: TM1 12
+   * lists running work as jobs. Use EntitySet Jobs instead.` */
+  message(): string {
+    const does = this.status === "CONDITIONAL" ? `depends on the setting ActiveConfiguration/${this.condition}` : DOES[this.status];
+    let message = `${this.feature} ${does} on TM1 ${this.productVersion === null ? "(version unknown)" : this.productVersion.toString()}`;
+    if (!this.certified) message += " (seen on other versions, not this one)";
+    message += `: ${this.reason}`;
+    if (this.replacement !== null) message += ` Use ${this.replacement} instead.`;
+    return message;
+  }
+
+  /** The refusal of a call to the feature, before sending it: its `missing` is the feature. */
+  refusal(): Tm1UnsupportedOperationException {
+    return new Tm1UnsupportedOperationException(this.message(), this.feature);
+  }
+
+  /** Whether `other` is the same warning: every component equal, the version by value, as the Java
+   * record's `equals`. */
+  equals(other: unknown): boolean {
+    return (
+      other instanceof Tm1SupportWarning &&
+      other.feature === this.feature &&
+      other.status === this.status &&
+      (other.productVersion === null ? this.productVersion === null : this.productVersion !== null && other.productVersion.equals(this.productVersion)) &&
+      other.reason === this.reason &&
+      other.replacement === this.replacement &&
+      other.condition === this.condition &&
+      other.certified === this.certified
+    );
+  }
+}
+
 /** What a {@link Tm1Capability} names: an entity set, a singleton, a bound or unbound operation,
  * a property, or a referenced schema namespace. */
 export type Tm1CapabilityKind = "EntitySet" | "Singleton" | "BoundOperation" | "UnboundOperation" | "Property" | "Reference";

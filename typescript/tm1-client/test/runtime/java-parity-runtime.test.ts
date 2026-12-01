@@ -35,6 +35,8 @@ const CLASSES: Record<string, [file: string, ts: string[]]> = {
   Tm1Dialect: ["version/Tm1Dialect.java", ["Tm1Dialect"]],
   Tm1SupportFact: ["version/Tm1SupportFact.java", ["Tm1SupportFact"]],
   Tm1Support: ["version/Tm1Support.java", ["Tm1Support"]],
+  Tm1SupportMode: ["version/Tm1SupportMode.java", ["Tm1SupportModes"]],
+  Tm1SupportWarning: ["version/Tm1SupportWarning.java", ["Tm1SupportWarning"]],
   Tm1ErrorClassifier: ["error/Tm1ErrorClassifier.java", ["Tm1ErrorClassifier"]],
   "Tm1ErrorClassifier.Rule": ["error/Tm1ErrorClassifier.java", ["Tm1ErrorClassifier.Rule"]],
   Tm1Exception: ["error/Tm1Exception.java", ["Tm1Exception"]],
