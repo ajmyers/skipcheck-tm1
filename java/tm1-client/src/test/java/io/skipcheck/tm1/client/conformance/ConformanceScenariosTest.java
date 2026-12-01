@@ -283,7 +283,8 @@ class ConformanceScenariosTest {
 
 	private static final List<String> ONE_REQUEST_V11 = List.of("subsets", "members", "edges", "member-sets", "content",
 			"encryption", "encryption-validated", "git", "users", "sessions", "attributes", "annotations", "processes",
-			"chores", "round-trips", "settings", "writes", "writes-debug", "cubes-operations", "cellsets-navigations");
+			"chores", "round-trips", "settings", "writes", "writes-debug", "cubes-operations", "cellsets-navigations",
+			"logs", "sandboxes-operations");
 
 	private static final List<String> ONE_REQUEST_V12 = List.of("content-multipart", "content-v12", "jobs",
 			"round-trips-v12", "v12-operations", "writes-v12");

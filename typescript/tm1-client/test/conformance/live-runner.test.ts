@@ -466,6 +466,8 @@ describe("the live conformance runner", () => {
     "writes-debug",
     "cubes-operations",
     "cellsets-navigations",
+    "logs",
+    "sandboxes-operations",
   ];
 
   const oneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];

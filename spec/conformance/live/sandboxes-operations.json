@@ -1,0 +1,61 @@
+{
+	"specVersion" : 1,
+	"name" : "sandboxes-operations",
+	"description" : "Additional sandbox and change-set operations: sandboxes.list, conflict-resolution overloads of sandboxes.merge and sandboxes.publish, and changeSets.end and changeSets.undo on a missing ID.",
+	"names" : [ "sandbox", "target", "missing" ],
+	"steps" : [
+		{
+			"service" : "sandboxes",
+			"method" : "create",
+			"params" : [ "sandbox" ],
+			"args" : [ { "$patch" : "SandboxCreate", "json" : { "Name" : "${sandbox}" } } ],
+			"expect" : { "fields" : { "Name" : "${sandbox}" } }
+		},
+		{
+			"service" : "sandboxes",
+			"method" : "create",
+			"params" : [ "sandbox" ],
+			"args" : [ { "$patch" : "SandboxCreate", "json" : { "Name" : "${target}" } } ],
+			"expect" : { "fields" : { "Name" : "${target}" } }
+		},
+		{
+			"service" : "sandboxes",
+			"method" : "list",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '${sandbox}'" } } ],
+			"expect" : { "items" : { "Name" : [ "${sandbox}" ] } }
+		},
+		{
+			"service" : "sandboxes",
+			"method" : "merge",
+			"params" : [ "name", "target", "conflicts", "allowQueueing", "cleanAfter" ],
+			"args" : [ "${sandbox}", "${target}", { "$enum" : "ConflictResolution", "name" : "USING_SOURCE", "json" : "UsingSource" }, false, true ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "sandboxes",
+			"method" : "publish",
+			"params" : [ "name", "conflicts", "allowQueueing", "cleanAfter" ],
+			"args" : [ "${target}", { "$enum" : "ConflictResolution", "name" : "USING_SOURCE", "json" : "UsingSource" }, false, true ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "changeSets",
+			"method" : "end",
+			"params" : [ "id" ],
+			"args" : [ "${missing}" ],
+			"expect" : { "error" : { "category" : "api" } }
+		},
+		{
+			"service" : "changeSets",
+			"method" : "undo",
+			"params" : [ "id" ],
+			"args" : [ "${missing}" ],
+			"expect" : { "error" : { "category" : "api" } }
+		}
+	],
+	"finally" : [
+		{ "service" : "sandboxes", "method" : "delete", "params" : [ "name" ], "args" : [ "${target}" ] },
+		{ "service" : "sandboxes", "method" : "delete", "params" : [ "name" ], "args" : [ "${sandbox}" ] }
+	]
+}

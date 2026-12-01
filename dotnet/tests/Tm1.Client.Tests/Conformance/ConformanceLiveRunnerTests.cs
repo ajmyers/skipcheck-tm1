@@ -560,6 +560,8 @@ public class ConformanceLiveRunnerTests
         "writes-debug",
         "cubes-operations",
         "cellsets-navigations",
+        "logs",
+        "sandboxes-operations",
     ];
 
     private static readonly string[] OneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];

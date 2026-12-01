@@ -368,6 +368,8 @@ ONE_REQUEST_V11 = [
     "writes-debug",
     "cubes-operations",
     "cellsets-navigations",
+    "logs",
+    "sandboxes-operations",
 ]
 
 ONE_REQUEST_V12 = [
