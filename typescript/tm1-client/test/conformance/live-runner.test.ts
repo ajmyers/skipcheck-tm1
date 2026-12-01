@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Tm1Version } from "../../src/index.js";
 import { FakeTm1 } from "../support/fake-tm1.js";
+import { Repo } from "../support/repo.js";
 import * as live from "./live.js";
 
 function fake(names: Record<string, string>): FakeTm1 {
@@ -246,8 +247,16 @@ describe("the live conformance runner", () => {
     expect(steps).toContain("finally[0]");
   });
 
+  function withBreakpointType(node: Record<string, unknown>): Record<string, unknown> {
+    if ("@odata.type" in node) return node;
+    if ("LineNumber" in node) return { "@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", ...node };
+    if ("VariableName" in node) return { "@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint", ...node };
+    if ("ObjectName" in node) return { "@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint", ...node };
+    return node;
+  }
+
   /** What a step expects, as TM1's answer to its one request. */
-  function expected(expect: Record<string, any>): unknown {
+  function expected(step: live.Step, expect: Record<string, any>): unknown {
     const json = { "content-type": "application/json" };
     if (expect.error) {
       const statuses: Record<string, number> = { NOT_FOUND: 404, CONFLICT: 409, PRECONDITION_FAILED: 412 };
@@ -265,14 +274,15 @@ describe("the live conformance runner", () => {
     }
     if (expect.fields?.$bytes !== undefined)
       return FakeTm1.reply(200, Uint8Array.from(Buffer.from(expect.fields.$bytes, "base64")), { "content-type": "application/octet-stream" });
-    if (expect.fields) return FakeTm1.reply(200, expect.fields, json);
+    if (expect.fields) return FakeTm1.reply(200, withBreakpointType(expect.fields), json);
     if (expect.count !== undefined || expect.items) {
       const value: Record<string, unknown>[] = Array.from({ length: expect.count ?? 0 }, () => ({}));
       for (const [field, values] of Object.entries((expect.items ?? {}) as Record<string, unknown[]>)) {
         values.forEach((v, i) => ((value[i] ??= {})[field] = v));
       }
-      return FakeTm1.reply(200, { value }, json);
+      return FakeTm1.reply(200, { value: value.map(withBreakpointType) }, json);
     }
+    if (step.method === "completeMultipartUpload") return FakeTm1.reply(200, { value: "completed" }, json);
     return null;
   }
 
@@ -282,19 +292,45 @@ describe("the live conformance runner", () => {
     return !error || error.category === "api";
   }
 
-  /** The expectation with the fields the step saves, as `saved_<name>`, if it lacks them. */
+  /** The expectation with the fields the step saves, as `saved_<name>` (or a valid enum for `Level`), if it lacks them. */
   function saving(step: live.Step, expect: Record<string, any>): Record<string, any> {
     if (!step.save) return expect;
     const fields: Record<string, unknown> = { ...(expect.fields ?? {}) };
-    for (const [name, field] of Object.entries(step.save)) if (!(field in fields)) fields[field] = "saved_" + name;
+    for (const [name, field] of Object.entries(step.save)) if (!(field in fields)) fields[field] = field === "Level" ? "Info" : "saved_" + name;
     return { ...expect, fields };
   }
 
-  /** Answers each step's one request with what the step expects (with what it saves too, when it
-   * doesn't expect it), and a finally step's with 204. */
-  function answeringAsExpected(s: live.Scenario, names: Record<string, string>): FakeTm1 {
-    const answers = [...s.steps.filter(sends).map((step) => expected(saving(step, live.substitute(step.expect, names)))), ...(s.finally ?? []).map(() => null)];
+  function isDebugFinish(step: { service: string; method: string }): boolean {
+    return step.service === "processDebugging" && step.method === "finish";
+  }
+
+  function expectedRequests(s: live.Scenario): number {
+    return (
+      s.steps.filter(sends).reduce((sum, step) => sum + (isDebugFinish(step) ? 2 : 1), 0) +
+      (s.finally ?? []).reduce((sum, step) => sum + (isDebugFinish(step) ? 2 : 1), 0)
+    );
+  }
+
+  /** Answers each step's requests with what the step expects (two for `processDebugging.finish`:
+   * empty breakpoints then `Status: Complete`), and a finally step's with 204. */
+  function answeringAsExpected(s: live.Scenario, names: Record<string, string>, schema?: string, productVersion?: string): FakeTm1 {
+    const json = { "content-type": "application/json" };
+    const answers: unknown[] = [];
+    for (const step of s.steps.filter(sends)) {
+      if (isDebugFinish(step)) answers.push(FakeTm1.reply(200, { value: [] }, json));
+      answers.push(expected(step, saving(step, live.substitute(step.expect, names))));
+    }
+    for (const step of s.finally ?? []) {
+      if (isDebugFinish(step)) {
+        answers.push(FakeTm1.reply(200, { value: [] }, json));
+        answers.push(FakeTm1.reply(200, { Status: "Complete" }, json));
+      } else {
+        answers.push(null);
+      }
+    }
     const tm1 = new FakeTm1();
+    if (schema) tm1.metadata = readFileSync(Repo.snapshotFor(schema));
+    if (productVersion) tm1.productVersion = productVersion;
     tm1.respond = () => (answers.length ? answers.shift() : FakeTm1.reply(599, "unscripted"));
     return tm1;
   }
@@ -369,13 +405,14 @@ describe("the live conformance runner", () => {
     );
   });
 
-  it.each([
+  const oneRequestV11 = [
     "subsets",
     "members",
     "edges",
     "member-sets",
     "content",
     "encryption",
+    "encryption-validated",
     "git",
     "users",
     "sessions",
@@ -384,7 +421,14 @@ describe("the live conformance runner", () => {
     "processes",
     "chores",
     "round-trips",
-  ])("runs a scenario sending one request per step: %s", async (name) => {
+    "settings",
+    "writes",
+    "writes-debug",
+  ];
+
+  const oneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];
+
+  it.each(oneRequestV11)("runs a scenario sending one request per step: %s", async (name) => {
     const s = live.scenarios().find((x) => x.name === name)!;
     const names = live.namesFor(s);
     const tm1 = answeringAsExpected(s, names);
@@ -397,6 +441,45 @@ describe("the live conformance runner", () => {
         names,
       ),
     ).toEqual([]);
-    expect(traffic.exchanges).toHaveLength(s.steps.filter(sends).length + (s.finally?.length ?? 0));
+    expect(traffic.exchanges).toHaveLength(expectedRequests(s));
+    expect(traffic.exchanges.every((e) => e["status"] !== 599)).toBe(true);
+  });
+
+  it.each(oneRequestV12)("runs v12 scenario sending one request per step: %s", async (name) => {
+    const s = live.scenarios().find((x) => x.name === name)!;
+    const names = live.namesFor(s);
+    const tm1 = answeringAsExpected(s, names, "12.6.0", "12.6.7");
+    const traffic = new live.Traffic(tm1, FakeTm1.BASE);
+    expect(
+      await live.run(
+        tm1.client((b) => b.transport(traffic)),
+        traffic,
+        s,
+        names,
+      ),
+    ).toEqual([]);
+    expect(traffic.exchanges).toHaveLength(expectedRequests(s));
+    expect(traffic.exchanges.every((e) => e["status"] !== 599)).toBe(true);
+  });
+
+  it("covers every live scenario offline", () => {
+    const covered = [
+      "cubes",
+      "dimensions",
+      "hierarchies",
+      "elements",
+      "levels",
+      "server",
+      "cellsets",
+      "views",
+      "sandboxes",
+      ...oneRequestV11,
+      ...oneRequestV12,
+    ].sort();
+    const actual = live
+      .scenarios()
+      .map((s) => s.name)
+      .sort();
+    expect(covered).toEqual(actual);
   });
 });

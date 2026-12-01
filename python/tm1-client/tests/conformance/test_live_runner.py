@@ -10,7 +10,9 @@ import base64
 import importlib.util
 import json
 import re
+from functools import cache
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import httpx2
@@ -19,8 +21,17 @@ import pytest
 from skipcheck_tm1 import Tm1Client, Tm1Session, Tm1Version, auth
 from skipcheck_tm1.aio import AsyncTm1Client, AsyncTm1Session
 
-from ..conftest import BASE, FakeTm1
+from ..conftest import BASE, SNAPSHOT_DIR, FakeTm1
 from . import scenarios as live
+
+
+@cache
+def _compare() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
+    assert spec and spec.loader
+    compare = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compare)
+    return compare
 
 
 def _tm1(names: dict[str, str]) -> FakeTm1:
@@ -77,11 +88,7 @@ def test_runs_the_cubes_scenario_and_records_its_traffic(traffic_dir: Path) -> N
     assert steps[0] == "steps[0]" and steps[-1] == "finally[2]"
     assert len(steps) == len(scenario["steps"]) + len(scenario["finally"]), "the session's own requests are left out"
 
-    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
-    assert spec and spec.loader
-    compare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compare)
-    assert compare.main(["x", str(traffic_dir)]) == 0
+    assert _compare().main(["x", "--require=python-sync,python-async", str(traffic_dir)]) == 0
 
 
 def test_stops_at_a_step_that_misses_its_expectation_and_still_cleans_up(traffic_dir: Path) -> None:
@@ -244,7 +251,20 @@ def test_skips_the_steps_that_dont_apply_and_sends_nothing_for_them(traffic_dir:
         assert {"steps[2]", "finally[0]"} <= set(steps), steps
 
 
-def _expected(expect: dict[str, Any]) -> httpx2.Response:
+def _with_breakpoint_type(node: dict[str, Any]) -> dict[str, Any]:
+    """Adds ``@odata.type`` for breakpoint subtype fields when the expectation omits it."""
+    if "@odata.type" in node:
+        return node
+    if "LineNumber" in node:
+        return {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", **node}
+    if "VariableName" in node:
+        return {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint", **node}
+    if "ObjectName" in node:
+        return {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint", **node}
+    return node
+
+
+def _expected(step: dict[str, Any], expect: dict[str, Any]) -> httpx2.Response:
     """What a step expects, as TM1's answer to its one request."""
     if "error" in expect:
         error = expect["error"]
@@ -256,7 +276,7 @@ def _expected(expect: dict[str, Any]) -> httpx2.Response:
         content = base64.b64decode(expect["fields"]["$bytes"])
         return httpx2.Response(200, content=content, headers={"Content-Type": "application/octet-stream"})
     if "fields" in expect:
-        return httpx2.Response(200, json=expect["fields"])
+        return httpx2.Response(200, json=_with_breakpoint_type(expect["fields"]))
     if "count" in expect or "items" in expect:
         value: list[dict[str, Any]] = [{} for _ in range(expect.get("count", 0))]
         for field, values in expect.get("items", {}).items():
@@ -264,7 +284,10 @@ def _expected(expect: dict[str, Any]) -> httpx2.Response:
                 if i == len(value):
                     value.append({})
                 value[i][field] = v
+        value = [_with_breakpoint_type(item) for item in value]
         return httpx2.Response(200, json={"value": value})
+    if step.get("method") == "completeMultipartUpload":
+        return httpx2.Response(200, json={"value": "completed"})
     return httpx2.Response(204)
 
 
@@ -275,60 +298,96 @@ def _sends(step: dict[str, Any]) -> bool:
 
 
 def _saving(step: dict[str, Any], expect: dict[str, Any]) -> dict[str, Any]:
-    """The expectation with the fields the step saves, as ``saved_<name>``, if it lacks them."""
+    """The expectation with the fields the step saves, as ``saved_<name>`` (or a valid enum for
+    ``Level``), if it lacks them."""
     if "save" not in step:
         return expect
     fields = dict(expect.get("fields", {}))
     for name, field in step["save"].items():
-        fields.setdefault(field, "saved_" + name)
+        fields.setdefault(field, "Info" if field == "Level" else "saved_" + name)
     return {**expect, "fields": fields}
 
 
-def _answering_as_expected(scenario: dict[str, Any], names: dict[str, str]) -> FakeTm1:
-    """Answers each step's one request with what the step expects (with what it saves too, when it
-    doesn't expect it), and a finally step's with 204."""
-    answers = [_expected(_saving(step, live.substitute(step["expect"], names))) for step in scenario["steps"] if _sends(step)]
-    answers += [httpx2.Response(204) for _ in scenario.get("finally", [])]
-    fake = FakeTm1()
+def _is_debug_finish(step: dict[str, Any]) -> bool:
+    return step.get("service") == "processDebugging" and step.get("method") == "finish"
+
+
+def _expected_requests(scenario: dict[str, Any]) -> int:
+    return sum(2 if _is_debug_finish(s) else 1 for s in scenario["steps"] if _sends(s)) + sum(
+        2 if _is_debug_finish(s) else 1 for s in scenario.get("finally", [])
+    )
+
+
+def _answering_as_expected(scenario: dict[str, Any], names: dict[str, str], *, schema: str | None = None, product_version: str | None = None) -> FakeTm1:
+    """Answers each step's requests with what the step expects (two for processDebugging.finish:
+    empty breakpoints then Status: Complete), and a finally step's with 204."""
+    answers: list[httpx2.Response] = []
+    for step in scenario["steps"]:
+        if _sends(step):
+            if _is_debug_finish(step):
+                answers.append(httpx2.Response(200, json={"value": []}))
+            answers.append(_expected(step, _saving(step, live.substitute(step["expect"], names))))
+    for step in scenario.get("finally", []):
+        if _is_debug_finish(step):
+            answers.append(httpx2.Response(200, json={"value": []}))
+            answers.append(httpx2.Response(200, json={"Status": "Complete"}))
+        else:
+            answers.append(httpx2.Response(204))
+    fake = FakeTm1(metadata=(SNAPSHOT_DIR / f"tm1-schema-{schema}.xml").read_bytes() if schema else None)
+    if product_version is not None:
+        fake.product_version = product_version
     fake.respond = lambda request: answers.pop(0) if answers else httpx2.Response(599, text="unscripted")
     return fake
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "subsets",
-        "members",
-        "edges",
-        "member-sets",
-        "content",
-        "encryption",
-        "git",
-        "users",
-        "sessions",
-        "attributes",
-        "annotations",
-        "processes",
-        "chores",
-        "round-trips",
-    ],
-)
-def test_runs_a_scenario_sending_one_request_per_step(traffic_dir: Path, name: str) -> None:
+ONE_REQUEST_V11 = [
+    "subsets",
+    "members",
+    "edges",
+    "member-sets",
+    "content",
+    "encryption",
+    "encryption-validated",
+    "git",
+    "users",
+    "sessions",
+    "attributes",
+    "annotations",
+    "processes",
+    "chores",
+    "round-trips",
+    "settings",
+    "writes",
+    "writes-debug",
+]
+
+ONE_REQUEST_V12 = [
+    "content-multipart",
+    "content-v12",
+    "jobs",
+    "round-trips-v12",
+    "v12-operations",
+    "writes-v12",
+]
+
+
+def _run_one_request_scenario(traffic_dir: Path, name: str, *, schema: str | None = None, product_version: str | None = None) -> None:
     # In both flavors
     scenario = json.loads((live.SCENARIOS / f"{name}.json").read_text(encoding="utf-8"))
-    expected = len([s for s in scenario["steps"] if _sends(s)]) + len(scenario.get("finally", []))
+    expected = _expected_requests(scenario)
 
     names = live.names_for(scenario)
     traffic = live.Traffic(BASE)
-    fake = _answering_as_expected(scenario, names)
+    fake = _answering_as_expected(scenario, names, schema=schema, product_version=product_version)
     http = httpx2.Client(transport=httpx2.MockTransport(fake.handler), event_hooks={"response": [traffic.record]})
     assert live.run(Tm1Client(Tm1Session(BASE, auth.basic("admin", "apple"), client=http)), traffic, scenario, names) == []
     assert len(traffic.exchanges) == expected
+    assert all(e["status"] != 599 for e in traffic.exchanges)
     traffic.write(name, "python-sync", names)
 
     names2 = live.names_for(scenario)
     traffic2 = live.Traffic(BASE)
-    fake2 = _answering_as_expected(scenario, names2)
+    fake2 = _answering_as_expected(scenario, names2, schema=schema, product_version=product_version)
 
     async def go() -> list[str]:
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(fake2.handler), event_hooks={"response": [traffic2.arecord]})
@@ -336,13 +395,28 @@ def test_runs_a_scenario_sending_one_request_per_step(traffic_dir: Path, name: s
 
     assert asyncio.run(go()) == []
     assert len(traffic2.exchanges) == expected
+    assert all(e["status"] != 599 for e in traffic2.exchanges)
     traffic2.write(name, "python-async", names2)
 
-    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
-    assert spec and spec.loader
-    compare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compare)
-    assert compare.main(["x", str(traffic_dir)]) == 0
+    assert _compare().main(["x", "--require=python-sync,python-async", str(traffic_dir)]) == 0
+
+
+@pytest.mark.parametrize("name", ONE_REQUEST_V11)
+def test_runs_a_scenario_sending_one_request_per_step(traffic_dir: Path, name: str) -> None:
+    _run_one_request_scenario(traffic_dir, name)
+
+
+@pytest.mark.parametrize("name", ONE_REQUEST_V12)
+def test_runs_v12_scenario_sending_one_request_per_step(traffic_dir: Path, name: str) -> None:
+    _run_one_request_scenario(traffic_dir, name, schema="12.6.0", product_version="12.6.7")
+
+
+def test_covers_every_live_scenario_offline() -> None:
+    covered = sorted(
+        ["cubes", "dimensions", "hierarchies", "elements", "levels", "server", "cellsets", "views", "sandboxes", *ONE_REQUEST_V11, *ONE_REQUEST_V12]
+    )
+    actual = sorted(p.stem for p in live.scenarios())
+    assert covered == actual
 
 
 def test_builds_a_write_from_what_a_step_kept() -> None:
@@ -478,8 +552,4 @@ def test_runs_the_data_scenarios(traffic_dir: Path, name: str) -> None:
     steps = {x["step"] for x in traffic.exchanges}
     assert steps == {f"steps[{i}]" for i in range(len(scenario["steps"]))} | {f"finally[{i}]" for i in range(len(scenario["finally"]))}
 
-    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
-    assert spec and spec.loader
-    compare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compare)
-    assert compare.main(["x", str(traffic_dir)]) == 0
+    assert _compare().main(["x", "--require=python-sync,python-async", str(traffic_dir)]) == 0

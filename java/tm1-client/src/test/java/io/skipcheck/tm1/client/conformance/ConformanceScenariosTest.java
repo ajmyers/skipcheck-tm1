@@ -23,6 +23,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpHeaders;
@@ -123,20 +124,56 @@ class ConformanceScenariosTest {
 		assertThat(Files.exists(dir)).isTrue();
 	}
 
-	/**
-	 * Answers each step's one request with what the step expects (a {@code finally}
-	 * step's with {@code 204}), so the scenario runs offline; with what a step saves too,
-	 * as {@code saved_<name>}, when it doesn't expect it.
-	 */
 	private static ExchangeFunction expected(JsonNode scenario, Map<String, String> names) {
-		ConformanceTm1 plumbing = new ConformanceTm1();
+		return expected(scenario, names, ConformanceTm1.DEFAULT_SCHEMA, ConformanceTm1.PRODUCT_VERSION);
+	}
+
+	private static boolean isDebugFinish(JsonNode step) {
+		return "processDebugging".equals(step.path("service").asString())
+				&& "finish".equals(step.path("method").asString());
+	}
+
+	private static long expectedRequests(JsonNode scenario) {
+		long count = 0;
+		for (JsonNode step : scenario.get("steps")) {
+			if (sends(step)) {
+				count += isDebugFinish(step) ? 2 : 1;
+			}
+		}
+		for (JsonNode step : scenario.path("finally")) {
+			count += isDebugFinish(step) ? 2 : 1;
+		}
+		return count;
+	}
+
+	/**
+	 * Answers each step's requests with what the step expects (two for
+	 * {@code processDebugging.finish}: empty breakpoints then {@code Status: Complete}; a
+	 * {@code finally} step's with {@code 204}), so the scenario runs offline; with what a
+	 * step saves too, as {@code saved_<name>} (or a valid enum for {@code Level}), when
+	 * it doesn't expect it.
+	 */
+	private static ExchangeFunction expected(JsonNode scenario, Map<String, String> names, String schema,
+			String productVersion) {
+		ConformanceTm1 plumbing = new ConformanceTm1().schema(schema).productVersion(productVersion);
 		Deque<ClientResponse> answers = new ArrayDeque<>();
 		for (JsonNode step : scenario.get("steps")) {
 			if (sends(step)) {
-				answers.add(answer(saving(step, ConformanceScenarios.substitute(step.get("expect"), names))));
+				if (isDebugFinish(step)) {
+					answers.add(json(200, "{\"value\":[]}"));
+				}
+				answers.add(answer(step, saving(step, ConformanceScenarios.substitute(step.get("expect"), names))));
 			}
 		}
-		scenario.path("finally").forEach(step -> answers.add(ClientResponse.create(HttpStatus.NO_CONTENT).build()));
+		scenario.path("finally").forEach(step -> {
+			if (isDebugFinish(step)) {
+				answers.add(json(200, "{\"value\":[]}"));
+				answers.add(json(200, "{\"Status\":\"Complete\"}"));
+			}
+			else {
+				answers.add(ClientResponse.create(HttpStatus.NO_CONTENT).build());
+			}
+		});
 		return request -> {
 			String key = request.method().name() + " " + ConformanceTm1.target(request.url());
 			if (key.startsWith("GET ActiveSession") || key.equals("GET $metadata") || key.startsWith("GET Server?")
@@ -157,14 +194,34 @@ class ConformanceScenariosTest {
 		ObjectNode out = (ObjectNode) expect.deepCopy();
 		ObjectNode fields = out.has("fields") ? (ObjectNode) out.get("fields") : out.putObject("fields");
 		for (var s : step.get("save").properties()) {
-			if (!fields.has(s.getValue().asString())) {
-				fields.put(s.getValue().asString(), "saved_" + s.getKey());
+			String field = s.getValue().asString();
+			if (!fields.has(field)) {
+				fields.put(field, "Level".equals(field) ? "Info" : "saved_" + s.getKey());
 			}
 		}
 		return out;
 	}
 
-	private static ClientResponse answer(JsonNode expect) {
+	/**
+	 * Adds {@code @odata.type} for breakpoint subtype fields when the expectation omits
+	 * it.
+	 */
+	private static void addBreakpointType(ObjectNode node) {
+		if (node.has("@odata.type")) {
+			return;
+		}
+		if (node.has("LineNumber")) {
+			node.put("@odata.type", "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint");
+		}
+		else if (node.has("VariableName")) {
+			node.put("@odata.type", "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint");
+		}
+		else if (node.has("ObjectName")) {
+			node.put("@odata.type", "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint");
+		}
+	}
+
+	private static ClientResponse answer(JsonNode step, JsonNode expect) {
 		if (expect.has("error")) {
 			JsonNode error = expect.get("error");
 			int status = error.has("status") ? error.get("status").asInt() : switch (error.path("kind").asString()) {
@@ -185,7 +242,9 @@ class ConformanceScenariosTest {
 				.build();
 		}
 		if (expect.has("fields")) {
-			return json(200, expect.get("fields").toString());
+			ObjectNode fields = (ObjectNode) expect.get("fields").deepCopy();
+			addBreakpointType(fields);
+			return json(200, fields.toString());
 		}
 		ArrayNode value = ConformanceCodec.json().createArrayNode();
 		if (expect.has("count")) {
@@ -200,16 +259,34 @@ class ConformanceScenariosTest {
 							field.getValue().get(i));
 				}
 			}
+			value.forEach(item -> addBreakpointType((ObjectNode) item));
 		}
 		if (expect.has("count") || expect.has("items")) {
 			return json(200, "{\"value\":" + value + "}");
 		}
+		if ("completeMultipartUpload".equals(step.path("method").asString())) {
+			return json(200, "{\"value\":\"completed\"}");
+		}
 		return ClientResponse.create(HttpStatus.NO_CONTENT).build();
 	}
 
+	private static final List<String> ONE_REQUEST_V11 = List.of("subsets", "members", "edges", "member-sets", "content",
+			"encryption", "encryption-validated", "git", "users", "sessions", "attributes", "annotations", "processes",
+			"chores", "round-trips", "settings", "writes", "writes-debug");
+
+	private static final List<String> ONE_REQUEST_V12 = List.of("content-multipart", "content-v12", "jobs",
+			"round-trips-v12", "v12-operations", "writes-v12");
+
+	private static List<String> oneRequestV11() {
+		return ONE_REQUEST_V11;
+	}
+
+	private static List<String> oneRequestV12() {
+		return ONE_REQUEST_V12;
+	}
+
 	@ParameterizedTest(name = "{0}")
-	@ValueSource(strings = { "subsets", "members", "edges", "member-sets", "content", "encryption", "git", "users",
-			"sessions", "attributes", "annotations", "processes", "chores", "round-trips" })
+	@MethodSource("oneRequestV11")
 	void runsAScenarioSendingOneRequestPerStep(String name) {
 		JsonNode scenario = ConformanceScenarios.load(ConformanceScenarios.directory().resolve(name + ".json"));
 		Map<String, String> names = ConformanceScenarios.names(scenario);
@@ -217,11 +294,37 @@ class ConformanceScenariosTest {
 		List<String> failures = ConformanceScenarios.run(client(traffic, expected(scenario, names)), traffic, scenario,
 				names);
 		assertThat(failures).isEmpty();
-		long sending = 0;
-		for (JsonNode step : scenario.get("steps")) {
-			sending += sends(step) ? 1 : 0;
-		}
-		assertThat(traffic.exchanges()).hasSize((int) sending + scenario.path("finally").size());
+		assertThat(traffic.exchanges()).hasSize((int) expectedRequests(scenario));
+		assertThat(traffic.exchanges()).noneMatch(e -> e.get("status").asInt() == 599);
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("oneRequestV12")
+	void runsV12ScenarioSendingOneRequestPerStep(String name) {
+		JsonNode scenario = ConformanceScenarios.load(ConformanceScenarios.directory().resolve(name + ".json"));
+		Map<String, String> names = ConformanceScenarios.names(scenario);
+		ConformanceScenarios.Traffic traffic = new ConformanceScenarios.Traffic(ConformanceTm1.ROOT);
+		List<String> failures = ConformanceScenarios.run(client(traffic, expected(scenario, names, "12.6.0", "12.6.7")),
+				traffic, scenario, names);
+		assertThat(failures).isEmpty();
+		assertThat(traffic.exchanges()).hasSize((int) expectedRequests(scenario));
+		assertThat(traffic.exchanges()).noneMatch(e -> e.get("status").asInt() == 599);
+	}
+
+	@Test
+	void coversEveryLiveScenarioOffline() {
+		List<String> covered = new ArrayList<>();
+		covered.add("cubes");
+		covered.addAll(List.of("dimensions", "hierarchies", "elements", "levels"));
+		covered.add("server");
+		covered.addAll(List.of("cellsets", "views", "sandboxes"));
+		covered.addAll(ONE_REQUEST_V11);
+		covered.addAll(ONE_REQUEST_V12);
+		List<String> actual = ConformanceScenarios.all()
+			.stream()
+			.map(p -> p.getFileName().toString().replaceFirst("\\.json$", ""))
+			.toList();
+		assertThat(covered).containsExactlyInAnyOrderElementsOf(actual);
 	}
 
 	/**
