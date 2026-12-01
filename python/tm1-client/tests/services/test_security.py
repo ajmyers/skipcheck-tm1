@@ -64,8 +64,12 @@ def test_groups_are_set_whole_never_through_a_ref_delete(api: Api, fake: FakeTm1
     )
     api.run(api.client.users.set_groups("alice", []))
     assert body(fake.last) == {"Groups@odata.bind": []}
+    assert not any(r.method == "DELETE" for r in fake.requests)
+
+
+def test_refuses_an_update_that_sets_groups(api: Api, fake: FakeTm1) -> None:
     # A user PATCH with Groups replaces them: refused, so it's never done by accident
-    sent = len(fake.requests)
+    assert not hasattr(UserPatch.Builder, "groups") and not hasattr(UserPatch.Builder, "bind_groups")
     for patch in (
         UserCreate.builder().bind_groups(ODataPath.of("Groups").key("x")).build(),
         UserCreate.builder().groups([]).build(),
@@ -74,8 +78,7 @@ def test_groups_are_set_whole_never_through_a_ref_delete(api: Api, fake: FakeTm1
     ):
         with pytest.raises(ValueError, match="set_groups"):
             api.run(api.client.users.update("alice", patch))
-    assert len(fake.requests) == sent
-    assert not any(r.method == "DELETE" for r in fake.requests)
+    assert fake.requests == []
 
 
 def test_user_navigation_and_disconnect(api: Api, fake: FakeTm1) -> None:

@@ -147,8 +147,9 @@ def test_hierarchies(api: Api, fake: FakeTm1) -> None:
     assert target(fake.last) == f"DELETE {H}"
 
 
-def test_a_hierarchy_update_refuses_structure(api: Api, fake: FakeTm1) -> None:
+def test_an_update_with_structure_is_refused(api: Api, fake: FakeTm1) -> None:
     hs = api.client.hierarchies
+    assert not hasattr(HierarchyPatch.Builder, "elements") and not hasattr(HierarchyPatch.Builder, "edges")
     elements = ODataPath.of("Dimensions").key("Region").nav("Hierarchies").key("Region").nav("Elements")
     for patch in (
         HierarchyCreate.builder().elements([ElementCreate.builder().name("a").build()]).build(),
@@ -232,7 +233,7 @@ def test_elements(api: Api, fake: FakeTm1) -> None:
     assert target(fake.last) == f"DELETE {E}('West')"
 
 
-def test_an_element_update_refuses_what_tm1_ignores_or_rejects(api: Api, fake: FakeTm1) -> None:
+def test_an_update_with_a_name_or_attributes_is_refused(api: Api, fake: FakeTm1) -> None:
     es = api.client.elements
     # An element patch offers neither: TM1 ignores a rename and rejects Attributes
     assert not hasattr(ElementPatch.Builder, "name") and not hasattr(ElementPatch.Builder, "attributes")
@@ -357,7 +358,7 @@ def test_subsets_by_scope(api: Api, fake: FakeTm1, scope: SubsetScope) -> None:
     assert target(fake.last) == f"DELETE {s}"
 
 
-def test_a_subset_update_refuses_elements(api: Api, fake: FakeTm1) -> None:
+def test_refuses_an_update_with_elements_sending_nothing(api: Api, fake: FakeTm1) -> None:
     # SubsetPatch offers no Elements: TM1 refuses them in a PATCH, and appends a binding
     assert not hasattr(SubsetPatch.Builder, "elements") and not hasattr(SubsetPatch.Builder, "bind_elements")
     for patch in ({"Elements": []}, {"Elements@odata.bind": []}):

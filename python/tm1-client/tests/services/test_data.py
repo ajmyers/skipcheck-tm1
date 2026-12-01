@@ -5,6 +5,7 @@ Tuples, in both flavors, against a fake TM1."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -204,14 +205,14 @@ def test_streams_more_axes_by_skip_and_top(api: Api, fake: FakeTm1) -> None:
     assert target(fake.last) == "DELETE Cellsets('cs1')"
 
 
-def test_a_small_cellset_comes_whole_in_the_first_round_trip(api: Api, fake: FakeTm1) -> None:
+def test_gives_the_handlers_result_and_deletes_the_cellset_after(api: Api, fake: FakeTm1) -> None:
     fake.respond = _cellset_server([2, 1], inline=10)
     _, cells = api.run(api.client.cellsets.stream("SELECT", None, 10, handler(api)))
     assert len(cells) == 2
     assert [r.method for r in fake.requests] == ["POST", "DELETE"]
 
 
-def test_a_failing_handler_still_deletes_the_cellset(api: Api, fake: FakeTm1) -> None:
+def test_deletes_the_cellset_when_the_handler_fails(api: Api, fake: FakeTm1) -> None:
     fake.respond = _cellset_server([1, 1], inline=1)
 
     def fail(cellset: Any) -> None:
@@ -224,8 +225,7 @@ def test_a_failing_handler_still_deletes_the_cellset(api: Api, fake: FakeTm1) ->
         api.run(api.client.cellsets.stream("SELECT", None, 0, handler(api)))
 
 
-def test_a_handler_that_stops_reading_early_still_deletes_the_cellset(api: Api, fake: FakeTm1) -> None:
-    # Java: deletesTheCellsetWhenTheStreamIsCancelled
+def test_deletes_the_cellset_when_the_stream_is_cancelled(api: Api, fake: FakeTm1) -> None:
     fake.respond = _cellset_server([3, 4], inline=3)
     if api.flavor == "async":
 
@@ -334,7 +334,7 @@ def test_begins_ends_and_undoes(api: Api, fake: FakeTm1) -> None:
     assert (target(fake.last), body(fake.last)) == ("POST UndoChangeSet", {"ChangeSetID": "3"})
 
 
-def test_within_records_the_work_and_ends_however_it_finishes(api: Api, fake: FakeTm1) -> None:
+def test_works_within_a_change_set_and_ends_it(api: Api, fake: FakeTm1) -> None:
     from skipcheck_tm1 import Tm1Client
     from skipcheck_tm1.aio import AsyncTm1Client
 
@@ -345,17 +345,11 @@ def test_within_records_the_work_and_ends_however_it_finishes(api: Api, fake: Fa
             await AsyncTm1Client.of(session).cells.update("Sales", CELL, 1500)
             return session.change_set
 
-        async def fail(session: Any) -> Any:
-            raise RuntimeError("the work failed")
-
     else:
 
         def write(session: Any) -> Any:
             Tm1Client.of(session).cells.update("Sales", CELL, 1500)
             return session.change_set
-
-        def fail(session: Any) -> Any:
-            raise RuntimeError("the work failed")
 
     assert api.run(api.client.change_sets.within(write)) == "3"
     assert [target(r) for r in fake.requests] == [
@@ -363,14 +357,56 @@ def test_within_records_the_work_and_ends_however_it_finishes(api: Api, fake: Fa
         "POST Cubes('Sales')/tm1.Update?!ChangeSet=3",
         "POST EndChangeSet",
     ]
-    fake.requests.clear()
+
+
+def test_ends_the_change_set_when_the_work_fails(api: Api, fake: FakeTm1) -> None:
+    _change_set_server(fake)
+    if api.flavor == "async":
+
+        async def fail(session: Any) -> Any:
+            raise RuntimeError("the work failed")
+
+    else:
+
+        def fail(session: Any) -> Any:
+            raise RuntimeError("the work failed")
+
     with pytest.raises(RuntimeError):
         api.run(api.client.change_sets.within(fail))
     assert [target(r) for r in fake.requests] == ["POST BeginChangeSet", "POST EndChangeSet"]
 
 
-def test_within_does_no_work_if_the_change_set_cant_begin(api: Api, fake: FakeTm1) -> None:
-    # Java: doesNoWorkIfTheChangeSetCantBegin
+def test_ends_the_change_set_when_the_work_is_cancelled(api: Api, fake: FakeTm1) -> None:
+    _change_set_server(fake)
+    if api.flavor == "async":
+        started = asyncio.Event()
+
+        async def blocked(session: Any) -> Any:
+            started.set()
+            await asyncio.Event().wait()
+
+        async def scenario() -> None:
+            task = asyncio.create_task(api.client.change_sets.within(blocked))
+            await asyncio.wait_for(started.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 5)
+
+        api.run(scenario())
+    else:
+
+        class Cancelled(BaseException):
+            pass
+
+        def cancelled(session: Any) -> Any:
+            raise Cancelled
+
+        with pytest.raises(Cancelled):
+            api.run(api.client.change_sets.within(cancelled))
+    assert [target(r) for r in fake.requests] == ["POST BeginChangeSet", "POST EndChangeSet"]
+
+
+def test_does_no_work_if_the_change_set_cant_begin(api: Api, fake: FakeTm1) -> None:
     from skipcheck_tm1 import Tm1ServerError
 
     fake.respond = lambda request: httpx2.Response(500, json={"error": {"code": "1", "message": "down"}})
