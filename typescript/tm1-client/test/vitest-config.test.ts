@@ -2,6 +2,7 @@
 
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { configDefaults } from "vitest/config";
 import { resolveConfig } from "vitest/node";
 
 /** The package's vitest.config.ts, as vitest resolves it when it runs. */
@@ -21,9 +22,12 @@ describe("vitest.config.ts", () => {
 
   test("leaves vitest its own reporters without TEST_RESULTS", { timeout: 60_000 }, async () => {
     vi.stubEnv("TEST_RESULTS", undefined);
-    const resolved = await reporters();
-    expect(resolved).not.toEqual([]);
-    expect(resolved).not.toContainEqual(expect.arrayContaining(["junit"]));
+    // Vitest's own choice, as resolveConfig writes it ([name, options]): it depends on where it runs
+    // (minimal under an AI agent, github-actions added in GitHub Actions), and configDefaults was
+    // worked out in this same environment
+    const own = configDefaults.reporters.map((reporter) => (Array.isArray(reporter) ? [reporter[0], reporter[1] ?? {}] : [reporter, {}]));
+    expect(own).not.toEqual([]);
+    expect(await reporters()).toEqual(own);
   });
 
   test("adds a JUnit report with TEST_RESULTS", { timeout: 60_000 }, async () => {
