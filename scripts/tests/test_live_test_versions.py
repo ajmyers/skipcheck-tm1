@@ -138,6 +138,7 @@ def test_runs_the_suites_asked_for_then_the_comparison(tmp_path: Path) -> None:
         "liveTestPython",
         ":tm1-client:liveTest",
         "compareLiveTraffic",
+        "-PcompareLiveClients=python-sync,python-async,java",
     ]
     with pytest.raises(versions.ListError, match="unknown suite"):
         versions.command(["cobol"])
@@ -153,6 +154,7 @@ def test_runs_every_task_of_a_suite_that_has_several(tmp_path: Path) -> None:
         "liveTestTypescript",
         "liveTestTypescriptContainers",
         "compareLiveTraffic",
+        "-PcompareLiveClients=typescript",
     ]
 
 def _report(path: Path, tests: int, failures: int) -> None:

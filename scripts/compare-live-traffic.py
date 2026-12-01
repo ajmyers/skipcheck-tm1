@@ -19,9 +19,12 @@ step's "maxRepeats" (30 if it gives none); then requires every language's log of
 equal, request for request, and prints the first difference. With fewer than two logs of a scenario,
 there's nothing to compare: it says so and passes.
 
-    scripts/compare-live-traffic.py [build/conformance-live]
+    scripts/compare-live-traffic.py [--require-all | --require <client,...>] [build/conformance-live]
 
-Exits 1 if any two languages sent something different. Standard library only.
+Exits 1 if any two languages sent something different, or if a step repeated past its limit. With
+--require-all (as ./gradlew liveTest runs it) or --require, also exits 1 if there are no logs at
+all, or if any scenario some client ran is missing a required client: a client that skipped or
+crashed mustn't pass for one that agreed. Standard library only.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+CLIENTS = ("java", "python-sync", "python-async", "dotnet", "typescript")
 ETAG_HEADERS = ("if-match", "if-none-match")
 
 # How many equal requests a step that "repeats" may send in a row: past it, a client polling far more
@@ -256,18 +260,60 @@ def compare(logs: dict[str, list[dict[str, Any]]]) -> list[str]:
     return problems
 
 
-def main(argv: list[str]) -> int:
+def _parse_args(argv: list[str]) -> tuple[Path, tuple[str, ...]]:
+    """Parses [--require-all | --require <client,...>] [root]."""
+    required: list[str] = []
+    positional: list[str] = []
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--require-all":
+            required.extend(CLIENTS)
+        elif arg == "--require":
+            if i + 1 >= len(argv):
+                raise ValueError("--require needs a comma-separated list of clients")
+            i += 1
+            parsed = [c.strip() for c in argv[i].split(",") if c.strip()]
+            if not parsed:
+                raise ValueError("--require needs at least one client")
+            required.extend(parsed)
+        elif arg.startswith("--require="):
+            raw = arg.split("=", 1)[1]
+            parsed = [c.strip() for c in raw.split(",") if c.strip()]
+            if not parsed:
+                raise ValueError("--require needs at least one client")
+            required.extend(parsed)
+        elif arg.startswith("-"):
+            raise ValueError(f"unknown option: {arg}")
+        else:
+            positional.append(arg)
+        i += 1
+    unknown = [c for c in required if c not in CLIENTS]
+    if unknown:
+        raise ValueError(
+            f"unknown client {unknown[0]} (expected one of: {', '.join(CLIENTS)})"
+        )
+    if len(positional) > 1:
+        raise ValueError(f"unexpected argument: {positional[1]}")
     root = (
-        Path(argv[1])
-        if len(argv) > 1
+        Path(positional[0])
+        if positional
         else Path(__file__).resolve().parents[1] / "build" / "conformance-live"
     )
-    if not root.is_dir():
+    # Preserve CLIENTS order, deduplicated
+    ordered_required = tuple(c for c in CLIENTS if c in required)
+    return root, ordered_required
+
+
+def main(argv: list[str]) -> int:
+    root, required = _parse_args(argv)
+    logs_found = sorted(root.glob("*/*.jsonl")) if root.is_dir() else []
+    if not logs_found:
         print(f"No live conformance traffic in {root}: nothing to compare")
-        return 0
+        return 1 if required else 0
     scenarios: dict[str, dict[str, list[dict[str, Any]]]] = {}
     failed = False
-    for log in sorted(root.glob("*/*.jsonl")):
+    for log in logs_found:
         header, exchanges = load(log)
         spec = SCENARIOS / f"{log.stem}.json"
         definition = (
@@ -285,6 +331,12 @@ def main(argv: list[str]) -> int:
         )
     for scenario, logs in sorted(scenarios.items()):
         problems = compare(logs)
+        missing = [client for client in required if client not in logs]
+        if missing:
+            failed = True
+            print(
+                f"{scenario}: {', '.join(missing)} didn't run it, and {', '.join(sorted(logs))} did"
+            )
         if len(logs) < 2:
             print(f"{scenario}: only {', '.join(logs)} ran it, nothing to compare")
         elif problems:

@@ -206,13 +206,23 @@ val liveTestTypescriptContainers = tasks.register<ToolTask>("liveTestTypescriptC
 }
 
 // Not a dependency of the suites, only after them: with --continue it still compares what the
-// suites that passed sent, when another failed
+// suites that passed sent, when another failed. --require-all by default: a client that skipped or
+// crashed mustn't pass for one that agreed (Python writes both python-sync and python-async, which
+// alone would otherwise satisfy >= 2 logs). Subset runs pass -PcompareLiveClients=... instead.
+val compareLiveClients = providers.gradleProperty("compareLiveClients")
 val compareLiveTraffic = tasks.register<PythonTask>("compareLiveTraffic") {
 	group = "verification"
 	description = "Requires every client to have sent TM1 the same requests in the live conformance scenarios."
 	python()
 	directory = root
-	commands = listOf(listOf("python", "scripts/compare-live-traffic.py", traffic.get().asFile.path))
+	commands = listOf(
+		listOf(
+			"python",
+			"scripts/compare-live-traffic.py",
+			if (compareLiveClients.isPresent) "--require=${compareLiveClients.get()}" else "--require-all",
+			traffic.get().asFile.path,
+		)
+	)
 	mustRunAfter(liveTestJava, liveTestPython, liveTestDotnet, liveTestTypescript, liveTestTypescriptContainers)
 }
 

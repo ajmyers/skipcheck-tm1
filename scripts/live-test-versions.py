@@ -85,6 +85,12 @@ TASKS = {
     "dotnet": ("liveTestDotnet",),
     "typescript": ("liveTestTypescript", "liveTestTypescriptContainers"),
 }
+CLIENTS = {
+    "java": ("java",),
+    "python": ("python-sync", "python-async"),
+    "dotnet": ("dotnet",),
+    "typescript": ("typescript",),
+}
 
 # What a run writes, relative to the root, kept per version
 RESULTS = (
@@ -192,12 +198,16 @@ def command(
     if unknown:
         raise ListError(f"unknown suite {unknown[0]} ({', '.join(TASKS)})")
     gradlew = str(root / ("gradlew.bat" if windows else "gradlew"))
-    return [
+    cmd = [
         gradlew,
         "--continue",
         *[task for s in suites or TASKS for task in TASKS[s]],
         "compareLiveTraffic",
     ]
+    if suites and set(suites) != set(TASKS):
+        required = [client for s in suites for client in CLIENTS[s]]
+        cmd.append(f"-PcompareLiveClients={','.join(required)}")
+    return cmd
 
 
 def keep(root: Path, into: Path) -> None:

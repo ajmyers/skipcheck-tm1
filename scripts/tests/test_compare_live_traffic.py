@@ -258,3 +258,54 @@ def test_refuses_a_log_without_its_header(tmp_path: Path) -> None:
         ValueError, match=re.escape("the first line must name the scenario")
     ):
         traffic.main(["compare", str(tmp_path)])
+
+
+def test_require_all_fails_when_logs_are_missing_or_incomplete(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Missing directory and empty directory both fail under --require-all
+    assert traffic.main(["compare", "--require-all", str(tmp_path / "none")]) == 1
+    assert "nothing to compare" in capsys.readouterr().out
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert traffic.main(["compare", "--require-all", str(empty)]) == 1
+    assert "nothing to compare" in capsys.readouterr().out
+
+    # Python's two flavors alone satisfy len(logs) >= 2, but --require-all still fails
+    for client in ("python-sync", "python-async"):
+        write_log(tmp_path, client, "cubes", [exchange("GET", "Cubes")], {})
+    assert traffic.main(["compare", "--require-all", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "cubes: java, dotnet, typescript didn't run it" in out
+
+    # Once all five clients agree, --require-all passes
+    for client in ("java", "dotnet", "typescript"):
+        write_log(tmp_path, client, "cubes", [exchange("GET", "Cubes")], {})
+    assert traffic.main(["compare", "--require-all", str(tmp_path)]) == 0
+    assert (
+        "cubes: dotnet, java, python-async, python-sync, typescript sent the same 1 requests"
+        in capsys.readouterr().out
+    )
+
+
+def test_require_subset_checks_only_the_listed_clients(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_log(tmp_path, "java", "cubes", [exchange("GET", "Cubes")], {})
+    assert traffic.main(["compare", "--require=java,dotnet", str(tmp_path)]) == 1
+    assert "cubes: dotnet didn't run it, and java did" in capsys.readouterr().out
+
+    write_log(tmp_path, "dotnet", "cubes", [exchange("GET", "Cubes")], {})
+    assert traffic.main(["compare", "--require", "java,dotnet", str(tmp_path)]) == 0
+    assert "cubes: dotnet, java sent the same 1 requests" in capsys.readouterr().out
+
+
+def test_rejects_bad_require_arguments(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="unknown client cobol"):
+        traffic.main(["compare", "--require=cobol", str(tmp_path)])
+    with pytest.raises(ValueError, match="at least one client"):
+        traffic.main(["compare", "--require=", str(tmp_path)])
+    with pytest.raises(ValueError, match="comma-separated"):
+        traffic.main(["compare", "--require"])
+    with pytest.raises(ValueError, match="unknown option"):
+        traffic.main(["compare", "--bogus", str(tmp_path)])
