@@ -16,6 +16,8 @@ class ProbeFixturesTest {
 
 	private static final String CONTEXT = "ProcessDebugContexts('c')";
 
+	private static final String FOLDER = "Contents('Applications')/Contents('SkipcheckProbeFolder')/Contents";
+
 	private static ProbeFixtures.Seeds paused() {
 		return new ProbeFixtures.Seeds(Map.of(), Map.of(ProbeFixtures.DEBUG_CONTEXT, CONTEXT));
 	}
@@ -58,6 +60,93 @@ class ProbeFixturesTest {
 				.hasMessageContaining(CONTEXT)
 				.hasMessageContaining("locked");
 		}
+	}
+
+	/**
+	 * A server that takes every fixture, lists the folder's contents as given, has
+	 * drillthroughs of both kinds on the drill cube's cells, and starts a debug context
+	 * or refuses one.
+	 */
+	private static FakeTm1.Handler server(String contents, boolean debugs, List<String> log) {
+		return (method, target, body) -> {
+			log.add(method + " " + target);
+			if (method.equals("GET")) {
+				return switch (target) {
+					case FOLDER -> FakeTm1.Reply.ok(contents);
+					case "Cellsets('drill')/Cells?$select=Ordinal&$expand=DrillthroughScripts($select=Name)" ->
+						FakeTm1.Reply
+							.ok("""
+									{"value": [
+									 {"Ordinal": 0, "DrillthroughScripts": [{"@odata.type": "#ibm.tm1.api.v1.CubeDrillthrough", "Name": "SkipcheckProbeToCube"}]},
+									 {"Ordinal": 1, "DrillthroughScripts": [{"@odata.type": "#ibm.tm1.api.v1.RelationalDrillthrough", "Name": "SkipcheckProbeToSql"}]}]}""");
+					case CONTEXT + "/Breakpoints" -> FakeTm1.Reply.ok("""
+							{"value": [{"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint", "ID": 3},
+							 {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", "ID": 1},
+							 {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint", "ID": 2}]}""");
+					default -> FakeTm1.Reply.ok("{\"value\": []}");
+				};
+			}
+			if (method.equals("POST") && target.equals("ExecuteMDX")) {
+				String id = body != null && body.path("MDX").asString().contains("[SkipcheckProbeDrill]") ? "drill"
+						: "cs";
+				return new FakeTm1.Reply(201, ProbeClient.JSON.readTree("{\"ID\": \"" + id + "\"}"));
+			}
+			if (target.equals("Processes('SkipcheckProbePaused')/tm1.Debug")) {
+				return debugs ? new FakeTm1.Reply(201, ProbeClient.JSON.readTree("{\"ID\": \"c\"}"))
+						: new FakeTm1.Reply(400, ProbeClient.JSON
+							.readTree("{\"error\": {\"code\": \"278\", \"message\": \"TI debugging is disabled\"}}"));
+			}
+			return new FakeTm1.Reply(201, ProbeClient.JSON.createObjectNode());
+		};
+	}
+
+	@Test
+	void seedsAnEntityOfEachSubtypeByItsIdAsTm111ListsIt() throws Exception {
+		List<String> sent = new CopyOnWriteArrayList<>();
+		ProbeFixtures.Seeds seeds;
+		try (FakeTm1 tm1 = new FakeTm1(
+				server("""
+						{"value": [{"@odata.type": "#ibm.tm1.api.v1.ProcessReference", "ID": "SkipcheckProbeProcessRef.process",
+						  "Name": "SkipcheckProbeProcessRef"},
+						 {"@odata.type": "#ibm.tm1.api.v1.Link", "ID": "SkipcheckProbeLink.extr", "Name": "SkipcheckProbeLink"}]}""",
+						true, sent))) {
+			seeds = ProbeFixtures.create(new ProbeClient(tm1.url(), "Basic x"), l -> {
+			});
+		}
+		String folder = FOLDER;
+		assertThat(seeds.start()).containsOnly(Map.entry("ibm.tm1.api.v1.Cellset", "Cellsets('cs')"));
+		assertThat(seeds.later()).containsOnly(
+				Map.entry("ibm.tm1.api.v1.ProcessReference", folder + "('SkipcheckProbeProcessRef.process')"),
+				Map.entry("ibm.tm1.api.v1.Link", folder + "('SkipcheckProbeLink.extr')"),
+				Map.entry("ibm.tm1.api.v1.CubeDrillthrough",
+						"Cellsets('drill')/Cells(0)/DrillthroughScripts('SkipcheckProbeToCube')"),
+				Map.entry("ibm.tm1.api.v1.RelationalDrillthrough",
+						"Cellsets('drill')/Cells(1)/DrillthroughScripts('SkipcheckProbeToSql')"),
+				Map.entry(ProbeFixtures.DEBUG_CONTEXT, CONTEXT),
+				Map.entry("ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", CONTEXT + "/Breakpoints(1)"),
+				Map.entry("ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint", CONTEXT + "/Breakpoints(2)"),
+				Map.entry("ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint", CONTEXT + "/Breakpoints(3)"));
+		// A breakpoint of each kind, each with its own ID
+		assertThat(sent).filteredOn(s -> s.equals("POST " + CONTEXT + "/Breakpoints")).hasSize(3);
+	}
+
+	@Test
+	void seedsByNameWhereTm112ListsNoIdAndGoesOnWithoutADebugContext() throws Exception {
+		List<String> sent = new CopyOnWriteArrayList<>();
+		List<String> log = new CopyOnWriteArrayList<>();
+		ProbeFixtures.Seeds seeds;
+		try (FakeTm1 tm1 = new FakeTm1(server("""
+				{"value": [{"@odata.type": "#ibm.tm1.api.v1.ProcessReference", "Name": "SkipcheckProbeProcessRef"}]}""",
+				false, sent))) {
+			seeds = ProbeFixtures.create(new ProbeClient(tm1.url(), "Basic x"), log::add);
+		}
+		assertThat(seeds.later())
+			.containsEntry("ibm.tm1.api.v1.ProcessReference",
+					"Contents('Applications')/Contents('SkipcheckProbeFolder')/Contents('SkipcheckProbeProcessRef')")
+			.doesNotContainKey(ProbeFixtures.DEBUG_CONTEXT)
+			.containsKey("ibm.tm1.api.v1.CubeDrillthrough");
+		assertThat(log).singleElement().asString().contains("debug context").contains("TI debugging is disabled");
+		assertThat(sent).noneMatch(s -> s.contains("/Breakpoints"));
 	}
 
 	@Test
