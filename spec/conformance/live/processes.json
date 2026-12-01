@@ -1,14 +1,14 @@
 {
 	"specVersion" : 1,
 	"name" : "processes",
-	"description" : "A process with a parameter: create, list, read, change, compile saved and unsaved code, run it and unsaved code, the debug contexts TM1 lists, a missing process, delete.",
-	"names" : [ "process", "adhoc", "missing" ],
+	"description" : "A process with parameters: create, list, read, update with and without If-Match ETag (204 and 412), compile saved and unsaved code, run saved and unsaved code across CompletedSuccessfully/QuitCalled/Aborted outcomes, deprecated errorLogs and execute, debug contexts list, missing process 404, delete.",
+	"names" : [ "process", "adhoc", "processEtag", "missing" ],
 	"steps" : [
 		{
 			"service" : "processes",
 			"method" : "create",
 			"params" : [ "process" ],
-			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${process}", "Parameters" : [ { "Name" : "pName", "Prompt" : "", "Value" : "first" } ], "PrologProcedure" : "sName = pName;\n" } } ],
+			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${process}", "Parameters" : [ { "Name" : "pName", "Prompt" : "", "Value" : "first" }, { "Name" : "pMode", "Prompt" : "", "Value" : 0 } ], "PrologProcedure" : "sName = pName;\nIF (pMode = 2); ProcessQuit; ENDIF;\nIF (pMode = 3); ProcessError; ENDIF;\nIF (pMode = 4); CellPutN(1, 'NoSuchCube', 'x'); ENDIF;\n" } } ],
 			"expect" : { "fields" : { "Name" : "${process}" } }
 		},
 		{
@@ -22,14 +22,29 @@
 			"service" : "processes",
 			"method" : "get",
 			"params" : [ "name", "query" ],
-			"args" : [ "${process}", { "$query" : { "select" : [ "Name", "PrologProcedure" ] } } ],
-			"expect" : { "fields" : { "Name" : "${process}" } }
+			"args" : [ "${process}", { "$query" : { } } ],
+			"expect" : { "fields" : { "Name" : "${process}" } },
+			"save" : { "processEtag" : "@odata.etag" }
+		},
+		{
+			"service" : "processes",
+			"method" : "update",
+			"params" : [ "name", "patch", "etag" ],
+			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "sDone = 'yes';\n" } }, "${processEtag}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "processes",
+			"method" : "update",
+			"params" : [ "name", "patch", "etag" ],
+			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "" } }, "${processEtag}" ],
+			"expect" : { "error" : { "category" : "api", "kind" : "PRECONDITION_FAILED", "status" : 412 } }
 		},
 		{
 			"service" : "processes",
 			"method" : "update",
 			"params" : [ "name", "patch" ],
-			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "sDone = 'yes';\n" } } ],
+			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "sDone = 'updated';\n" } } ],
 			"expect" : { "none" : true }
 		},
 		{
@@ -50,8 +65,45 @@
 			"service" : "processes",
 			"method" : "executeWithReturn",
 			"params" : [ "name", "parameters", "query" ],
-			"args" : [ "${process}", { "$map" : { "pName" : "second" } }, { "$query" : { "expand" : { "ErrorLogFile" : { } } } } ],
+			"args" : [ "${process}", { "$map" : { "pName" : "second", "pMode" : 1 } }, { "$query" : { "expand" : { "ErrorLogFile" : { } } } } ],
 			"expect" : { "fields" : { "ProcessExecuteStatusCode" : "CompletedSuccessfully" } }
+		},
+		{
+			"service" : "processes",
+			"method" : "executeWithReturn",
+			"params" : [ "name", "parameters", "query" ],
+			"args" : [ "${process}", { "$map" : { "pName" : "quit", "pMode" : 2 } }, { "$query" : { } } ],
+			"expect" : { "fields" : { "ProcessExecuteStatusCode" : "QuitCalled" } }
+		},
+		{
+			"service" : "processes",
+			"method" : "executeWithReturn",
+			"params" : [ "name", "parameters", "query" ],
+			"args" : [ "${process}", { "$map" : { "pName" : "err", "pMode" : 3 } }, { "$query" : { "expand" : { "ErrorLogFile" : { } } } } ],
+			"expect" : { "fields" : { "ProcessExecuteStatusCode" : "Aborted" } }
+		},
+		{
+			"tm1Before" : "12.0",
+			"service" : "processes",
+			"method" : "errorLogs",
+			"params" : [ "name", "query" ],
+			"args" : [ "${process}", { "$query" : { } } ],
+			"expect" : { "count" : 1 }
+		},
+		{
+			"tm1From" : "12.0",
+			"service" : "processes",
+			"method" : "errorLogs",
+			"params" : [ "name", "query" ],
+			"args" : [ "${process}", { "$query" : { } } ],
+			"expect" : { "count" : 0 }
+		},
+		{
+			"service" : "processes",
+			"method" : "executeWithReturn",
+			"params" : [ "name", "parameters", "query" ],
+			"args" : [ "${process}", { "$map" : { "pName" : "badcell", "pMode" : 4 } }, { "$query" : { "expand" : { "ErrorLogFile" : { } } } } ],
+			"expect" : { "fields" : { "ProcessExecuteStatusCode" : "Aborted" } }
 		},
 		{
 			"service" : "processes",
@@ -59,6 +111,27 @@
 			"params" : [ "definition", "parameters", "query" ],
 			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${adhoc}", "PrologProcedure" : "nX = 1;\n" } }, { "$map" : { } }, { "$query" : { } } ],
 			"expect" : { "fields" : { "ProcessExecuteStatusCode" : "CompletedSuccessfully" } }
+		},
+		{
+			"service" : "processes",
+			"method" : "executeWithReturn",
+			"params" : [ "definition", "parameters", "query" ],
+			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${adhoc}", "PrologProcedure" : "ProcessQuit;\n" } }, { "$map" : { } }, { "$query" : { } } ],
+			"expect" : { "fields" : { "ProcessExecuteStatusCode" : "QuitCalled" } }
+		},
+		{
+			"service" : "processes",
+			"method" : "execute",
+			"params" : [ "name", "parameters" ],
+			"args" : [ "${process}", { "$map" : { "pName" : "ok", "pMode" : 1 } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "processes",
+			"method" : "execute",
+			"params" : [ "definition", "parameters" ],
+			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${adhoc}", "PrologProcedure" : "nX = 1;\n" } }, { "$map" : { } } ],
+			"expect" : { "none" : true }
 		},
 		{
 			"service" : "processDebugging",

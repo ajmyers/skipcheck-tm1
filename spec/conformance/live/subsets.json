@@ -1,8 +1,8 @@
 {
 	"specVersion" : 1,
 	"name" : "subsets",
-	"description" : "A static, a dynamic and a private subset of a fresh dimension: create, list, read, add, place, update, copy, clear, a missing subset, delete.",
-	"names" : [ "dim", "static", "dynamic", "copy", "missing" ],
+	"description" : "Static, dynamic, private, and session subsets of a fresh dimension: create, list, read, setElement/Before/After, addElements, clearElements, update with and without If-Match ETag (204 and 412), saveAs (public and private), session subsets, missing subset 404, delete.",
+	"names" : [ "dim", "static", "dynamic", "copy", "publicCopy", "dynamicEtag", "sessionSub", "sessionCopy", "missing" ],
 	"steps" : [
 		{
 			"service" : "dimensions",
@@ -41,9 +41,9 @@
 		},
 		{
 			"service" : "subsets",
-			"method" : "addElements",
-			"params" : [ "dimension", "hierarchy", "scope", "subset", "elements" ],
-			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", [ "C" ] ],
+			"method" : "setElement",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "element" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", "C" ],
 			"expect" : { "none" : true }
 		},
 		{
@@ -59,6 +59,42 @@
 			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
 			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", { "$query" : { "select" : [ "Name" ] } } ],
 			"expect" : { "items" : { "Name" : [ "A", "D", "B", "C" ] } }
+		},
+		{
+			"service" : "subsets",
+			"method" : "setElementAfter",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "element", "after" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", "A", "B" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "subsets",
+			"method" : "elements",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "D", "B", "A", "C" ] } }
+		},
+		{
+			"service" : "subsets",
+			"method" : "get",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}", { "$query" : { } } ],
+			"expect" : { "fields" : { "Name" : "${dynamic}" } },
+			"save" : { "dynamicEtag" : "@odata.etag" }
+		},
+		{
+			"service" : "subsets",
+			"method" : "update",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "patch", "etag" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}", { "$patch" : "SubsetPatch", "json" : { "Expression" : "{[${dim}].[${dim}].[A]}" } }, "${dynamicEtag}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "subsets",
+			"method" : "update",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "patch", "etag" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}", { "$patch" : "SubsetPatch", "json" : { "Expression" : "{}" } }, "${dynamicEtag}" ],
+			"expect" : { "error" : { "category" : "api", "kind" : "PRECONDITION_FAILED", "status" : 412 } }
 		},
 		{
 			"service" : "subsets",
@@ -84,6 +120,27 @@
 		{
 			"service" : "subsets",
 			"method" : "saveAs",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "newName" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}", "${publicCopy}" ],
+			"expect" : { "fields" : { "Name" : "${publicCopy}" } }
+		},
+		{
+			"service" : "subsets",
+			"method" : "elements",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${publicCopy}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "C" ] } }
+		},
+		{
+			"service" : "subsets",
+			"method" : "delete",
+			"params" : [ "dimension", "hierarchy", "scope", "subset" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${publicCopy}" ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "subsets",
+			"method" : "saveAs",
 			"params" : [ "dimension", "hierarchy", "scope", "subset", "newName", "makePrivate", "makeStatic" ],
 			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}", "${copy}", true, true ],
 			"expect" : { "fields" : { "Name" : "${copy}" } }
@@ -94,6 +151,43 @@
 			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
 			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PRIVATE", "json" : "PRIVATE" }, "${copy}", { "$query" : { "select" : [ "Name" ] } } ],
 			"expect" : { "items" : { "Name" : [ "C" ] } }
+		},
+		{
+			"service" : "subsets",
+			"method" : "createSessionSubset",
+			"params" : [ "dimension", "hierarchy", "definition" ],
+			"args" : [ "${dim}", "${dim}", { "$patch" : "SubsetCreate", "json" : { "Name" : "Wanted", "Expression" : "{[${dim}].[${dim}].[B]}" } } ],
+			"expect" : { "fields" : { } },
+			"save" : { "sessionSub" : "Name" }
+		},
+		{
+			"service" : "subsets",
+			"method" : "elements",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "SESSION", "json" : "SESSION" }, "${sessionSub}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "B" ] } }
+		},
+		{
+			"service" : "subsets",
+			"method" : "createSessionSubsetFrom",
+			"params" : [ "dimension", "hierarchy", "scope", "subset" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}" ],
+			"expect" : { "fields" : { } },
+			"save" : { "sessionCopy" : "Name" }
+		},
+		{
+			"service" : "subsets",
+			"method" : "elements",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "SESSION", "json" : "SESSION" }, "${sessionCopy}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "C" ] } }
+		},
+		{
+			"service" : "subsets",
+			"method" : "list",
+			"params" : [ "dimension", "hierarchy", "scope", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "SESSION", "json" : "SESSION" }, { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "count" : 0 }
 		},
 		{
 			"service" : "subsets",
@@ -108,6 +202,20 @@
 			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
 			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", { "$query" : { "select" : [ "Name" ] } } ],
 			"expect" : { "count" : 0 }
+		},
+		{
+			"service" : "subsets",
+			"method" : "addElements",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "elements" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", [ "A", "B" ] ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "subsets",
+			"method" : "elements",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "A", "B" ] } }
 		},
 		{
 			"service" : "subsets",
@@ -132,6 +240,7 @@
 		}
 	],
 	"finally" : [
+		{ "service" : "subsets", "method" : "delete", "params" : [ "dimension", "hierarchy", "scope", "subset" ], "args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${publicCopy}" ] },
 		{ "service" : "subsets", "method" : "delete", "params" : [ "dimension", "hierarchy", "scope", "subset" ], "args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PRIVATE", "json" : "PRIVATE" }, "${copy}" ] },
 		{ "service" : "dimensions", "method" : "delete", "params" : [ "name" ], "args" : [ "${dim}" ] }
 	]
