@@ -90,6 +90,9 @@ public final class WriteProbe {
 
 	private int sequence;
 
+	/** The name of the user the probe signs in as, read when a case first needs it. */
+	private @Nullable String activeUser;
+
 	/**
 	 * What the write probe found.
 	 *
@@ -307,13 +310,16 @@ public final class WriteProbe {
 			run(teardown, made.name());
 		}
 
-		private void run(JsonNode requests, String name) {
-			for (JsonNode r : requests) {
-				client.send(r.path("method").asString(), text(r.path("path").asString(), name),
-						r.has("body") ? substitute(r.path("body"), name) : null);
-			}
-		}
+	}
 
+	/**
+	 * Sends a case's {@code setup} or {@code teardown} requests, with {@code {name}}.
+	 */
+	private void run(JsonNode requests, String name) {
+		for (JsonNode r : requests) {
+			client.send(r.path("method").asString(), text(r.path("path").asString(), name),
+					r.has("body") ? substitute(r.path("body"), name) : null);
+		}
 	}
 
 	/**
@@ -1556,20 +1562,36 @@ public final class WriteProbe {
 	private JsonNode probeCollection(JsonNode c) {
 		String collection = c.path("collection").asString().replace("{p}", prefix);
 		String name = fresh(collection);
-		JsonNode create = substitute(c.path("create"), name);
-		JsonNode patch = substitute(c.path("patch"), name);
+		// What a PATCH may have made beside the object (a nested user, under a name of
+		// the case's own, not the try's), removed before and after, whatever happens
+		JsonNode teardown = c.path("teardown");
+		run(teardown, name);
+		JsonNode create = withUser(substitute(c.path("create"), name));
+		JsonNode patch = withUser(substitute(c.path("patch"), name));
 		String read = c.path("read").asString();
 		String key = c.path("key").asString();
 		ObjectNode result = NODES.objectNode();
-		ProbeClient.Answer created = client.send("POST", collection, create);
-		if (!created.ok()) {
-			result.set("create", outcome(created));
-			return result;
+		if (create == null || patch == null) {
+			log.accept("untested: " + c.path("id").asString() + ": names {user}, and ActiveUser gave no name");
+			return result.put("outcome", "untested");
 		}
-		List<String> before = members(collection, name, read, key);
-		ProbeClient.Answer answer = client.send("PATCH", path(collection, name), patch);
-		List<String> after = members(collection, name, read, key);
-		delete(collection, name);
+		List<String> before;
+		ProbeClient.Answer answer;
+		List<String> after;
+		try {
+			ProbeClient.Answer created = client.send("POST", collection, create);
+			if (!created.ok()) {
+				result.set("create", outcome(created));
+				return result;
+			}
+			before = members(collection, name, read, key);
+			answer = client.send("PATCH", path(collection, name), patch);
+			after = members(collection, name, read, key);
+		}
+		finally {
+			delete(collection, name);
+			run(teardown, name);
+		}
 		if (!answer.ok()) {
 			return outcome(answer);
 		}
@@ -1593,6 +1615,41 @@ public final class WriteProbe {
 		}
 		result.put("outcome", outcome);
 		return result;
+	}
+
+	/**
+	 * Replaces {@code {user}} with the name of the user the probe signs in as, quoted for
+	 * a key in a path ({@code Users('{user}')}), in every string: a member a collection
+	 * case can bind that every server has, whoever runs the probe. Null when
+	 * {@code ActiveUser} gives no name: the case is untested.
+	 */
+	private @Nullable JsonNode withUser(JsonNode node) {
+		if (!node.toString().contains("{user}")) {
+			return node;
+		}
+		if (activeUser == null) {
+			ProbeClient.Answer me = client.get("ActiveUser?$select=Name");
+			activeUser = me.ok() && me.body() != null ? me.body().path("Name").asString("") : "";
+		}
+		String user = activeUser;
+		return user.isEmpty() ? null : replaceUser(node, user.replace("'", "''"));
+	}
+
+	private static JsonNode replaceUser(JsonNode node, String user) {
+		if (node.isString()) {
+			return NODES.stringNode(node.asString().replace("{user}", user));
+		}
+		if (node.isArray()) {
+			ArrayNode out = NODES.arrayNode();
+			node.forEach(n -> out.add(replaceUser(n, user)));
+			return out;
+		}
+		if (node.isObject()) {
+			ObjectNode out = NODES.objectNode();
+			node.properties().forEach(e -> out.set(e.getKey(), replaceUser(e.getValue(), user)));
+			return out;
+		}
+		return node;
 	}
 
 	/**

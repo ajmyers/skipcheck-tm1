@@ -4502,6 +4502,12 @@
     "Dimension/Hierarchies" : {
       "outcome" : "ignored"
     },
+    "Group/Users" : {
+      "outcome" : "replaces"
+    },
+    "Group/Users@odata.bind" : {
+      "outcome" : "replaces"
+    },
     "Hierarchy/Edges" : {
       "outcome" : "replaces"
     },

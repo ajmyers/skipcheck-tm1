@@ -16,16 +16,21 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * Security groups: {@code /Groups} and their users. A user's membership is set from the
- * user's side, with {@link UserService#setGroups}.
+ * Security groups: {@code /Groups} and their users. A user joins an existing group from
+ * the user's side: {@link UserService#setGroups} replaces all of the user's groups, so it
+ * takes the groups they're in plus the new one.
  *
  * <p>
  * List a group's members:
  * {@snippet class = examples.GroupServiceExamples region = members}
  *
  * <p>
- * Create a group and add a user to it, from the user's side:
+ * Create a group with its users:
  * {@snippet class = examples.GroupServiceExamples region = create}
+ *
+ * <p>
+ * Add a user to an existing group, keeping their other groups:
+ * {@snippet class = examples.GroupServiceExamples region = add-user}
  */
 public final class GroupService {
 
@@ -65,8 +70,9 @@ public final class GroupService {
 	/**
 	 * {@code POST Groups}: creates a group, with the users the create binds
 	 * ({@code GroupCreate.Builder#bindUsers}) or nests (new users, created with it).
-	 * Afterwards, a user's membership is set from the user's side,
-	 * {@link UserService#setGroups}: a group PATCH would replace its users.
+	 * Afterwards, a user joins it from the user's side, with the groups they're in plus
+	 * this one ({@link UserService#setGroups} replaces them all): a group PATCH would
+	 * replace the group's users.
 	 * @param group the new group; it needs a name
 	 * @return the group as created
 	 */
