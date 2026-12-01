@@ -292,11 +292,17 @@ def test_require_subset_checks_only_the_listed_clients(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write_log(tmp_path, "java", "cubes", [exchange("GET", "Cubes")], {})
+    assert traffic.main(["compare", "--require=java", str(tmp_path)]) == 0
+    assert "only java ran it" in capsys.readouterr().out
+    assert traffic.main(["compare", "--require=dotnet", str(tmp_path)]) == 1
+    assert "cubes: dotnet didn't run it, and java did" in capsys.readouterr().out
     assert traffic.main(["compare", "--require=java,dotnet", str(tmp_path)]) == 1
     assert "cubes: dotnet didn't run it, and java did" in capsys.readouterr().out
 
     write_log(tmp_path, "dotnet", "cubes", [exchange("GET", "Cubes")], {})
-    assert traffic.main(["compare", "--require", "java,dotnet", str(tmp_path)]) == 0
+    assert (
+        traffic.main(["compare", "--require", "java,dotnet,java", str(tmp_path)]) == 0
+    )
     assert "cubes: dotnet, java sent the same 1 requests" in capsys.readouterr().out
 
 
@@ -305,7 +311,13 @@ def test_rejects_bad_require_arguments(tmp_path: Path) -> None:
         traffic.main(["compare", "--require=cobol", str(tmp_path)])
     with pytest.raises(ValueError, match="at least one client"):
         traffic.main(["compare", "--require=", str(tmp_path)])
+    with pytest.raises(ValueError, match="at least one client"):
+        traffic.main(["compare", "--require= , ", str(tmp_path)])
     with pytest.raises(ValueError, match="comma-separated"):
         traffic.main(["compare", "--require"])
+    with pytest.raises(ValueError, match="not both"):
+        traffic.main(["compare", "--require-all", "--require=java", str(tmp_path)])
     with pytest.raises(ValueError, match="unknown option"):
         traffic.main(["compare", "--bogus", str(tmp_path)])
+    with pytest.raises(ValueError, match="unexpected argument"):
+        traffic.main(["compare", str(tmp_path), str(tmp_path)])

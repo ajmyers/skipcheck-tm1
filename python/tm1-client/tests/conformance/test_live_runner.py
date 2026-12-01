@@ -10,7 +10,9 @@ import base64
 import importlib.util
 import json
 import re
+from functools import cache
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import httpx2
@@ -21,6 +23,15 @@ from skipcheck_tm1.aio import AsyncTm1Client, AsyncTm1Session
 
 from ..conftest import BASE, SNAPSHOT_DIR, FakeTm1
 from . import scenarios as live
+
+
+@cache
+def _compare() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
+    assert spec and spec.loader
+    compare = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compare)
+    return compare
 
 
 def _tm1(names: dict[str, str]) -> FakeTm1:
@@ -77,11 +88,7 @@ def test_runs_the_cubes_scenario_and_records_its_traffic(traffic_dir: Path) -> N
     assert steps[0] == "steps[0]" and steps[-1] == "finally[2]"
     assert len(steps) == len(scenario["steps"]) + len(scenario["finally"]), "the session's own requests are left out"
 
-    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
-    assert spec and spec.loader
-    compare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compare)
-    assert compare.main(["x", str(traffic_dir)]) == 0
+    assert _compare().main(["x", "--require=python-sync,python-async", str(traffic_dir)]) == 0
 
 
 def test_stops_at_a_step_that_misses_its_expectation_and_still_cleans_up(traffic_dir: Path) -> None:
@@ -391,11 +398,7 @@ def _run_one_request_scenario(traffic_dir: Path, name: str, *, schema: str | Non
     assert all(e["status"] != 599 for e in traffic2.exchanges)
     traffic2.write(name, "python-async", names2)
 
-    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
-    assert spec and spec.loader
-    compare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compare)
-    assert compare.main(["x", str(traffic_dir)]) == 0
+    assert _compare().main(["x", "--require=python-sync,python-async", str(traffic_dir)]) == 0
 
 
 @pytest.mark.parametrize("name", ONE_REQUEST_V11)
@@ -409,8 +412,10 @@ def test_runs_v12_scenario_sending_one_request_per_step(traffic_dir: Path, name:
 
 
 def test_covers_every_live_scenario_offline() -> None:
-    covered = {"cubes", "dimensions", "hierarchies", "elements", "levels", "server", "cellsets", "views", "sandboxes", *ONE_REQUEST_V11, *ONE_REQUEST_V12}
-    actual = {p.stem for p in live.scenarios()}
+    covered = sorted(
+        ["cubes", "dimensions", "hierarchies", "elements", "levels", "server", "cellsets", "views", "sandboxes", *ONE_REQUEST_V11, *ONE_REQUEST_V12]
+    )
+    actual = sorted(p.stem for p in live.scenarios())
     assert covered == actual
 
 
@@ -547,8 +552,4 @@ def test_runs_the_data_scenarios(traffic_dir: Path, name: str) -> None:
     steps = {x["step"] for x in traffic.exchanges}
     assert steps == {f"steps[{i}]" for i in range(len(scenario["steps"]))} | {f"finally[{i}]" for i in range(len(scenario["finally"]))}
 
-    spec = importlib.util.spec_from_file_location("compare", live.REPO / "scripts" / "compare-live-traffic.py")
-    assert spec and spec.loader
-    compare = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(compare)
-    assert compare.main(["x", str(traffic_dir)]) == 0
+    assert _compare().main(["x", "--require=python-sync,python-async", str(traffic_dir)]) == 0

@@ -132,6 +132,18 @@ def test_runs_the_suites_asked_for_then_the_comparison(tmp_path: Path) -> None:
         "liveTestTypescriptContainers",
         "compareLiveTraffic",
     ]
+    assert versions.command(
+        ["java", "python", "dotnet", "typescript"], tmp_path, windows=False
+    ) == [
+        gradlew,
+        "--continue",
+        ":tm1-client:liveTest",
+        "liveTestPython",
+        "liveTestDotnet",
+        "liveTestTypescript",
+        "liveTestTypescriptContainers",
+        "compareLiveTraffic",
+    ]
     assert versions.command(["python", "java"], tmp_path, windows=True) == [
         str(tmp_path / "gradlew.bat"),
         "--continue",
@@ -142,7 +154,6 @@ def test_runs_the_suites_asked_for_then_the_comparison(tmp_path: Path) -> None:
     ]
     with pytest.raises(versions.ListError, match="unknown suite"):
         versions.command(["cobol"])
-
 
 
 def test_runs_every_task_of_a_suite_that_has_several(tmp_path: Path) -> None:
@@ -156,6 +167,7 @@ def test_runs_every_task_of_a_suite_that_has_several(tmp_path: Path) -> None:
         "compareLiveTraffic",
         "-PcompareLiveClients=typescript",
     ]
+
 
 def _report(path: Path, tests: int, failures: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

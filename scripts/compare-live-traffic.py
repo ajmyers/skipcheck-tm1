@@ -260,34 +260,39 @@ def compare(logs: dict[str, list[dict[str, Any]]]) -> list[str]:
     return problems
 
 
+def _parse_clients(raw: str) -> list[str]:
+    parsed = [c.strip() for c in raw.split(",") if c.strip()]
+    if not parsed:
+        raise ValueError("--require needs at least one client")
+    return parsed
+
+
 def _parse_args(argv: list[str]) -> tuple[Path, tuple[str, ...]]:
     """Parses [--require-all | --require <client,...>] [root]."""
+    require_all = False
     required: list[str] = []
     positional: list[str] = []
     i = 1
     while i < len(argv):
         arg = argv[i]
         if arg == "--require-all":
-            required.extend(CLIENTS)
+            require_all = True
         elif arg == "--require":
             if i + 1 >= len(argv):
                 raise ValueError("--require needs a comma-separated list of clients")
             i += 1
-            parsed = [c.strip() for c in argv[i].split(",") if c.strip()]
-            if not parsed:
-                raise ValueError("--require needs at least one client")
-            required.extend(parsed)
+            required.extend(_parse_clients(argv[i]))
         elif arg.startswith("--require="):
-            raw = arg.split("=", 1)[1]
-            parsed = [c.strip() for c in raw.split(",") if c.strip()]
-            if not parsed:
-                raise ValueError("--require needs at least one client")
-            required.extend(parsed)
+            required.extend(_parse_clients(arg.split("=", 1)[1]))
         elif arg.startswith("-"):
             raise ValueError(f"unknown option: {arg}")
         else:
             positional.append(arg)
         i += 1
+    if require_all and required:
+        raise ValueError("use either --require-all or --require, not both")
+    if require_all:
+        required = list(CLIENTS)
     unknown = [c for c in required if c not in CLIENTS]
     if unknown:
         raise ValueError(
