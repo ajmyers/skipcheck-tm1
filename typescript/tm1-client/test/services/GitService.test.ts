@@ -9,8 +9,7 @@ const COMMIT = new GitCommitDetails("Add a dimension", "tm1-client", "tm1-client
 const sent = (tm1: FakeTm1): string => `${tm1.last.method} ${tm1.last.target}`;
 
 /** GitService against a fake TM1: each method sends what the Java client's does, with the
- * credentials it was given and no others (the Java client has no unit test of its own for these;
- * this is the .NET client's GitServiceTests, with Java's requests). */
+ * credentials it was given and no others. */
 describe("GitService", () => {
   it("inits, checks and uninits", async () => {
     const tm1 = new FakeTm1();

@@ -82,8 +82,13 @@ describe("ElementService", () => {
   it("the overload with before needs one", () => {
     const tm1 = new FakeTm1();
     const client = tm1.client();
+    const signal = new AbortController().signal;
     expect(() => client.elements.setComponent("Region", "Region", "Total", "West", null as unknown as string, 1.0)).toThrow(TypeError);
     expect(() => client.elements.setComponent("Region", "Region", "Total", "West", undefined as unknown as string, 1.0)).toThrow(TypeError);
+    expect(() => client.elements.setComponent("Region", "Region", "Total", "West", undefined as unknown as number, { signal })).toThrow(TypeError);
+    expect(() =>
+      client.elements.setComponent("Region", "Region", "Total", "West", undefined as unknown as string, undefined as unknown as number, { signal }),
+    ).toThrow(TypeError);
     expect(tm1.requests).toEqual([]);
   });
 

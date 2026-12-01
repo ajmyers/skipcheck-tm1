@@ -70,7 +70,6 @@ public class ChangeSetServiceTests
     [Fact]
     public async Task DoesNoWorkIfTheChangeSetCantBegin()
     {
-        // Java: doesNoWorkIfTheChangeSetCantBegin
         _tm1.Respond = _ =>
             FakeTm1.Json(
                 new Dictionary<string, object?>

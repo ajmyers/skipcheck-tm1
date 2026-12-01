@@ -207,9 +207,11 @@ def test_streams_more_axes_by_skip_and_top(api: Api, fake: FakeTm1) -> None:
 
 def test_gives_the_handlers_result_and_deletes_the_cellset_after(api: Api, fake: FakeTm1) -> None:
     fake.respond = _cellset_server([2, 1], inline=10)
-    _, cells = api.run(api.client.cellsets.stream("SELECT", None, 10, handler(api)))
+    cellset, cells = api.run(api.client.cellsets.stream("SELECT", None, 10, handler(api)))
+    assert cellset.id == "cs1"
     assert len(cells) == 2
     assert [r.method for r in fake.requests] == ["POST", "DELETE"]
+    assert target(fake.last) == "DELETE Cellsets('cs1')"
 
 
 def test_deletes_the_cellset_when_the_handler_fails(api: Api, fake: FakeTm1) -> None:

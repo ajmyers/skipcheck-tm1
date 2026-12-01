@@ -17,7 +17,7 @@ methods recorded in ``spec/conformance/calls/*.json`` (every client replays thos
 Unrecorded test methods inside a ``new Conformance(`` class ARE read here.
 
 Unlike the live gate, a test may be in any file: the unit tests here are grouped by what they test,
-not by Java's classes. This reads sources only.
+not by Java's classes. This reads sources and the conformance recordings only.
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ def recorded_conformance_tests() -> set[tuple[str, str]]:
             parts = case["id"].split("#")
             if len(parts) >= 2:
                 out.add((parts[0], parts[1]))
+    assert out, f"no recorded conformance calls found in {CALLS}"
     return out
 
 

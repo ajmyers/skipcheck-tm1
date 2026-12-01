@@ -16,8 +16,7 @@ async function joined(chunks: AsyncIterable<Uint8Array>): Promise<string> {
 }
 
 /** ContentService and ContentPath against a fake TM1: each method sends what the Java client's
- * does (the Java client has no unit test of its own for these; this is the .NET client's
- * ContentServiceTests, with Java's requests). */
+ * does, and path construction and entry lookup match Java's ContentServiceTest. */
 describe("ContentService", () => {
   it("builds paths by id in each scope", () => {
     const planning = ContentPath.applications().child("Planning");

@@ -149,7 +149,7 @@ def test_hierarchies(api: Api, fake: FakeTm1) -> None:
 
 def test_an_update_with_structure_is_refused(api: Api, fake: FakeTm1) -> None:
     hs = api.client.hierarchies
-    assert not hasattr(HierarchyPatch.Builder, "elements") and not hasattr(HierarchyPatch.Builder, "edges")
+    assert not any(hasattr(HierarchyPatch.Builder, attr) for attr in ("elements", "edges", "bind_elements", "bind_edges"))
     elements = ODataPath.of("Dimensions").key("Region").nav("Hierarchies").key("Region").nav("Elements")
     for patch in (
         HierarchyCreate.builder().elements([ElementCreate.builder().name("a").build()]).build(),

@@ -72,7 +72,6 @@ describe("ChangeSetService", () => {
   });
 
   it("does no work if the change set can't begin", async () => {
-    // Java: doesNoWorkIfTheChangeSetCantBegin
     const tm1 = new FakeTm1();
     tm1.respond = () => FakeTm1.reply(500, { error: { code: "1", message: "down" } }, { "content-type": "application/json" });
     let ran = false;
