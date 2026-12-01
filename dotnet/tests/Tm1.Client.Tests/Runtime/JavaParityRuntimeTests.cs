@@ -107,6 +107,17 @@ public partial class JavaParityRuntimeTests
     }
 
     [Fact]
+    public void ReadsRecordComponentsAsMembers()
+    {
+        var timeouts = JavaMembers(Path.Combine(Java, "session/Tm1Timeouts.java"), null).Select(m => m.Name).ToHashSet();
+        Assert.Contains("connect", timeouts);
+        Assert.Contains("refusedLogin", timeouts);
+        var stats = JavaMembers(Path.Combine(Java, "session/Tm1SessionPool.java"), "Stats").Select(m => m.Name).ToHashSet();
+        Assert.Contains("held", stats);
+        Assert.Contains("evictedIdle", stats);
+    }
+
+    [Fact]
     public void ListsOnlyJavaMembersThatExist()
     {
         foreach (var key in JavaOnly.Keys)
@@ -118,13 +129,31 @@ public partial class JavaParityRuntimeTests
         }
     }
 
-    /// <summary>The public methods of a Java class, or of its nested class <paramref name="nested"/>,
-    /// with whether each returns a <c>Mono</c> or <c>Flux</c>. An interface's members count as public.</summary>
+    /// <summary>The public methods (and record components) of a Java class, or of its nested class
+    /// <paramref name="nested"/>, with whether each returns a <c>Mono</c> or <c>Flux</c>. An
+    /// interface's members count as public.</summary>
     public static List<(string Name, bool Reactive)> JavaMembers(string file, string? nested)
     {
-        var lines = File.ReadAllLines(file);
+        var source = File.ReadAllText(file);
+        var lines = source.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var isInterface = lines.Any(l => InterfacePattern().IsMatch(l));
         var result = new List<(string, bool)>();
+        var owner = nested ?? Path.GetFileNameWithoutExtension(file);
+        var recordPattern = nested is null
+            ? new Regex($@"public\s+record\s+{Regex.Escape(owner)}\s*\((?<components>[^)]*)\)", RegexOptions.Singleline)
+            : new Regex($@"\brecord\s+{Regex.Escape(owner)}\s*\((?<components>[^)]*)\)", RegexOptions.Singleline);
+        var record = recordPattern.Match(source);
+        if (record.Success)
+        {
+            foreach (var component in record.Groups["components"].Value.Split(','))
+            {
+                var parts = component.Replace("@Nullable", "", StringComparison.Ordinal).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length > 0)
+                {
+                    result.Add((parts[^1], false));
+                }
+            }
+        }
         string? current = null;
         foreach (var line in lines)
         {
