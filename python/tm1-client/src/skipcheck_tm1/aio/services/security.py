@@ -134,11 +134,10 @@ class GroupService(Service):
 
         names = [u.name for u in await tm1.groups.users("Planners", ODataQuery.none().select(User.NAME))]
 
-    Create a group and add a user to it, from the user's side::
+    Create a group with its users::
 
-        await tm1.groups.create(GroupCreate.builder().name("Planners").build())
-        groups = [g.name for g in await tm1.users.groups("alice", ODataQuery.none().select(Group.NAME))]
-        await tm1.users.set_groups("alice", [*groups, "Planners"])
+        users = ODataPath.of("Users")
+        await tm1.groups.create(GroupCreate.builder().name("Planners").bind_users(users.key("alice"), users.key("bob")).build())
     """
 
     @endpoint("EntitySet Groups")

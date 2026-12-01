@@ -13,11 +13,10 @@ namespace Skipcheck.Tm1.Client.Services;
 /// user's side, with <see cref="UserService.SetGroupsAsync"/>.
 /// <para>List a group's members:</para>
 /// <code>await foreach (var user in tm1.Groups.UsersAsync("Finance")) { Console.WriteLine(user.Name); }</code>
-/// <para>Create a group and add a user to it, from the user's side:</para>
+/// <para>Create a group with its users:</para>
 /// <code>
-/// await tm1.Groups.CreateAsync(GroupCreate.Builder().Name("Planners").Build());
-/// var groups = await tm1.Users.GroupsAsync("jsmith").Select(g => g.Name!).ToListAsync();
-/// await tm1.Users.SetGroupsAsync("jsmith", [.. groups, "Planners"]);
+/// var users = ODataPath.Of("Users");
+/// await tm1.Groups.CreateAsync(GroupCreate.Builder().Name("Planners").BindUsers(users.Key("alice"), users.Key("bob")).Build());
 /// </code>
 /// </summary>
 public sealed class GroupService : Tm1Service

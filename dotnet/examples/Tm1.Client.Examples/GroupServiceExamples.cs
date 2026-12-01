@@ -19,13 +19,12 @@ public static class GroupServiceExamples
         // @end
     }
 
-    public static async Task CreateAndAdd(Tm1Client tm1)
+    public static async Task<Group> Create(Tm1Client tm1)
     {
         // @start region = create
-        // A new group, then alice added to it, from her side: her groups plus this one
-        await tm1.Groups.CreateAsync(GroupCreate.Builder().Name("Planners").Build());
-        var groups = await tm1.Users.GroupsAsync("alice", ODataQuery.None().Select(Group.Fields.Name)).Select(group => group.Name!).ToListAsync();
-        await tm1.Users.SetGroupsAsync("alice", [.. groups, "Planners"]);
+        // A group with two existing users, bound by their paths
+        var users = ODataPath.Of("Users");
+        return await tm1.Groups.CreateAsync(GroupCreate.Builder().Name("Planners").BindUsers(users.Key("alice"), users.Key("bob")).Build());
         // @end
     }
 }

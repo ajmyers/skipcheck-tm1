@@ -17,11 +17,10 @@ const GROUPS = ODataPath.of("Groups");
  * ```ts
  * const members = (await tm1.groups.users("Finance", ODataQuery.none().select(User.Fields.Name)).toArray()).map((u) => u.Name);
  * ```
- * Create a group and add a user to it, from the user's side:
+ * Create a group with its users:
  * ```ts
- * await tm1.groups.create(GroupCreate.builder().name("Planners").build());
- * const groups = (await tm1.users.groups("jsmith").toArray()).map((g) => g.Name!);
- * await tm1.users.setGroups("jsmith", [...groups, "Planners"]);
+ * const users = ODataPath.of("Users");
+ * await tm1.groups.create(GroupCreate.builder().name("Planners").bindUsers(users.key("alice"), users.key("bob")).build());
  * ```
  */
 export class GroupService extends Tm1Service {

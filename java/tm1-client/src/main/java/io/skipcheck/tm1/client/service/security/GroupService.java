@@ -24,7 +24,7 @@ import reactor.core.publisher.Mono;
  * {@snippet class = examples.GroupServiceExamples region = members}
  *
  * <p>
- * Create a group and add a user to it, from the user's side:
+ * Create a group with its users:
  * {@snippet class = examples.GroupServiceExamples region = create}
  */
 public final class GroupService {

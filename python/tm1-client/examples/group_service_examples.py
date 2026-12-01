@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from skipcheck_tm1 import ODataQuery, Tm1Client
+from skipcheck_tm1 import ODataPath, ODataQuery, Tm1Client
 from skipcheck_tm1.model import Group, GroupCreate, User
 
 
@@ -14,10 +14,9 @@ def members(tm1: Tm1Client) -> list[str | None]:
     # @end
 
 
-def create_and_add(tm1: Tm1Client) -> None:
+def create(tm1: Tm1Client) -> Group:
     # @start region = create
-    # A new group, then alice added to it, from her side: her groups plus this one
-    tm1.groups.create(GroupCreate.builder().name("Planners").build())
-    groups = [group.name for group in tm1.users.groups("alice", ODataQuery.none().select(Group.NAME)) if group.name]
-    tm1.users.set_groups("alice", [*groups, "Planners"])
+    # A group with two existing users, bound by their paths
+    users = ODataPath.of("Users")
+    return tm1.groups.create(GroupCreate.builder().name("Planners").bind_users(users.key("alice"), users.key("bob")).build())
     # @end
