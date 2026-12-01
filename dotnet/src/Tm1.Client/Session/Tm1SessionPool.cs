@@ -40,7 +40,7 @@ public sealed class Tm1SessionPool : IAsyncDisposable
     // Least recently used first
     private readonly LinkedList<(Tm1Identity Identity, Entry Entry)> _order = new();
     private readonly Dictionary<Tm1Identity, LinkedListNode<(Tm1Identity Identity, Entry Entry)>> _entries = new();
-    private readonly Dictionary<Tm1Session, CancellationTokenSource> _closing = new();
+    private readonly Dictionary<Tm1Session, PendingClose> _closing = new();
     private readonly object _gate = new();
     private bool _closed;
     private Task? _closeAll;
@@ -158,26 +158,21 @@ public sealed class Tm1SessionPool : IAsyncDisposable
                 var all = _order.Select(e => e.Entry.Session).ToList();
                 _order.Clear();
                 _entries.Clear();
-                foreach (var (session, grace) in _closing)
+                var started = new List<Task>();
+                foreach (var (session, pending) in _closing)
                 {
-                    grace.Cancel();
-                    all.Add(session);
+                    if (pending.Started is not null)
+                    {
+                        started.Add(pending.Started);
+                    }
+                    else
+                    {
+                        pending.Grace.Cancel();
+                        all.Add(session);
+                    }
                 }
                 _closing.Clear();
-                _closeAll = Task.WhenAll(
-                    all.Select(async s =>
-                    {
-                        try
-                        {
-                            await s.CloseAsync(CancellationToken.None).ConfigureAwait(false);
-                            Interlocked.Increment(ref _closedSessions);
-                        }
-                        catch (Exception)
-                        {
-                            // One session failing to close doesn't stop the others
-                        }
-                    })
-                );
+                _closeAll = Task.WhenAll(started.Concat(all.Select(CloseSessionAsync)));
             }
             return _closeAll.WaitAsync(cancellationToken);
         }
@@ -252,13 +247,14 @@ public sealed class Tm1SessionPool : IAsyncDisposable
                 break;
         }
         var session = node.Value.Entry.Session;
-        var grace = new CancellationTokenSource();
-        _closing[session] = grace;
-        _ = CloseLaterAsync(session, grace.Token);
+        var pending = new PendingClose(new CancellationTokenSource());
+        _closing[session] = pending;
+        _ = CloseLaterAsync(session, pending);
     }
 
-    private async Task CloseLaterAsync(Tm1Session session, CancellationToken grace)
+    private async Task CloseLaterAsync(Tm1Session session, PendingClose pending)
     {
+        var grace = pending.Grace.Token;
         try
         {
             if (_closeGrace > TimeSpan.Zero)
@@ -270,27 +266,53 @@ public sealed class Tm1SessionPool : IAsyncDisposable
             {
                 await Task.Delay(BusyRecheck, _time, grace).ConfigureAwait(false);
             }
-            await session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
-            Interlocked.Increment(ref _closedSessions);
+            Task close;
+            lock (_gate)
+            {
+                if (grace.IsCancellationRequested || !_closing.TryGetValue(session, out var current) || !ReferenceEquals(current, pending))
+                {
+                    return;
+                }
+                close = CloseSessionAsync(session);
+                pending.Started = close;
+            }
+            await close.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             // The pool closed it instead
         }
-        catch (Exception)
-        {
-            // Couldn't close an evicted session: TM1 times it out
-        }
         finally
         {
             lock (_gate)
             {
-                if (!grace.IsCancellationRequested)
+                if (_closing.TryGetValue(session, out var current) && ReferenceEquals(current, pending))
                 {
                     _closing.Remove(session);
                 }
             }
+            pending.Grace.Dispose();
         }
+    }
+
+    private async Task CloseSessionAsync(Tm1Session session)
+    {
+        try
+        {
+            await session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            Interlocked.Increment(ref _closedSessions);
+        }
+        catch (Exception)
+        {
+            // One session failing to close doesn't stop the others
+        }
+    }
+
+    private sealed class PendingClose(CancellationTokenSource grace)
+    {
+        public CancellationTokenSource Grace { get; } = grace;
+
+        public Task? Started { get; set; }
     }
 
     private sealed class Entry(Tm1Session session, DateTimeOffset now)

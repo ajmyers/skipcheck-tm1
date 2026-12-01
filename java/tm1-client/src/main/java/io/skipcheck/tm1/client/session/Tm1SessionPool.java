@@ -211,10 +211,11 @@ public final class Tm1SessionPool {
 					entries.values().forEach(e -> all.add(e.session));
 					entries.clear();
 					for (Map.Entry<Tm1Session, Disposable> pending : Set.copyOf(closing.entrySet())) {
-						pending.getValue().dispose();
-						all.add(pending.getKey());
+						if (closing.remove(pending.getKey(), pending.getValue())) {
+							pending.getValue().dispose();
+							all.add(pending.getKey());
+						}
 					}
-					closing.clear();
 					log.info("Closing {} TM1 session(s) at {}", all.size(), serviceRoot());
 					closeAll = Flux.fromIterable(all)
 						.flatMap(session -> session.close()
@@ -347,7 +348,9 @@ public final class Tm1SessionPool {
 
 		@Override
 		protected void hookOnComplete() {
-			closedSessions.incrementAndGet();
+			if (closing.remove(session, this)) {
+				closedSessions.incrementAndGet();
+			}
 		}
 
 		@Override
@@ -357,7 +360,7 @@ public final class Tm1SessionPool {
 
 		@Override
 		protected void hookFinally(SignalType type) {
-			closing.remove(session);
+			closing.remove(session, this);
 		}
 
 	}
