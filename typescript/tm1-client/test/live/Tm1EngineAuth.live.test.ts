@@ -150,4 +150,62 @@ describe("TM1 v12 engine authentication" + engineReason, () => {
     },
     WAIT,
   );
+
+  async function killSession(id: number | bigint): Promise<number> {
+    const db = database!;
+    const url = `${db.getEngine().getUrl()}${db.getInstance()}/api/v1/Sessions(${id})/tm1s.Close`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { Cookie: await db.login().cookie(), "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(30_000),
+    });
+    return response.status;
+  }
+
+  engineTest(
+    "relogs in with application credentials after session is killed",
+    async () => {
+      const login = database!.login("analyst");
+      const analyst = client(Tm1Authenticator.application(login.getClientId(), login.getClientSecret(), login.getUser()));
+      try {
+        const first = await analyst.session.sessionId();
+        expect(await killSession(first)).toBe(204);
+
+        const user = await analyst.users.activeUser();
+        expect(user.Name?.toLowerCase()).toBe("analyst");
+        expect(await analyst.session.sessionId()).not.toBe(first);
+      } finally {
+        await analyst.close();
+      }
+    },
+    WAIT,
+  );
+
+  engineTest(
+    "relogs in with a fresh bearer token after session is killed",
+    async () => {
+      const oauth2 = database!.oauth2Login("analyst");
+      let issued = 0;
+      const analyst = client(
+        Tm1Authenticator.bearer(async () => {
+          issued++;
+          return await oauth2.token();
+        }),
+      );
+      try {
+        const first = await analyst.session.sessionId();
+        expect(issued).toBe(1);
+        expect(await killSession(first)).toBe(204);
+
+        const user = await analyst.users.activeUser();
+        expect(user.Name?.toLowerCase()).toBe("analyst");
+        expect(issued, "a fresh bearer token is requested on relogin").toBe(2);
+        expect(await analyst.session.sessionId()).not.toBe(first);
+      } finally {
+        await analyst.close();
+      }
+    },
+    WAIT,
+  );
 });

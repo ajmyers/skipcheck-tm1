@@ -7,16 +7,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import uuid
 from typing import Any
 
+import httpx2
 import pytest
 
-from skipcheck_tm1 import ODataPath, ODataQuery, Tm1Client, Tm1Request
+from skipcheck_tm1 import ODataPath, ODataQuery, Tm1BadRequestError, Tm1Client, Tm1NotFoundError, Tm1Request, Tm1Session
 from skipcheck_tm1.model import ProcessCreate, ProcessExecuteStatusCode
 
-from .conftest import CONFIGURED, REASON, async_client
-from .support import TM1_12
+from .conftest import CONFIGURED, REASON, _builder, async_client
+from .support import TM1_12, is_v12
 
 pytestmark = pytest.mark.skipif(not CONFIGURED, reason=REASON)
 
@@ -84,3 +86,30 @@ def test_stops_the_work_on_tm1_when_cancelled() -> None:
                 await tm1.processes.delete(process)
 
     asyncio.run(go())
+
+
+def test_unwraps_errors_and_deletes_completed_v12_monitors(tm1: Tm1Client) -> None:
+    deleted_monitors: list[str] = []
+
+    def on_request(request: httpx2.Request) -> None:
+        if request.method == "DELETE" and "_async(" in str(request.url):
+            deleted_monitors.append(str(request.url))
+
+    verify = os.environ.get("TM1_VERIFY", "true").lower() != "false"
+    with httpx2.Client(verify=verify, event_hooks={"request": [on_request]}) as http:
+        with _builder(Tm1Session.builder()).http_client(http).build() as spying:
+            async_spy = Tm1Client(spying).with_async(0.2)
+            bad_mdx = Tm1Request.post(ODataPath.of("ExecuteMDX"), {"MDX": "SELECT {INVALID_SYNTAX} ON 0 FROM [zz_no_such_cube]"}, dict)
+            with pytest.raises(Tm1BadRequestError) as exc:
+                async_spy.session.execute(bad_mdx)
+            assert exc.value.error is not None
+
+            assert async_spy.cubes.list(select="Name")
+
+            if is_v12(tm1):
+                assert deleted_monitors, "completed v12 monitors are deleted"
+                deleted = deleted_monitors[0]
+                start = deleted.index("_async('") + len("_async('")
+                monitor_id = deleted[start : deleted.index("')", start)]
+                with pytest.raises(Tm1NotFoundError):
+                    spying.execute(Tm1Request.get(ODataPath.of("_async").key(monitor_id), ODataQuery.none(), dict))

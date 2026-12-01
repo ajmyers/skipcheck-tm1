@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Skipcheck.Tm1.Client.Errors;
 using Skipcheck.Tm1.Client.OData;
 
 namespace Skipcheck.Tm1.Client.Tests.Live;
@@ -81,6 +84,52 @@ public class Tm1SessionAsyncLiveTests
         {
             await WaitFor(tm1, process, false);
             await tm1.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Processes").Key(process)));
+        }
+    }
+
+    private sealed class MonitorSpyHandler(HttpMessageHandler inner, ConcurrentQueue<string> deletedMonitors) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Delete && request.RequestUri?.AbsoluteUri.Contains("_async(", StringComparison.Ordinal) == true)
+            {
+                deletedMonitors.Enqueue(request.RequestUri.AbsoluteUri);
+            }
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [Tm1Fact]
+    public async Task UnwrapsErrorsAndDeletesCompletedV12Monitors()
+    {
+        var deletedMonitors = new ConcurrentQueue<string>();
+        var inner = new SocketsHttpHandler { UseCookies = false };
+        if (Environment.GetEnvironmentVariable("TM1_VERIFY") == "false")
+        {
+            inner.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        }
+        using var spyHandler = new MonitorSpyHandler(inner, deletedMonitors);
+        await using var spying = Live.Builder().HttpHandler(spyHandler).Build();
+        var asyncSpy = spying.WithAsync(TimeSpan.FromMilliseconds(200));
+
+        var badMdx = Tm1Request.Post<JsonElement>(
+            ODataPath.Of("ExecuteMDX"),
+            new Dictionary<string, object?> { ["MDX"] = "SELECT {INVALID_SYNTAX} ON 0 FROM [zz_no_such_cube]" }
+        );
+        var error = await Assert.ThrowsAsync<Tm1BadRequestException>(() => asyncSpy.Session.ExecuteAsync(badMdx).WaitAsync(Wait));
+        Assert.NotNull(error.Error);
+
+        var cubes = await asyncSpy.Cubes.ListAsync(ODataQuery.None().Select("Name")).ToListAsync();
+        Assert.NotEmpty(cubes);
+
+        if (await ServerAssumptions.IsV12Async(spying))
+        {
+            Assert.True(deletedMonitors.TryDequeue(out var deleted), "completed v12 monitors are deleted");
+            var start = deleted!.IndexOf("_async('", StringComparison.Ordinal) + "_async('".Length;
+            var monitorId = deleted[start..deleted.IndexOf("')", start, StringComparison.Ordinal)];
+            await Assert.ThrowsAsync<Tm1NotFoundException>(() =>
+                spying.Session.ExecuteAsync(Tm1Request.Get<JsonElement>(ODataPath.Of("_async").Key(monitorId))).WaitAsync(Wait)
+            );
         }
     }
 

@@ -2,7 +2,17 @@
 
 import { randomUUID } from "node:crypto";
 import { describe, expect } from "vitest";
-import { ODataPath, ODataQuery, Tm1Request, Tm1Session } from "../../src/index.js";
+import {
+  fetchTransport,
+  Json,
+  ODataPath,
+  ODataQuery,
+  Tm1BadRequestException,
+  Tm1NotFoundException,
+  Tm1Request,
+  Tm1Session,
+  type Tm1Transport,
+} from "../../src/index.js";
 import { Live, liveReason, tm1Test } from "./live.js";
 import { sleep, createProcess, execute } from "./raw-tm1.js";
 import { TM1_12 } from "./server-assumptions.js";
@@ -89,5 +99,45 @@ describe("Tm1Session async on TM1" + liveReason, () => {
       }
     },
     120_000,
+  );
+
+  tm1Test(
+    "unwraps errors and deletes completed v12 monitors",
+    async () => {
+      const deletedMonitors: string[] = [];
+      const baseTransport = fetchTransport();
+      const spyTransport: Tm1Transport = {
+        keepsCookies: baseTransport.keepsCookies,
+        send(request) {
+          if (request.method === "DELETE" && request.url.includes("_async(")) {
+            deletedMonitors.push(request.url);
+          }
+          return baseTransport.send(request);
+        },
+      };
+      const spying = (await Live.builder()).transport(spyTransport).build();
+      try {
+        const asyncSpy = spying.withAsync(200);
+        const badMdx = Tm1Request.post(ODataPath.of("ExecuteMDX"), { MDX: "SELECT {INVALID_SYNTAX} ON 0 FROM [zz_no_such_cube]" }, Json);
+        const err = await asyncSpy.session.execute(badMdx).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(Tm1BadRequestException);
+        expect((err as Tm1BadRequestException).error).toBeDefined();
+
+        const cubes = await asyncSpy.cubes.list(ODataQuery.none().select("Name")).toArray();
+        expect(cubes.length).toBeGreaterThan(0);
+
+        if ((await spying.session.version()).isAtLeast(TM1_12)) {
+          expect(deletedMonitors.length, "completed v12 monitors are deleted").toBeGreaterThan(0);
+          const deleted = deletedMonitors[0]!;
+          const start = deleted.indexOf("_async('") + "_async('".length;
+          const monitorId = deleted.slice(start, deleted.indexOf("')", start));
+          const getErr = await spying.session.execute(Tm1Request.get(ODataPath.of("_async").key(monitorId), ODataQuery.none(), Json)).catch((e: unknown) => e);
+          expect(getErr).toBeInstanceOf(Tm1NotFoundException);
+        }
+      } finally {
+        await spying.close();
+      }
+    },
+    60_000,
   );
 });

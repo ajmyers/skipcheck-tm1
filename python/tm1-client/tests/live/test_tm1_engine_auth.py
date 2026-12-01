@@ -143,3 +143,47 @@ def test_refuses_invalid_and_wrong_realm_bearer_tokens_once_without_retrying(sta
         assert bad.value.kind is Tm1ErrorKind.CREDENTIAL_REJECTED
     finally:
         close_quietly(malformed)
+
+
+def kill_session(stack: Stack, session_id: int) -> int:
+    """Kills ``session_id`` at the TM1 v12 instance level as the database's admin."""
+    db = stack.database
+    url = f"{db.engine.url}{db.instance}/api/v1/Sessions({session_id})/tm1s.Close"
+    req = urllib.request.Request(
+        url,
+        data=b"{}",
+        headers={"Cookie": db.login().cookie(), "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return int(resp.status)
+
+
+def test_relogs_in_with_application_credentials_after_session_is_killed(stack: Stack) -> None:
+    login = stack.database.login("analyst")
+    with stack.client(auth.application(login.client_id, login.client_secret, login.user)) as analyst:
+        first = analyst.session.session_id()
+        assert kill_session(stack, first) == 204
+
+        user = analyst.users.active_user()
+        assert (user.name or "").lower() == "analyst"
+        assert analyst.session.session_id() != first
+
+
+def test_relogs_in_with_a_fresh_bearer_token_after_session_is_killed(stack: Stack) -> None:
+    oauth2 = stack.database.oauth2_login("analyst")
+    issued = [0]
+
+    def fresh_token() -> str:
+        issued[0] += 1
+        return str(oauth2.token())
+
+    with stack.client(auth.bearer(fresh_token)) as analyst:
+        first = analyst.session.session_id()
+        assert issued[0] == 1
+        assert kill_session(stack, first) == 204
+
+        user = analyst.users.active_user()
+        assert (user.name or "").lower() == "analyst"
+        assert issued[0] == 2, "a fresh bearer token is requested on relogin"
+        assert analyst.session.session_id() != first

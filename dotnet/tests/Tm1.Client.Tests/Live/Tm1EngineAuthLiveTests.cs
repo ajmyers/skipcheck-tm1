@@ -192,4 +192,50 @@ public sealed class Tm1EngineAuthLiveTests(Tm1EngineAuthLiveTests.Containers con
             await LiveModel.Quietly(async () => await malformed.DisposeAsync());
         }
     }
+
+    private async Task<int> KillSessionAsync(long id)
+    {
+        var db = containers.Database;
+        var url = $"{db.Engine.Url}{db.Instance}/api/v1/Sessions({id})/tm1s.Close";
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json") };
+        request.Headers.TryAddWithoutValidation("Cookie", await db.Login().CookieAsync());
+        using var response = await http.SendAsync(request);
+        return (int)response.StatusCode;
+    }
+
+    [RequiresTm1EngineFact]
+    public async Task RelogsInWithApplicationCredentialsAfterSessionIsKilled()
+    {
+        var login = containers.Database.Login("analyst");
+        await using var analyst = containers.Client(Tm1Authenticator.Application(login.ClientId, login.ClientSecret, login.User));
+        var first = await analyst.Session.SessionIdAsync();
+        Assert.Equal(204, await KillSessionAsync(first));
+
+        var user = await analyst.Users.ActiveUserAsync();
+        Assert.Equal("analyst", user.Name, ignoreCase: true);
+        Assert.NotEqual(first, await analyst.Session.SessionIdAsync());
+    }
+
+    [RequiresTm1EngineFact]
+    public async Task RelogsInWithAFreshBearerTokenAfterSessionIsKilled()
+    {
+        var oauth2 = containers.Database.OAuth2Login("analyst");
+        var issued = 0;
+        await using var analyst = containers.Client(
+            Tm1Authenticator.Bearer(async ct =>
+            {
+                Interlocked.Increment(ref issued);
+                return await oauth2.TokenAsync(ct);
+            })
+        );
+        var first = await analyst.Session.SessionIdAsync();
+        Assert.Equal(1, issued);
+        Assert.Equal(204, await KillSessionAsync(first));
+
+        var user = await analyst.Users.ActiveUserAsync();
+        Assert.Equal("analyst", user.Name, ignoreCase: true);
+        Assert.Equal(2, issued);
+        Assert.NotEqual(first, await analyst.Session.SessionIdAsync());
+    }
 }

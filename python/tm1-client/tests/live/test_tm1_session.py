@@ -126,6 +126,27 @@ def test_streams_a_collection(context: str) -> None:
         assert names and all(n.strip() for n in names)
 
 
+def test_streams_a_collection_with_max_page_size(context: str) -> None:
+    dim = "zz_paged_" + uuid.uuid4().hex[:8]
+    expected = ["e1", "e2", "e3", "e4", "e5"]
+    with session(session_context=context) as s:
+        try:
+            body = {"Name": dim, "Hierarchies": [{"Name": dim, "Elements": [{"Name": e, "Type": "Numeric"} for e in expected]}]}
+            s.execute(Tm1Request.post(ODataPath.of("Dimensions"), body, None))
+            elements = Tm1Request.list(
+                ODataPath.of("Dimensions").key(dim).nav("Hierarchies").key(dim).nav("Elements"),
+                ODataQuery.none().select("Name"),
+                dict,
+            )
+            paged = [e["Name"] for e in s.stream(elements.with_header("Prefer", "odata.maxpagesize=2"))]
+            assert sorted(paged) == expected
+        finally:
+            try:
+                s.execute(Tm1Request.delete(ODataPath.of("Dimensions").key(dim)))
+            except Tm1Error:
+                pass
+
+
 def test_reports_a_missing_object_as_not_found(context: str) -> None:
     with session(session_context=context) as s, pytest.raises(Tm1NotFoundError):
         s.execute(Tm1Request.get(ODataPath.of("Cubes").key("zz_no_such_cube"), ODataQuery.none(), dict))
