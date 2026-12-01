@@ -682,6 +682,149 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "a chore task parameter's patch copies its name, which TM1 matches it to its process's by (#360)",
+			"type": "ChoreTaskParameter",
+			"write": "patch",
+			"read": {
+				"Name": "pValue",
+				"Value": "1"
+			},
+			"expect": {
+				"Name": "pValue",
+				"Value": "1"
+			}
+		},
+		{
+			"id": "a chore task's create copies its parameters with their names, a string's value and a number's (#360)",
+			"type": "ChoreTask",
+			"write": "create",
+			"read": {
+				"Step": 1,
+				"Process": {
+					"Name": "Load"
+				},
+				"Parameters": [
+					{
+						"Name": "pRegion",
+						"Value": "North"
+					},
+					{
+						"Name": "pYear",
+						"Value": 2026
+					}
+				]
+			},
+			"expect": {
+				"Process@odata.bind": "Processes('Load')",
+				"Parameters": [
+					{
+						"Name": "pRegion",
+						"Value": "North"
+					},
+					{
+						"Name": "pYear",
+						"Value": 2026
+					}
+				]
+			}
+		},
+		{
+			"id": "a translation's create copies its caption, which may be its only attribute (#360)",
+			"type": "LocalizedAttributes",
+			"write": "create",
+			"read": {
+				"LocaleID": "fr",
+				"Attributes": {
+					"Caption": "Ventes"
+				}
+			},
+			"expect": {
+				"LocaleID": "fr",
+				"Attributes": {
+					"Caption": "Ventes"
+				}
+			}
+		},
+		{
+			"id": "a client settings patch copies RetainNonCAMGroupMembership as read with CAM security (#360)",
+			"type": "ClientSettings",
+			"write": "patch",
+			"read": {
+				"PasswordMinimumLength": 8,
+				"RetainNonCAMGroupMembership": true
+			},
+			"expect": {
+				"PasswordMinimumLength": 8,
+				"RetainNonCAMGroupMembership": true
+			}
+		},
+		{
+			"id": "a client settings patch leaves out RetainNonCAMGroupMembership read as null without CAM security (#360)",
+			"type": "ClientSettings",
+			"write": "patch",
+			"read": {
+				"PasswordMinimumLength": 0,
+				"RetainNonCAMGroupMembership": null
+			},
+			"expect": {
+				"PasswordMinimumLength": 0
+			}
+		},
+		{
+			"id": "a server settings patch copies a nested RetainNonCAMGroupMembership through its holders (#360)",
+			"type": "ServerSettings",
+			"write": "patch",
+			"read": {
+				"ServerName": "tm1",
+				"Administration": {
+					"Clients": {
+						"RetainNonCAMGroupMembership": false
+					}
+				}
+			},
+			"expect": {
+				"Administration": {
+					"Clients": {
+						"RetainNonCAMGroupMembership": false
+					}
+				}
+			}
+		},
+		{
+			"id": "a chore task's patch from a read holding its process binds it and copies its named parameters (#360)",
+			"type": "ChoreTask",
+			"write": "patch",
+			"read": {
+				"Step": 1,
+				"Process": {
+					"Name": "Load"
+				},
+				"Parameters": [
+					{
+						"Name": "pRegion",
+						"Value": "North"
+					},
+					{
+						"Name": "pYear",
+						"Value": 2026
+					}
+				]
+			},
+			"expect": {
+				"Process@odata.bind": "Processes('Load')",
+				"Parameters": [
+					{
+						"Name": "pRegion",
+						"Value": "North"
+					},
+					{
+						"Name": "pYear",
+						"Value": 2026
+					}
+				]
+			}
 		}
 	]
 }
