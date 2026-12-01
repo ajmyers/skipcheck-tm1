@@ -2294,13 +2294,15 @@ public class Tm1TimeoutsTest
     [Fact]
     public async Task AppliesPerRequestTimeoutOverride()
     {
+        static async Task Stalled(NetworkStream _, CancellationToken ct) => await Task.Delay(Timeout.Infinite, ct);
+
         static async Task Delayed(NetworkStream body, CancellationToken ct)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(600), ct);
             await SlowTm1.WriteAsync(body, "{\"Name\":\"tm1\"}", ct);
         }
 
-        await using (var longDefault = new SlowTm1(Tm1Timeouts.Builder().Request(TimeSpan.FromSeconds(10)).Build(), Delayed))
+        await using (var longDefault = new SlowTm1(Tm1Timeouts.Builder().Request(TimeSpan.FromSeconds(10)).Build(), Stalled))
         {
             var started = Stopwatch.StartNew();
             var e = await Assert.ThrowsAsync<Tm1TransportException>(() =>
@@ -2358,14 +2360,18 @@ public class Tm1TimeoutsTest
                 using (client)
                 {
                     var stream = client.GetStream();
-                    var buf = new byte[4096];
-                    var n = await stream.ReadAsync(buf, done.Token);
-                    if (n <= 0)
+                    var headBuf = new StringBuilder();
+                    var one = new byte[1];
+                    while (!headBuf.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, done.Token) == 1)
+                    {
+                        headBuf.Append((char)one[0]);
+                    }
+                    if (headBuf.Length == 0)
                     {
                         continue;
                     }
                     served++;
-                    var head = Encoding.Latin1.GetString(buf, 0, n);
+                    var head = headBuf.ToString();
                     if (head.Contains("/ActiveSession", StringComparison.Ordinal))
                     {
                         await SlowTm1.WriteAsync(

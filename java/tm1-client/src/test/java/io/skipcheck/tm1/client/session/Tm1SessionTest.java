@@ -758,16 +758,22 @@ class Tm1SessionTest {
 			.on("POST $batch", r -> Mono.just(FakeTm1.json(200, "{\"responses\":[{\"id\":\"1\",\"status\":304}]}")));
 		Tm1Session session = notModified.session();
 		StepVerifier.create(session.execute(SERVER))
-			.expectErrorSatisfies(
-					e -> assertThat(e).isInstanceOf(Tm1ProtocolException.class).hasMessageContaining("304"))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1ProtocolException.class, p -> {
+				assertThat(p.getMessage()).contains("304");
+				assertThat(p.isRetryable()).isFalse();
+				assertThat(p.mayHaveApplied()).isTrue();
+			}))
 			.verify(Duration.ofSeconds(5));
 
 		Tm1SessionBatch batch = session.batch();
 		Mono<JsonNode> batched = batch.session().execute(SERVER);
 		StepVerifier.create(batch.run()).expectComplete().verify(Duration.ofSeconds(5));
 		StepVerifier.create(batched)
-			.expectErrorSatisfies(
-					e -> assertThat(e).isInstanceOf(Tm1ProtocolException.class).hasMessageContaining("304"))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1ProtocolException.class, p -> {
+				assertThat(p.getMessage()).contains("304");
+				assertThat(p.isRetryable()).isFalse();
+				assertThat(p.mayHaveApplied()).isTrue();
+			}))
 			.verify(Duration.ofSeconds(5));
 	}
 

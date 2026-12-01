@@ -115,16 +115,28 @@ class Tm1TimeoutsTest {
 
 	@Test
 	void appliesPerRequestTimeoutOverride() throws IOException {
+		CountDownLatch releaseStall = new CountDownLatch(1);
 		Tm1Session longDefault = slowTm1(out -> {
-			pause(out, Duration.ofMillis(600));
-			out.write("{\"Name\":\"tm1\"}".getBytes(StandardCharsets.UTF_8));
+			try {
+				releaseStall.await();
+			}
+			catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
 		}, Tm1Timeouts.builder().request(Duration.ofSeconds(10)).build());
-		StepVerifier.create(longDefault.execute(SERVER.withTimeout(Duration.ofMillis(250))))
-			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1TransportException.class,
-					t -> assertThat(t.phase()).isEqualTo(Tm1TransportException.Phase.RESPONSE)))
-			.verify(Duration.ofSeconds(10));
-		longDefault.close().block(Duration.ofSeconds(5));
-		server.stop(0);
+		try {
+			long start = System.nanoTime();
+			StepVerifier.create(longDefault.execute(SERVER.withTimeout(Duration.ofMillis(250))))
+				.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1TransportException.class,
+						t -> assertThat(t.phase()).isEqualTo(Tm1TransportException.Phase.RESPONSE)))
+				.verify(Duration.ofSeconds(10));
+			assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+			longDefault.close().block(Duration.ofSeconds(5));
+		}
+		finally {
+			releaseStall.countDown();
+			server.stop(0);
+		}
 
 		Tm1Session shortDefault = slowTm1(out -> {
 			pause(out, Duration.ofMillis(600));
@@ -184,13 +196,19 @@ class Tm1TimeoutsTest {
 				while (served < 2 && !socket.isClosed()) {
 					try (Socket client = socket.accept()) {
 						// Read request headers until blank line
-						byte[] buf = new byte[4096];
-						int n = client.getInputStream().read(buf);
-						if (n <= 0) {
+						StringBuilder headBuf = new StringBuilder();
+						int b;
+						while ((b = client.getInputStream().read()) != -1) {
+							headBuf.append((char) b);
+							if (headBuf.length() >= 4 && headBuf.substring(headBuf.length() - 4).equals("\r\n\r\n")) {
+								break;
+							}
+						}
+						if (headBuf.isEmpty()) {
 							continue;
 						}
 						served++;
-						String head = new String(buf, 0, n, StandardCharsets.ISO_8859_1);
+						String head = headBuf.toString();
 						OutputStream out = client.getOutputStream();
 						if (head.contains("/ActiveSession")) {
 							String body = "{\"ID\":1}";

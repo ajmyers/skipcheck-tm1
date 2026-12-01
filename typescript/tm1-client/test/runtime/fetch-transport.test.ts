@@ -147,6 +147,10 @@ describe("fetchTransport", () => {
     expect(received).toBe(1 + chunks.length);
 
     // Mid-body abort while waiting for the second chunk
+    let secondPullStarted!: () => void;
+    const atSecondPull = new Promise<void>((resolve) => {
+      secondPullStarted = resolve;
+    });
     const abortingTransport = fetchTransport({
       fetch: (async (_url, init) => {
         const signal = init?.signal;
@@ -158,8 +162,12 @@ describe("fetchTransport", () => {
               controller.enqueue(new TextEncoder().encode('{"Name":'));
               return;
             }
+            secondPullStarted();
+            if (signal?.aborted) {
+              return Promise.reject(new DOMException("aborted", "AbortError"));
+            }
             return new Promise<void>((_resolve, reject) => {
-              signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+              signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
             });
           },
         });
@@ -173,12 +181,9 @@ describe("fetchTransport", () => {
       headers: {},
       body: undefined,
       signal: controller.signal,
-      received: () => {
-        if (controller.signal.aborted) return;
-        // Abort after first chunk arrives
-        setTimeout(() => controller.abort(), 0);
-      },
     });
+    await atSecondPull;
+    controller.abort();
     const err = await failure(pending);
     expect((err as { name?: string }).name).toBe("AbortError");
   });

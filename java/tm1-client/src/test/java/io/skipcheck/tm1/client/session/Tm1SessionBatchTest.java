@@ -273,18 +273,25 @@ class Tm1SessionBatchTest {
 	@Test
 	void cancelsUnsettledEntriesWhenTheBatchRunIsCancelled() {
 		Sinks.Empty<Void> stalled = Sinks.empty();
-		FakeTm1 tm1 = new FakeTm1().on(BATCH,
-				request -> stalled.asMono().then(Mono.just(json(200, "{\"responses\":[]}"))));
+		AtomicInteger seen = new AtomicInteger();
+		FakeTm1 tm1 = new FakeTm1().on(BATCH, request -> {
+			if (seen.incrementAndGet() == 1) {
+				return Mono.just(json(200, "{\"responses\":[{\"id\":\"1\",\"status\":204}]}"));
+			}
+			return stalled.asMono().then(Mono.just(json(200, "{\"responses\":[]}")));
+		});
 		Tm1SessionBatch batch = tm1.session().batch();
 		Mono<Void> first = batch.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("c1")));
 		Mono<Void> second = batch.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("c2")));
+		Mono<Void> third = batch.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("c3")));
 
 		Disposable running = batch.run(1).subscribe();
 		running.dispose();
 
-		StepVerifier.create(first).expectError(CancellationException.class).verify(Duration.ofSeconds(5));
+		StepVerifier.create(first).expectComplete().verify(Duration.ofSeconds(5));
 		StepVerifier.create(second).expectError(CancellationException.class).verify(Duration.ofSeconds(5));
-		assertThat(tm1.requests(BATCH)).as("second chunk is never sent after cancel").hasSize(1);
+		StepVerifier.create(third).expectError(CancellationException.class).verify(Duration.ofSeconds(5));
+		assertThat(tm1.requests(BATCH)).as("third chunk is never sent after cancel").hasSize(2);
 	}
 
 }

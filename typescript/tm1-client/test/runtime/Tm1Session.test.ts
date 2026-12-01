@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createServer as createTcpServer, type AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
@@ -34,7 +34,7 @@ import {
   type Tm1Exception,
   type Tm1HttpResponse,
 } from "../../src/index.js";
-import { CheckFeedersSelection, Tm1Operations, Tm1SupportFacts } from "../../src/generated/index.js";
+import { CheckFeedersSelection, Cube, Tm1Operations, Tm1SupportFacts } from "../../src/generated/index.js";
 import { CubeService } from "../../src/services/cube/CubeService.js";
 import { asyncResult } from "../../src/session/connection.js";
 import { Repo } from "../support/repo.js";
@@ -323,19 +323,34 @@ describe("Tm1Session", () => {
   });
 
   it("reads an empty single response as empty", async () => {
-    const tm1 = scripted().onEach(
-      "GET Server?$select=Name",
-      () => ScriptedTm1.status(204),
-      () => ScriptedTm1.status(200),
-    );
+    const cube = Tm1Request.get(ODataPath.of("Cubes").key("Sales"), ODataQuery.none(), Cube);
+    const tm1 = scripted()
+      .onEach(
+        "GET Server?$select=Name",
+        () => ScriptedTm1.status(204),
+        () => ScriptedTm1.status(200),
+      )
+      .onEach(
+        "GET Cubes('Sales')",
+        () => ScriptedTm1.status(204),
+        () => ScriptedTm1.status(200),
+      );
     const session = tm1.session();
     expect(await session.execute(SERVER)).toBeUndefined();
     expect(await session.execute(SERVER)).toBeUndefined();
+    expect(await session.execute(cube)).toBeUndefined();
+    expect(await session.execute(cube)).toBeUndefined();
   });
 
   it("maps TLS handshake and connect timeout failures to Connect phase", async () => {
     const post = Tm1Request.post(ODataPath.of("Cubes"), { Name: "Sales" }, Json);
-    for (const code of ["CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID", "ERR_SSL_WRONG_VERSION_NUMBER", "UND_ERR_CONNECT_TIMEOUT"]) {
+    for (const code of [
+      "CERT_HAS_EXPIRED",
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "ERR_TLS_CERT_ALTNAME_INVALID",
+      "ERR_SSL_WRONG_VERSION_NUMBER",
+      "UND_ERR_CONNECT_TIMEOUT",
+    ]) {
       const tm1 = scripted().on("POST Cubes", () => {
         throw systemError(code, `failed with ${code}`);
       });
@@ -345,6 +360,20 @@ describe("Tm1Session", () => {
       expect(t.phase, code).toBe("Connect");
       expect(t.isRetryable(), code).toBe(true);
       expect(t.mayHaveApplied(), code).toBe(false);
+    }
+
+    // Post-handshake TLS EOF / record errors must NOT be classified as Connect
+    // (a non-idempotent POST may already have been received by TM1).
+    for (const code of ["ERR_SSL_UNEXPECTED_EOF_WHILE_READING", "ERR_SSL_BAD_RECORD_MAC"]) {
+      const tm1 = scripted().on("POST Cubes", () => {
+        throw systemError(code, `failed with ${code}`);
+      });
+      const e = await failure(tm1.session().execute(post));
+      expect(e, code).toBeInstanceOf(Tm1TransportException);
+      const t = e as Tm1TransportException;
+      expect(t.phase, code).toBe("Response");
+      expect(t.isRetryable(), code).toBe(false);
+      expect(t.mayHaveApplied(), code).toBe(true);
     }
   });
 
@@ -1349,10 +1378,10 @@ describe("Tm1Session batches", () => {
     const running = batch.run(1, { signal: cancel.signal });
     await eventually(() => seen === 2, "for chunk 2 to start");
     cancel.abort();
-    await expect(running).rejects.toBeDefined();
+    expect(await failure(running)).toBe(cancel.signal.reason);
     expect(await first).toBeUndefined();
-    await expect(second).rejects.toBeDefined();
-    await expect(third).rejects.toBeDefined();
+    expect(await failure(second)).toBe(cancel.signal.reason);
+    expect(await failure(third)).toBe(cancel.signal.reason);
     expect(seen).toBe(2);
   });
 });
@@ -2333,12 +2362,15 @@ describe("Tm1Timeouts", () => {
   });
 
   it("applies per-request timeout override", async () => {
+    const stalled = async (_write: (text: string) => void, done: AbortSignal): Promise<void> => {
+      await pause(60_000, done);
+    };
     const delayed = async (write: (text: string) => void, done: AbortSignal): Promise<void> => {
       await pause(600, done);
       write('{"Name":"tm1"}');
     };
     await slowTm1(
-      delayed,
+      stalled,
       async (longDefault) => {
         const started = Date.now();
         const e = await failure(longDefault.execute(SERVER.withTimeout(250)));
@@ -2385,9 +2417,14 @@ describe("Tm1Timeouts", () => {
   });
 
   it("reports mid-response EOF as a transport failure", async () => {
+    const sockets = new Set<Socket>();
     const server = createTcpServer((socket) => {
-      socket.once("data", (chunk) => {
-        const head = chunk.toString("latin1");
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      let head = "";
+      socket.on("data", (chunk) => {
+        head += chunk.toString("latin1");
+        if (!head.includes("\r\n\r\n")) return;
         if (head.includes("/ActiveSession")) {
           const body = '{"ID":1}';
           socket.end(
@@ -2406,6 +2443,7 @@ describe("Tm1Timeouts", () => {
       expect(e).toBeInstanceOf(Tm1TransportException);
       expect((e as Tm1TransportException).phase).toBe("Response");
     } finally {
+      for (const s of sockets) s.destroy();
       await new Promise((resolve) => server.close(resolve));
     }
   });

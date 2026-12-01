@@ -1185,13 +1185,15 @@ class AsyncTm1SessionBatch:
         if per_request < 1:
             raise ValueError(f"A batch needs room for at least one request: {per_request}")
         taken = self._queue.take()
+        pending_paged = {id(deferred) for deferred in self._queue.paged}
         try:
             sendable = []
             for call, context, deferred in taken:
                 ready = await self._supported(call, deferred)
                 if ready is not None:
                     sendable.append((ready, context, deferred))
-            paged = {id(deferred) for deferred in self._queue.paged}
+                else:
+                    pending_paged.discard(id(deferred))
             for start in range(0, len(sendable), per_request):
                 chunk = sendable[start : start + per_request]
                 body = p.batch_body([(call, context) for call, context, _ in chunk])
@@ -1203,12 +1205,14 @@ class AsyncTm1SessionBatch:
                     # a response with no body, or one that isn't a batch response.
                     for _, _, deferred in chunk:
                         deferred._fail(e)
+                        pending_paged.discard(id(deferred))
                 for call, _, deferred in chunk:
-                    if id(deferred) in paged:
+                    if id(deferred) in pending_paged:
                         await self._rest(call, deferred)
+                        pending_paged.discard(id(deferred))
         except BaseException as e:
             for _, _, deferred in taken:
-                if not deferred.done:
+                if not deferred.done or id(deferred) in pending_paged:
                     deferred._fail(e)
             raise
 

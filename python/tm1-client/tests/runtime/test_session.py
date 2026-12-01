@@ -1159,6 +1159,48 @@ def test_cancels_unsettled_entries_when_the_batch_run_is_cancelled(rt: Runtime) 
 
     rt.run(run())
 
+    # Cancelling while following a paged entry's nextLink also fails sibling paged entries
+    # in the same chunk instead of leaking an internal Page object.
+    next_started = asyncio.Event()
+    never2 = asyncio.Event()
+
+    def paged_respond(request: httpx2.Request) -> Any:
+        if target(request) == "POST $batch":
+            return json_response(
+                200,
+                {
+                    "responses": [
+                        {"id": "1", "status": 200, "body": {"value": [{"Name": "a"}], "@odata.nextLink": "Cubes?$skiptoken=2"}},
+                        {"id": "2", "status": 200, "body": {"value": [{"Name": "x"}], "@odata.nextLink": "Dimensions?$skiptoken=2"}},
+                    ]
+                },
+            )
+
+        async def hang_next() -> httpx2.Response:
+            next_started.set()
+            await never2.wait()
+            return json_response(200, {"value": []})
+
+        return hang_next()
+
+    rt.fake.respond = paged_respond
+
+    async def run_paged() -> None:
+        batch = rt.session().batch()
+        cubes = await batch.session.collect(CUBES)
+        dims = await batch.session.collect(Tm1Request.list(ODataPath.of("Dimensions"), ODataQuery.none(), dict))
+        task = asyncio.create_task(batch.run())
+        await asyncio.wait_for(next_started.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        with pytest.raises(asyncio.CancelledError):
+            cubes.result()
+        with pytest.raises(asyncio.CancelledError):
+            dims.result()
+
+    rt.run(run_paged())
+
 
 # Tm1SessionCapabilitiesTest
 
@@ -2220,11 +2262,14 @@ def test_fails_a_body_that_stalls_for_longer_than_the_request_timeout(rt: Runtim
 
 
 def test_applies_per_request_timeout_override(rt: Runtime) -> None:
+    def stalled(write: Callable[[str], None], done: threading.Event) -> None:
+        done.wait()
+
     def delayed(write: Callable[[str], None], done: threading.Event) -> None:
         done.wait(0.6)
         write('{"Name":"tm1"}')
 
-    with slow_tm1(rt, delayed, Tm1Timeouts.builder().request(10).build()) as long_default:
+    with slow_tm1(rt, stalled, Tm1Timeouts.builder().request(10).build()) as long_default:
         try:
             started = time.monotonic()
             e = outcome(rt, lambda: long_default.execute(SERVER.with_timeout(0.25)), 10)
@@ -2283,21 +2328,30 @@ def test_reports_mid_response_eof_as_a_transport_failure(rt: Runtime) -> None:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     listener.listen(5)
+    listener.settimeout(0.2)
     port = listener.getsockname()[1]
+    stop = threading.Event()
 
     def serve() -> None:
         served = 0
-        while served < 2:
+        while served < 2 and not stop.is_set():
             try:
                 conn, _ = listener.accept()
+            except TimeoutError:
+                continue
             except OSError:
                 break
             with conn:
-                data = conn.recv(4096)
-                if not data:
+                head_bytes = bytearray()
+                while b"\r\n\r\n" not in head_bytes:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    head_bytes.extend(chunk)
+                if not head_bytes:
                     continue
                 served += 1
-                head = data.decode("latin-1")
+                head = head_bytes.decode("latin-1")
                 if "/ActiveSession" in head:
                     body = b'{"ID":1}'
                     conn.sendall(
@@ -2315,6 +2369,7 @@ def test_reports_mid_response_eof_as_a_transport_failure(rt: Runtime) -> None:
         err = rt.raises(Tm1TransportError, lambda: session.execute(SERVER))
         assert err.phase is Tm1TransportError.Phase.RESPONSE
     finally:
+        stop.set()
         listener.close()
         thread.join(timeout=5)
 
