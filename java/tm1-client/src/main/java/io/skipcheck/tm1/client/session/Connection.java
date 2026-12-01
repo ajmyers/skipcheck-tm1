@@ -731,9 +731,22 @@ final class Connection {
 			});
 			// Next links are opaque: resolved against the service root, never changed
 			// (OData Part 1 §11.2.6.7)
-			return items.concatWith(Flux
-				.defer(() -> next[0] == null ? Flux.empty() : page(request, URI.create(root).resolve(next[0]))));
+			return items.concatWith(Flux.defer(
+					() -> next[0] == null ? Flux.empty() : page(nextPage(request), URI.create(root).resolve(next[0]))));
 		});
+	}
+
+	/**
+	 * What follows a page's next link: a GET with no body, whatever the first request
+	 * was, with its headers and timeout. The link names a page to read; sending an
+	 * action's POST to it would run the action again, or be refused (#414).
+	 */
+	private static <T> Tm1Request<T> nextPage(Tm1Request<T> request) {
+		Tm1Request<T> next = Tm1Request.list(request.path(), ODataQuery.none(), request.type());
+		for (Map.Entry<String, String> header : request.headers().entrySet()) {
+			next = next.withHeader(header.getKey(), header.getValue());
+		}
+		return request.timeout().map(next::withTimeout).orElse(next);
 	}
 
 	/**

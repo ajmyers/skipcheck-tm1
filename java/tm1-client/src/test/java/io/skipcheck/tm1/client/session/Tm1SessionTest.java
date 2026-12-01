@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -197,6 +198,32 @@ class Tm1SessionTest {
 				.map(d -> d.get("Name").asString()))
 			.expectNext("a", "b", "c")
 			.verifyComplete();
+	}
+
+	/**
+	 * A next link names a page to read: it's followed with a GET, with no body, whatever
+	 * the request was. Sending the original POST to it would run the action again, or be
+	 * refused. The request's own headers go with it.
+	 */
+	@Test
+	void followsANextLinkWithAGetWithoutTheBody() {
+		tm1.on("POST Cubes('Sales')/tm1.CheckFeeders", r -> Mono.just(FakeTm1.json(200,
+				"{\"value\":[{\"Name\":\"a\"}],\"@odata.nextLink\":\"Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2\"}")));
+		tm1.on("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2",
+				r -> Mono.just(FakeTm1.json(200, "{\"value\":[{\"Name\":\"b\"}]}")));
+		Tm1Request<JsonNode> check = Tm1Request
+			.postList(ODataPath.of("Cubes").key("Sales").action("tm1.CheckFeeders"), Map.of(), JsonNode.class)
+			.withHeader("X-Trace", "t1");
+
+		StepVerifier.create(tm1.session().stream(check).map(d -> d.get("Name").asString()))
+			.expectNext("a", "b")
+			.verifyComplete();
+
+		assertThat(tm1.requests("POST Cubes('Sales')/tm1.CheckFeeders")).hasSize(1);
+		ClientRequest next = tm1.requests("GET Cubes('Sales')/tm1.CheckFeeders?$skiptoken=2").get(0);
+		assertThat(FakeTm1.bodyText(next)).isEmpty();
+		assertThat(next.headers().getContentType()).isNull();
+		assertThat(next.headers().getFirst("X-Trace")).isEqualTo("t1");
 	}
 
 	@Test
