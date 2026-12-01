@@ -137,6 +137,20 @@ class Call:
     def with_header(self, name: str, value: str) -> Call:
         return replace(self, headers={**self.headers, name: value})
 
+    def next_page(self, link: str) -> Call:
+        """What follows a collection's next link: a GET with no body, whatever this call was (#414),
+        with its timeout and its headers but :data:`NOT_ON_A_NEXT_PAGE`. The link names a page to
+        read; sending an action's POST to it would run the action again, or be refused. It's sent as
+        TM1 gave it, without the view's ``!sandbox`` or ``!ChangeSet``."""
+        headers = {name: value for name, value in self.headers.items() if name.lower() not in NOT_ON_A_NEXT_PAGE}
+        return Call("GET", link, headers=headers, read=self.read, contextual=False, timeout=self.timeout)
+
+
+NOT_ON_A_NEXT_PAGE = frozenset({"content-type", "content-length", "if-match", "if-none-match", "if-modified-since", "if-unmodified-since", "if-range"})
+"""The headers of a call that a collection's next page leaves off, in lower case: those about a body,
+which the page's GET doesn't have, and the conditions on the first call's resource (RFC 9110 §13.1),
+which aren't about the page. Every client leaves off the same ones."""
+
 
 @dataclass(frozen=True)
 class Context:
