@@ -28,10 +28,13 @@ public sealed class Tm1EngineAuthLiveTests(Tm1EngineAuthLiveTests.Containers con
         private KeycloakContainer? _keycloak;
         private Tm1EngineContainer? _engine;
         private Tm1Database? _database;
+        private Tm1Login? _adminLogin;
 
         public KeycloakContainer Keycloak => _keycloak ?? throw new InvalidOperationException(RequiresTm1EngineFactAttribute.NoSourceMessage);
 
         public Tm1Database Database => _database ?? throw new InvalidOperationException(RequiresTm1EngineFactAttribute.NoSourceMessage);
+
+        public Tm1Login AdminLogin => _adminLogin ?? throw new InvalidOperationException(RequiresTm1EngineFactAttribute.NoSourceMessage);
 
         public Tm1Client Client(Tm1Authenticator authenticator) =>
             Tm1Client.Builder().BaseUrl(Database.RestUrl).Dialect(Tm1Dialect.V12(Database.Instance, Database.Name)).Authenticator(authenticator).Build();
@@ -71,6 +74,7 @@ public sealed class Tm1EngineAuthLiveTests(Tm1EngineAuthLiveTests.Containers con
                     .WithOAuth2(_keycloak);
                 await _engine.StartAsync();
                 _database = _engine.Database(Tm1EngineContainer.DefaultDatabase);
+                _adminLogin = _database.Login();
             }
             catch
             {
@@ -199,7 +203,7 @@ public sealed class Tm1EngineAuthLiveTests(Tm1EngineAuthLiveTests.Containers con
         var url = $"{db.Engine.Url}{db.Instance}/api/v1/Sessions({id})/tm1s.Close";
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json") };
-        request.Headers.TryAddWithoutValidation("Cookie", await db.Login().CookieAsync());
+        request.Headers.TryAddWithoutValidation("Cookie", await containers.AdminLogin.CookieAsync());
         using var response = await http.SendAsync(request);
         return (int)response.StatusCode;
     }

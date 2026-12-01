@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -120,12 +122,21 @@ class Tm1SessionAsyncTm1Test {
 		}
 	}
 
+	private static final Pattern ASYNC_MONITOR = Pattern.compile("_async\\([^/?#]*\\)");
+
 	@Test
 	void unwrapsErrorsAndDeletesCompletedV12Monitors() {
+		List<String> polledMonitors = new CopyOnWriteArrayList<>();
 		List<String> deletedMonitors = new CopyOnWriteArrayList<>();
 		Tm1Session spying = server.sessionBuilder().webClient(WebClient.builder().filter((request, next) -> {
-			if ("DELETE".equals(request.method().name()) && request.url().getRawPath().contains("_async(")) {
-				deletedMonitors.add(request.url().toString());
+			String url = request.url().toString();
+			if (url.contains("_async(")) {
+				if ("GET".equals(request.method().name())) {
+					polledMonitors.add(url);
+				}
+				else if ("DELETE".equals(request.method().name())) {
+					deletedMonitors.add(url);
+				}
 			}
 			return next.exchange(request);
 		})).build();
@@ -136,17 +147,20 @@ class Tm1SessionAsyncTm1Test {
 			assertThatThrownBy(() -> asyncSpy.session().execute(badMdx).block(WAIT))
 				.isInstanceOf(Tm1BadRequestException.class)
 				.satisfies(e -> assertThat(((Tm1ApiException) e).error()).isNotNull());
+			assertThat(polledMonitors).as("badMdx went through the 202 async monitor").isNotEmpty();
 
 			assertThat(asyncSpy.cubes().list(ODataQuery.none().select("Name")).collectList().block(WAIT)).isNotEmpty();
 
 			if (ServerAssumptions.isV12(tm1)) {
 				assertThat(deletedMonitors).as("completed v12 monitors are deleted").isNotEmpty();
-				String deleted = deletedMonitors.get(0);
-				int start = deleted.indexOf("_async('") + "_async('".length();
-				String monitorId = deleted.substring(start, deleted.indexOf("')", start));
-				assertThatThrownBy(() -> spying
-					.execute(Tm1Request.get(ODataPath.of("_async").key(monitorId), ODataQuery.none(), JsonNode.class))
-					.block(WAIT)).isInstanceOf(Tm1NotFoundException.class);
+				for (String deleted : deletedMonitors) {
+					Matcher match = ASYNC_MONITOR.matcher(deleted);
+					assertThat(match.find()).as("deleted monitor URL: " + deleted).isTrue();
+					String monitorLink = match.group();
+					assertThatThrownBy(() -> spying
+						.execute(Tm1Request.get(ODataPath.link(monitorLink), ODataQuery.none(), JsonNode.class))
+						.block(WAIT)).isInstanceOf(Tm1NotFoundException.class);
+				}
 			}
 		}
 		finally {

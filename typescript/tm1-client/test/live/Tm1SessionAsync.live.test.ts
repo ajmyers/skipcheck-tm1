@@ -104,13 +104,15 @@ describe("Tm1Session async on TM1" + liveReason, () => {
   tm1Test(
     "unwraps errors and deletes completed v12 monitors",
     async () => {
+      const polledMonitors: string[] = [];
       const deletedMonitors: string[] = [];
       const baseTransport = fetchTransport();
       const spyTransport: Tm1Transport = {
         keepsCookies: baseTransport.keepsCookies,
         send(request) {
-          if (request.method === "DELETE" && request.url.includes("_async(")) {
-            deletedMonitors.push(request.url);
+          if (request.url.includes("_async(")) {
+            if (request.method === "GET") polledMonitors.push(request.url);
+            else if (request.method === "DELETE") deletedMonitors.push(request.url);
           }
           return baseTransport.send(request);
         },
@@ -122,17 +124,19 @@ describe("Tm1Session async on TM1" + liveReason, () => {
         const err = await asyncSpy.session.execute(badMdx).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(Tm1BadRequestException);
         expect((err as Tm1BadRequestException).error).toBeDefined();
+        expect(polledMonitors.length, "badMdx went through the 202 async monitor").toBeGreaterThan(0);
 
         const cubes = await asyncSpy.cubes.list(ODataQuery.none().select("Name")).toArray();
         expect(cubes.length).toBeGreaterThan(0);
 
         if ((await spying.session.version()).isAtLeast(TM1_12)) {
           expect(deletedMonitors.length, "completed v12 monitors are deleted").toBeGreaterThan(0);
-          const deleted = deletedMonitors[0]!;
-          const start = deleted.indexOf("_async('") + "_async('".length;
-          const monitorId = deleted.slice(start, deleted.indexOf("')", start));
-          const getErr = await spying.session.execute(Tm1Request.get(ODataPath.of("_async").key(monitorId), ODataQuery.none(), Json)).catch((e: unknown) => e);
-          expect(getErr).toBeInstanceOf(Tm1NotFoundException);
+          for (const deleted of deletedMonitors) {
+            const match = /_async\([^/?#]*\)/.exec(deleted);
+            expect(match, `deleted monitor URL: ${deleted}`).not.toBeNull();
+            const getErr = await spying.session.execute(Tm1Request.get(ODataPath.link(match![0]), ODataQuery.none(), Json)).catch((e: unknown) => e);
+            expect(getErr).toBeInstanceOf(Tm1NotFoundException);
+          }
         }
       } finally {
         await spying.close();

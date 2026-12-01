@@ -4,8 +4,10 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Skipcheck.Tm1.Client.Errors;
@@ -87,13 +89,24 @@ public class Tm1SessionAsyncLiveTests
         }
     }
 
-    private sealed class MonitorSpyHandler(HttpMessageHandler inner, ConcurrentQueue<string> deletedMonitors) : DelegatingHandler(inner)
+    private static readonly Regex AsyncMonitor = new(@"_async\([^/?#]*\)", RegexOptions.Compiled);
+
+    private sealed class MonitorSpyHandler(HttpMessageHandler inner, ConcurrentQueue<string> polledMonitors, ConcurrentQueue<string> deletedMonitors)
+        : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.Method == HttpMethod.Delete && request.RequestUri?.AbsoluteUri.Contains("_async(", StringComparison.Ordinal) == true)
+            var url = request.RequestUri?.AbsoluteUri;
+            if (url is not null && url.Contains("_async(", StringComparison.Ordinal))
             {
-                deletedMonitors.Enqueue(request.RequestUri.AbsoluteUri);
+                if (request.Method == HttpMethod.Get)
+                {
+                    polledMonitors.Enqueue(url);
+                }
+                else if (request.Method == HttpMethod.Delete)
+                {
+                    deletedMonitors.Enqueue(url);
+                }
             }
             return base.SendAsync(request, cancellationToken);
         }
@@ -102,14 +115,20 @@ public class Tm1SessionAsyncLiveTests
     [Tm1Fact]
     public async Task UnwrapsErrorsAndDeletesCompletedV12Monitors()
     {
+        var polledMonitors = new ConcurrentQueue<string>();
         var deletedMonitors = new ConcurrentQueue<string>();
-        var inner = new SocketsHttpHandler { UseCookies = false };
-        if (Environment.GetEnvironmentVariable("TM1_VERIFY") == "false")
+        var inner = new SocketsHttpHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        if (string.Equals(Environment.GetEnvironmentVariable("TM1_VERIFY"), "false", StringComparison.OrdinalIgnoreCase))
         {
             inner.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
         }
-        using var spyHandler = new MonitorSpyHandler(inner, deletedMonitors);
-        await using var spying = Live.Builder().HttpHandler(spyHandler).Build();
+        using var spyHandler = new MonitorSpyHandler(inner, polledMonitors, deletedMonitors);
+        await using var spying = Live.Builder(handler: spyHandler).Build();
         var asyncSpy = spying.WithAsync(TimeSpan.FromMilliseconds(200));
 
         var badMdx = Tm1Request.Post<JsonElement>(
@@ -118,18 +137,23 @@ public class Tm1SessionAsyncLiveTests
         );
         var error = await Assert.ThrowsAsync<Tm1BadRequestException>(() => asyncSpy.Session.ExecuteAsync(badMdx).WaitAsync(Wait));
         Assert.NotNull(error.Error);
+        Assert.NotEmpty(polledMonitors);
 
         var cubes = await asyncSpy.Cubes.ListAsync(ODataQuery.None().Select("Name")).ToListAsync();
         Assert.NotEmpty(cubes);
 
         if (await ServerAssumptions.IsV12Async(spying))
         {
-            Assert.True(deletedMonitors.TryDequeue(out var deleted), "completed v12 monitors are deleted");
-            var start = deleted!.IndexOf("_async('", StringComparison.Ordinal) + "_async('".Length;
-            var monitorId = deleted[start..deleted.IndexOf("')", start, StringComparison.Ordinal)];
-            await Assert.ThrowsAsync<Tm1NotFoundException>(() =>
-                spying.Session.ExecuteAsync(Tm1Request.Get<JsonElement>(ODataPath.Of("_async").Key(monitorId))).WaitAsync(Wait)
-            );
+            var deletedList = deletedMonitors.ToArray();
+            Assert.NotEmpty(deletedList);
+            foreach (var deleted in deletedList)
+            {
+                var match = AsyncMonitor.Match(deleted);
+                Assert.True(match.Success, $"deleted monitor URL: {deleted}");
+                await Assert.ThrowsAsync<Tm1NotFoundException>(() =>
+                    spying.Session.ExecuteAsync(Tm1Request.Get<JsonElement>(ODataPath.Link(match.Value))).WaitAsync(Wait)
+                );
+            }
         }
     }
 

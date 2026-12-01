@@ -117,7 +117,7 @@ describe("Tm1Session on TM1" + liveReason, () => {
 
   tm1Test("streams a collection with max page size", async () => {
     const s = await session();
-    const dim = "zz_paged_" + scratch().slice(-8);
+    const dim = scratch("zz_paged_");
     const expected = ["e1", "e2", "e3", "e4", "e5"];
     try {
       const dimension = {

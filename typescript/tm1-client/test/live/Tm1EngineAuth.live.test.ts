@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { KeycloakContainer, Tm1Database, Tm1EngineContainer, Tm1EngineSource } from "@skipcheck/tm1-testcontainers";
+import { KeycloakContainer, Tm1Database, Tm1EngineContainer, Tm1EngineSource, type Tm1Login } from "@skipcheck/tm1-testcontainers";
 import { afterAll, beforeAll, describe, expect } from "vitest";
 import { ODataQuery, Tm1ApiException, Tm1AuthenticationException, Tm1Authenticator, Tm1Client, Tm1Dialect, Tm1ForbiddenException } from "../../src/index.js";
 import { engineConfigured, engineReason, engineTest } from "./live.js";
@@ -14,6 +14,7 @@ describe("TM1 v12 engine authentication" + engineReason, () => {
   let keycloak: KeycloakContainer | undefined;
   let engine: Tm1EngineContainer | undefined;
   let database: Tm1Database | undefined;
+  let adminLogin: Tm1Login | undefined;
 
   const client = (authenticator: Tm1Authenticator): Tm1Client =>
     Tm1Client.builder()
@@ -42,6 +43,7 @@ describe("TM1 v12 engine authentication" + engineReason, () => {
     engine = new Tm1EngineContainer(Tm1EngineSource.discover()!).withUser("analyst", "Analysts").withLogin("analyst", "analystpw").withOAuth2(keycloak);
     await engine.start();
     database = engine.database(Tm1EngineContainer.DEFAULT_DATABASE);
+    adminLogin = database.login();
   });
 
   afterAll(async () => {
@@ -156,10 +158,11 @@ describe("TM1 v12 engine authentication" + engineReason, () => {
     const url = `${db.getEngine().getUrl()}${db.getInstance()}/api/v1/Sessions(${id})/tm1s.Close`;
     const response = await fetch(url, {
       method: "POST",
-      headers: { Cookie: await db.login().cookie(), "Content-Type": "application/json" },
+      headers: { Cookie: await adminLogin!.cookie(), "Content-Type": "application/json" },
       body: "{}",
       signal: AbortSignal.timeout(30_000),
     });
+    await response.body?.cancel();
     return response.status;
   }
 

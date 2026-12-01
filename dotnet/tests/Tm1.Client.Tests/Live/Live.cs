@@ -151,26 +151,35 @@ public static class Live
 
     /// <summary>Settings for a client of the TM1 to test against, logging in as <see cref="Target"/>
     /// (or as <paramref name="user"/>), with the TM1_NAMESPACE and TM1_VERIFY of a running server.</summary>
-    public static Tm1ClientBuilder Builder(string? user = null, string? password = null)
+    public static Tm1ClientBuilder Builder(string? user = null, string? password = null, HttpMessageHandler? handler = null)
     {
         if (string.IsNullOrWhiteSpace(Running))
         {
+            Tm1ClientBuilder b;
             if (IsEngine)
             {
                 var db = Tm1EngineContainer.SharedAsync().GetAwaiter().GetResult().Database(Tm1EngineContainer.DefaultDatabase);
                 var login = user is null ? db.Login() : db.Login(user);
-                return Tm1Client
+                b = Tm1Client
                     .Builder()
                     .BaseUrl(db.RestUrl)
                     .Dialect(Tm1Dialect.V12(db.Instance, db.Name))
                     .Authenticator(Tm1Authenticator.Application(login.ClientId, login.ClientSecret, login.User));
             }
-            var tm1 = Tm1ServerContainer.SharedAsync().GetAwaiter().GetResult();
-            var own =
-                tm1.CamNamespace is { } cam && user is null
-                    ? Tm1Authenticator.CamNamespace(tm1.Username, tm1.Password, cam.Id())
-                    : Tm1Authenticator.Basic(user ?? tm1.Username, user is null ? tm1.Password : password);
-            return Tm1Client.Builder().BaseUrl(tm1.RestUrl).Authenticator(own);
+            else
+            {
+                var tm1 = Tm1ServerContainer.SharedAsync().GetAwaiter().GetResult();
+                var own =
+                    tm1.CamNamespace is { } cam && user is null
+                        ? Tm1Authenticator.CamNamespace(tm1.Username, tm1.Password, cam.Id())
+                        : Tm1Authenticator.Basic(user ?? tm1.Username, user is null ? tm1.Password : password);
+                b = Tm1Client.Builder().BaseUrl(tm1.RestUrl).Authenticator(own);
+            }
+            if (handler is not null)
+            {
+                b.HttpHandler(handler);
+            }
+            return b;
         }
         var (url, liveUser, livePassword) = Target();
         var ns = Environment.GetEnvironmentVariable("TM1_NAMESPACE");
@@ -182,7 +191,11 @@ public static class Live
                 : string.IsNullOrWhiteSpace(ns) ? Tm1Authenticator.Basic(liveUser, livePassword)
                 : Tm1Authenticator.CamNamespace(liveUser, livePassword, ns)
             );
-        if (Environment.GetEnvironmentVariable("TM1_VERIFY") == "false")
+        if (handler is not null)
+        {
+            builder.HttpHandler(handler);
+        }
+        else if (string.Equals(Environment.GetEnvironmentVariable("TM1_VERIFY"), "false", StringComparison.OrdinalIgnoreCase))
         {
             builder.HttpHandler(new SocketsHttpHandler { UseCookies = false, SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true } });
         }

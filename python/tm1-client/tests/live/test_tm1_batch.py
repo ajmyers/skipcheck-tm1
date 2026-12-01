@@ -5,6 +5,7 @@ client's Tm1BatchTm1Test. Runs against both the sync and asyncio clients."""
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 
 import pytest
@@ -23,9 +24,9 @@ def test_runs_reads_writes_and_failures_together(live: LiveRuntime, tm1: Tm1Clie
     process = "tm1-client-" + uuid.uuid4().hex[:8]
     v12 = is_v12(tm1)
     c = live.client()
-    live.run(c.dimensions.create(DimensionCreate.builder().name(dimension).hierarchies([HierarchyCreate.builder().name(dimension).build()]).build()))
-    live.run(c.processes.create(ProcessCreate.builder().name(process).prolog_procedure("x = 1;\n").build()))
     try:
+        live.run(c.dimensions.create(DimensionCreate.builder().name(dimension).hierarchies([HierarchyCreate.builder().name(dimension).build()]).build()))
+        live.run(c.processes.create(ProcessCreate.builder().name(process).prolog_procedure("x = 1;\n").build()))
         batch = c.batch()
         queued = batch.client
         cube = live.run(queued.cubes.get("}ClientGroups", ODataQuery.none().select(Cube.NAME)))
@@ -64,8 +65,10 @@ def test_runs_reads_writes_and_failures_together(live: LiveRuntime, tm1: Tm1Clie
             assert run.result().process_execute_status_code is ProcessExecuteStatusCode.COMPLETED_SUCCESSFULLY
             assert count.result() == "1", "plain text, which TM1 refuses under the batch's own Accept"
     finally:
-        live.run(c.processes.delete(process))
-        live.run(c.dimensions.delete(dimension))
+        with contextlib.suppress(Tm1Error):
+            live.run(c.processes.delete(process))
+        with contextlib.suppress(Tm1Error):
+            live.run(c.dimensions.delete(dimension))
         live.close(c)
 
 
@@ -73,8 +76,8 @@ def test_runs_requests_in_order(live: LiveRuntime, tm1: Tm1Client) -> None:
     assume_v11(tm1, "TM1 v12 $batch reads don't see writes from earlier requests in the same batch")
     dimension = "batch" + uuid.uuid4().hex[:8]
     c = live.client()
-    live.run(c.dimensions.create(DimensionCreate.builder().name(dimension).hierarchies([HierarchyCreate.builder().name(dimension).build()]).build()))
     try:
+        live.run(c.dimensions.create(DimensionCreate.builder().name(dimension).hierarchies([HierarchyCreate.builder().name(dimension).build()]).build()))
         batch = c.batch()
         queued = batch.client
         before = []
@@ -92,7 +95,8 @@ def test_runs_requests_in_order(live: LiveRuntime, tm1: Tm1Client) -> None:
                 before[i].result()
             assert after[i].result().name == f"e{i}", "sees the element an earlier request made"
     finally:
-        live.run(c.dimensions.delete(dimension))
+        with contextlib.suppress(Tm1Error):
+            live.run(c.dimensions.delete(dimension))
         live.close(c)
 
 

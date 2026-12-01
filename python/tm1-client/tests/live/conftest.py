@@ -267,10 +267,10 @@ class LiveRuntime:
         return Tm1SessionPool if self.flavor == "sync" else AsyncTm1SessionPool
 
     def run(self, value: Any) -> Any:
-        if self.flavor == "sync" or not inspect.isawaitable(value):
-            return value
-        assert self.loop is not None
-        return self.loop.run_until_complete(value)
+        if inspect.isawaitable(value):
+            assert self.loop is not None, "a sync call returned an awaitable"
+            return self.loop.run_until_complete(value)
+        return value
 
     def stream_list(self, stream: Any) -> list[Any]:
         if self.flavor == "sync":
@@ -312,4 +312,5 @@ def live(request: pytest.FixtureRequest) -> Iterator[LiveRuntime]:
     try:
         yield LiveRuntime("async", loop)
     finally:
+        loop.run_until_complete(loop.shutdown_asyncgens())
         loop.close()

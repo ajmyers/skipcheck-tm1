@@ -7,6 +7,7 @@ Java client's Tm1EngineAuthTm1Test. Runs against both the sync and asyncio clien
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
@@ -32,6 +33,7 @@ class Stack:
             pytest.skip(testcontainers.RequiresTm1Engine.NO_SOURCE_MESSAGE)
         self.keycloak = testcontainers.KeycloakContainer()
         self.engine = testcontainers.Tm1EngineContainer(source).with_user("analyst", "Analysts").with_login("analyst", "analystpw").with_oauth2(self.keycloak)
+        self._admin_login: Any = None
 
     def stop(self) -> None:
         try:
@@ -42,6 +44,12 @@ class Stack:
     @property
     def database(self) -> Any:
         return self.engine.database(testcontainers.Tm1EngineContainer.DEFAULT_DATABASE)
+
+    @property
+    def admin_login(self) -> Any:
+        if self._admin_login is None:
+            self._admin_login = self.database.login()
+        return self._admin_login
 
     def client(self, live: LiveRuntime, authenticator: Any) -> Any:
         db = self.database
@@ -156,11 +164,14 @@ def kill_session(stack: Stack, session_id: int) -> int:
     req = urllib.request.Request(
         url,
         data=b"{}",
-        headers={"Cookie": db.login().cookie(), "Content-Type": "application/json"},
+        headers={"Cookie": stack.admin_login.cookie(), "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return int(resp.status)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as e:
+        return int(e.code)
 
 
 def test_relogs_in_with_application_credentials_after_session_is_killed(live: LiveRuntime, stack: Stack) -> None:

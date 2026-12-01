@@ -32,19 +32,21 @@ def context() -> str:
 
 def test_reads_the_server_and_closes_its_session_leaving_none_behind(live: LiveRuntime, raw: RawTm1, admin: str, context: str) -> None:
     s = live.session(session_context=context)
+    try:
+        tm1 = live.run(s.execute(SERVER))
+        version = started_version()
+        if version is None:
+            assert tm1["ProductVersion"]
+        else:
+            assert tm1["ProductVersion"] == str(version)
+        id = live.run(s.session_id())
+        assert raw.session_count(admin, context) == 1
 
-    tm1 = live.run(s.execute(SERVER))
-    version = started_version()
-    if version is None:
-        assert tm1["ProductVersion"]
-    else:
-        assert tm1["ProductVersion"] == str(version)
-    id = live.run(s.session_id())
-    assert raw.session_count(admin, context) == 1
-
-    live.close(s)
-    assert raw.await_gone(admin, id)
-    assert raw.await_session_count(admin, context, 0) == 0
+        live.close(s)
+        assert raw.await_gone(admin, id)
+        assert raw.await_session_count(admin, context, 0) == 0
+    finally:
+        live.close_quietly(s)
 
 
 def test_shares_one_login_between_concurrent_first_requests(live: LiveRuntime, raw: RawTm1, admin: str, context: str) -> None:
@@ -71,27 +73,41 @@ def test_shares_one_login_between_concurrent_first_requests(live: LiveRuntime, r
 def test_leaves_no_session_when_close_races_the_first_request(live: LiveRuntime, raw: RawTm1, admin: str, context: str) -> None:
     s = live.session(session_context=context)
     if live.flavor == "sync":
+        read_errors: list[BaseException] = []
+        close_errors: list[BaseException] = []
 
         def read_sync() -> None:
             try:
                 s.execute(SERVER)
-            except (Tm1Error, Tm1SessionClosedError):  # whichever lost the race
+            except (Tm1Error, Tm1SessionClosedError, RuntimeError):  # whichever lost the race
                 pass
+            except BaseException as e:  # noqa: BLE001
+                read_errors.append(e)
 
-        t1 = threading.Thread(target=read_sync)
-        t2 = threading.Thread(target=s.close)
+        def close_sync() -> None:
+            try:
+                s.close()
+            except BaseException as e:  # noqa: BLE001
+                close_errors.append(e)
+
+        t1 = threading.Thread(target=read_sync, daemon=True)
+        t2 = threading.Thread(target=close_sync, daemon=True)
         t1.start()
         t2.start()
         t1.join(timeout=30)
         t2.join(timeout=30)
         assert not t1.is_alive() and not t2.is_alive()
+        if close_errors:
+            raise close_errors[0]
+        if read_errors:
+            raise read_errors[0]
     else:
 
         async def race() -> None:
             async def read_async() -> None:
                 try:
                     await s.execute(SERVER)
-                except (Tm1Error, Tm1SessionClosedError):  # whichever lost the race
+                except (Tm1Error, Tm1SessionClosedError, RuntimeError):  # whichever lost the race
                     pass
 
             await asyncio.gather(read_async(), s.close())

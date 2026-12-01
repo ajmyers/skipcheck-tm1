@@ -47,11 +47,15 @@ class Tm1EngineAuthTm1Test {
 
 	private static final Pattern ACCESS_TOKEN = Pattern.compile("\"access_token\"\\s*:\\s*\"([^\"]+)\"");
 
+	private static final HttpClient HTTP = HttpClient.newHttpClient();
+
 	private static KeycloakContainer keycloak;
 
 	private static Tm1EngineContainer engine;
 
 	private static Tm1Database database;
+
+	private static Tm1Login adminLogin;
 
 	@BeforeAll
 	@SuppressWarnings("resource") // stopped in stop()
@@ -62,6 +66,7 @@ class Tm1EngineAuthTm1Test {
 			.withOAuth2(keycloak);
 		engine.start();
 		database = engine.database(Tm1EngineContainer.DEFAULT_DATABASE);
+		adminLogin = database.login();
 	}
 
 	@AfterAll
@@ -96,8 +101,7 @@ class Tm1EngineAuthTm1Test {
 					.ofString("grant_type=password&client_id=admin-cli&username=admin&password=admin"))
 				.timeout(WAIT)
 				.build();
-			HttpResponse<String> response = HttpClient.newHttpClient()
-				.send(request, HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
 			Matcher matcher = ACCESS_TOKEN.matcher(response.body());
 			assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
 			assertThat(matcher.find()).as(response.body()).isTrue();
@@ -219,12 +223,12 @@ class Tm1EngineAuthTm1Test {
 			String url = database.getEngine().getUrl() + database.getInstance() + "/api/v1/Sessions(" + id
 					+ ")/tm1s.Close";
 			HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-				.header("Cookie", database.login().cookie())
+				.header("Cookie", adminLogin.cookie())
 				.header("Content-Type", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString("{}"))
 				.timeout(WAIT)
 				.build();
-			return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+			return HTTP.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
 		}
 		catch (Exception e) {
 			throw new RuntimeException(e);
