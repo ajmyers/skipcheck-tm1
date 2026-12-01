@@ -104,6 +104,13 @@ public class Tm1SourceTests : TempDir
     }
 
     [Fact]
+    public void TagsTheRollingReleaseWithEdge()
+    {
+        // latest-release.yml versions master's rolling packages 0.0.0-latest.N; master publishes only edge
+        Assert.Equal("edge", Tm1ServerContainer.ImageTag("0.0.0-latest.42"));
+    }
+
+    [Fact]
     public void FindsItsOwnVersion()
     {
         // The version the project builds the package with, not the fallback: it picks the default

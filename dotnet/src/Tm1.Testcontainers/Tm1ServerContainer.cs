@@ -383,11 +383,14 @@ public class Tm1ServerContainer : GenericContainer<Tm1ServerContainer>
 
     /// <summary>The image tag for a library version: <c>edge</c> for a snapshot (Java's
     /// <c>-SNAPSHOT</c>, .NET's <c>-dev</c> and a published <c>-dev.1</c>), the version otherwise.
-    /// A development pre-release is published by hand, without the images a tagged release gets.</summary>
+    /// A development pre-release is published by hand, without the images a tagged release gets; the
+    /// rolling pre-release built from master (&lt;c&gt;0.0.0-latest.N&lt;/c&gt;, latest-release.yml) uses
+    /// &lt;c&gt;edge&lt;/c&gt; too, which master publishes.</summary>
     internal static string ImageTag(string libraryVersion) =>
         libraryVersion.EndsWith("-SNAPSHOT", StringComparison.Ordinal)
         || libraryVersion.EndsWith("-dev", StringComparison.Ordinal)
         || libraryVersion.Contains("-dev.", StringComparison.Ordinal)
+        || libraryVersion.Contains("-latest.", StringComparison.Ordinal)
             ? "edge"
             : libraryVersion;
 }
