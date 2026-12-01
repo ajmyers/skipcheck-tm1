@@ -82,6 +82,8 @@ public final class WriteProbe {
 
 	private final Map<String, ? extends Map<String, String>> undeclared;
 
+	private final Map<String, ? extends Map<String, ProbeReport.Navigation>> navigations;
+
 	private final JsonNode cases;
 
 	private final String prefix;
@@ -121,9 +123,28 @@ public final class WriteProbe {
 	 */
 	public WriteProbe(ProbeClient client, CsdlDocument metadata, Map<String, ? extends Map<String, String>> undeclared,
 			JsonNode cases, String prefix, Consumer<String> log) {
+		this(client, metadata, undeclared, Map.of(), cases, prefix, log);
+	}
+
+	/**
+	 * A write probe that also writes the undeclared navigations the name probe followed.
+	 * @param client the server's client
+	 * @param metadata the server's {@code $metadata}
+	 * @param undeclared the undeclared properties the name probe found, by type, with the
+	 * kind of value each holds
+	 * @param navigations where the undeclared navigations among them lead, by type: each
+	 * is probed with the declared ones
+	 * @param cases the cases ({@link #bundledCases()})
+	 * @param prefix the fixtures' prefix
+	 * @param log where progress goes
+	 */
+	public WriteProbe(ProbeClient client, CsdlDocument metadata, Map<String, ? extends Map<String, String>> undeclared,
+			Map<String, ? extends Map<String, ProbeReport.Navigation>> navigations, JsonNode cases, String prefix,
+			Consumer<String> log) {
 		this.client = client;
 		this.metadata = metadata;
 		this.undeclared = undeclared;
+		this.navigations = navigations;
 		this.cases = cases;
 		this.prefix = prefix;
 		this.log = log;
@@ -1240,21 +1261,29 @@ public final class WriteProbe {
 	 * compared with what the object held without it: {@code applied}, {@code appends},
 	 * {@code replaces}, {@code ignored}, {@code transformed}, {@code mixed},
 	 * {@code rejected}, {@code unread} (TM1 took it but won't list the navigation), or
-	 * {@code untested} (nothing to bind or nest).
+	 * {@code untested} (nothing to bind or nest). The undeclared navigations the name
+	 * probe followed are probed with the declared ones.
 	 */
 	private ObjectNode probeNavigations(String type, Shape shape, JsonNode c) {
-		List<CsdlNavigationProperty> navigations = new ArrayList<>();
-		for (CsdlStructuredType level : metadata.typeHierarchy(qualified(type))) {
-			navigations.addAll(level.navigationProperties());
+		record Nav(String name, String target, boolean many) {
 		}
-		navigations.sort(Comparator.comparing(CsdlNavigationProperty::name));
+		Map<String, Nav> byName = new TreeMap<>();
+		for (CsdlStructuredType level : metadata.typeHierarchy(qualified(type))) {
+			for (CsdlNavigationProperty n : level.navigationProperties()) {
+				byName.put(n.name(), new Nav(n.name(), simple(n.type().name()), n.type().collection()));
+			}
+		}
+		Map<String, ProbeReport.Navigation> followed = navigations.get(type);
+		if (followed != null) {
+			followed.forEach((name, n) -> byName.putIfAbsent(name, new Nav(name, n.type(), n.collection())));
+		}
 		ObjectNode out = NODES.objectNode();
 		JsonNode skipNavs = c.path("skipNavigations");
 		String schemaVersion = metadata.schemaVersion().orElse("");
-		for (CsdlNavigationProperty navigation : navigations) {
+		for (Nav navigation : byName.values()) {
 			String nav = navigation.name();
-			String target = simple(navigation.type().name());
-			boolean many = navigation.type().collection();
+			String target = navigation.target();
+			boolean many = navigation.many();
 			ObjectNode n = out.putObject(nav);
 			ObjectNode post = n.putObject("post");
 			ObjectNode patch = n.putObject("patch");

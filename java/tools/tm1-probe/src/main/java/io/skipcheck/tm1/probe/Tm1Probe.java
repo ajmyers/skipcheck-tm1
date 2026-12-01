@@ -25,6 +25,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 
@@ -45,7 +47,8 @@ import tools.jackson.databind.JsonNode;
  * <li>A path per entity type ({@link ProbePaths}), on each server.</li>
  * <li>Every candidate in a {@code $select} at each path ({@link PropertyNameOracle}), the
  * servers sharing the types. What TM1 accepts that the type doesn't declare is
- * undeclared, and is read from an entity for the kind of value it holds.</li>
+ * undeclared, and is read from an entity for the kind of value it holds. One that's a
+ * navigation is followed, for the entity type it leads to.</li>
  * <li>The writes ({@link WriteProbe}), on the first server, with the undeclared
  * properties selected too.</li>
  * </ol>
@@ -146,17 +149,18 @@ public final class Tm1Probe {
 		NavigableMap<String, NavigableSet<String>> refused = new ConcurrentSkipListMap<>();
 		NavigableSet<String> unverifiable = new ConcurrentSkipListSet<>();
 		NavigableSet<String> unreached = new ConcurrentSkipListSet<>();
+		NavigableMap<String, NavigableMap<String, ProbeReport.Navigation>> navigations = new ConcurrentSkipListMap<>();
 		WriteProbe.Result writes;
 		List<Map<String, String>> seeds = onEachServer(ProbeFixtures::create);
 		Throwable failure = null;
 		try {
 			onEachServer(client -> {
 				int share = servers.indexOf(client);
-				probe(share, seeds.get(share), candidates, undeclared, refused, unverifiable, unreached);
+				probe(share, seeds.get(share), candidates, undeclared, navigations, refused, unverifiable, unreached);
 				return Boolean.TRUE;
 			});
 			// After the names: the writes select the undeclared properties too
-			writes = new WriteProbe(servers.get(0), metadata, undeclared, WriteProbe.bundledCases(),
+			writes = new WriteProbe(servers.get(0), metadata, undeclared, navigations, WriteProbe.bundledCases(),
 					ProbeFixtures.PREFIX, log)
 				.run();
 		}
@@ -188,7 +192,7 @@ public final class Tm1Probe {
 			}
 		}
 		return new ProbeReport(productVersion, schemaVersion, sha256(binary), candidates.size(), undeclared, refused,
-				unverifiable, unreached, writes.writes(), writes.collections());
+				unverifiable, unreached, writes.writes(), writes.collections(), navigations);
 	}
 
 	/**
@@ -203,8 +207,8 @@ public final class Tm1Probe {
 		ProbeClient first = servers.get(0);
 		ProbeFixtures.create(first);
 		try {
-			return earlier.withWrites(new WriteProbe(first, metadata, earlier.undeclared(), WriteProbe.bundledCases(),
-					ProbeFixtures.PREFIX, log)
+			return earlier.withWrites(new WriteProbe(first, metadata, earlier.undeclared(), earlier.targets(),
+					WriteProbe.bundledCases(), ProbeFixtures.PREFIX, log)
 				.run());
 		}
 		finally {
@@ -266,8 +270,9 @@ public final class Tm1Probe {
 	 * {@code share} modulo the servers.
 	 */
 	private void probe(int share, Map<String, String> seeds, Set<String> candidates,
-			Map<String, NavigableMap<String, String>> undeclared, Map<String, NavigableSet<String>> refused,
-			Set<String> unverifiable, Set<String> unreached) {
+			Map<String, NavigableMap<String, String>> undeclared,
+			Map<String, NavigableMap<String, ProbeReport.Navigation>> navigations,
+			Map<String, NavigableSet<String>> refused, Set<String> unverifiable, Set<String> unreached) {
 		ProbeClient client = servers.get(share);
 		PropertyNameOracle oracle = new PropertyNameOracle(client, parallelism, batchSize);
 		NavigableMap<String, ProbePaths.Reach> reach = new ProbePaths(metadata, client, oracle, ProbeFixtures.PREFIX)
@@ -294,7 +299,14 @@ public final class Tm1Probe {
 			NavigableSet<String> missing = new TreeSet<>(declared);
 			missing.removeAll(accepted);
 			if (!extra.isEmpty()) {
-				undeclared.put(type, kinds(client, where.entity(), extra));
+				NavigableMap<String, String> kinds = kinds(client, where.entity(), extra);
+				NavigableMap<String, ProbeReport.Navigation> targets = targets(client, metadata, where.entity(), kinds,
+						log);
+				targets.keySet().forEach(n -> kinds.put(n, "navigation"));
+				undeclared.put(type, kinds);
+				if (!targets.isEmpty()) {
+					navigations.put(type, targets);
+				}
 			}
 			if (!missing.isEmpty()) {
 				refused.put(type, missing);
@@ -327,6 +339,115 @@ public final class Tm1Probe {
 			}
 		}
 		return kinds;
+	}
+
+	/** A name no type has, to make TM1 name the type a path leads to. */
+	static final String NO_SUCH_PROPERTY = "SkipcheckProbeNoSuchProperty";
+
+	private static final Pattern NOT_A_PROPERTY_OF = Pattern
+		.compile("\"" + NO_SUCH_PROPERTY + "\" is not a valid property of type \"([^\"]+)\"");
+
+	/**
+	 * Where each undeclared navigation leads, and each unread property that turns out to
+	 * be one (TM1 sends no navigation link for some, such as
+	 * {@code Hierarchy/ViewPrivateSubsets}), read by following it from an entity. One it
+	 * can't follow is logged and left out: its kind stays as read.
+	 * @throws IllegalStateException if TM1 answers with a server error, or refuses the
+	 * probe's session
+	 */
+	static NavigableMap<String, ProbeReport.Navigation> targets(ProbeClient client, CsdlDocument metadata,
+			@Nullable String entity, Map<String, String> kinds, Consumer<String> log) {
+		NavigableMap<String, ProbeReport.Navigation> targets = new TreeMap<>();
+		if (entity == null) {
+			return targets;
+		}
+		kinds.forEach((name, kind) -> {
+			if (kind.equals("navigation") || kind.equals("unread")) {
+				ProbeReport.Navigation target = follow(client, metadata, entity, name, kind.equals("navigation"), log);
+				if (target != null) {
+					targets.put(name, target);
+				}
+			}
+		});
+		return targets;
+	}
+
+	/**
+	 * Where a property of an entity leads, if it's a navigation: the type TM1 names when
+	 * a {@code $select} at its path names a property no type has (so it's found even
+	 * where the navigation holds nothing), an entity type in {@code $metadata}; then
+	 * whether reading its first member gives a collection, and whether a {@code $expand}
+	 * of it gives its value. Null for a structural property (TM1 names an {@code Edm} or
+	 * complex type, or answers 200), or a path TM1 can't resolve (TM1 12 accepts
+	 * {@code User/PrivateSubsets} in a {@code $select}, and answers 404 at its path).
+	 * Each null is logged where it's a navigation by its link, or TM1 named a type.
+	 * @throws IllegalStateException if TM1 answers with a server error, or refuses the
+	 * probe's session
+	 */
+	static ProbeReport.@Nullable Navigation follow(ProbeClient client, CsdlDocument metadata, String entity,
+			String name, boolean linked, Consumer<String> log) {
+		String at = entity + "/" + name;
+		String typedAt = PropertyNameOracle.select(at, NO_SUCH_PROPERTY);
+		ProbeClient.Answer typed = reachable(client.get(typedAt), typedAt);
+		JsonNode message = typed.body() == null ? null : typed.body().path("error").get("message");
+		Matcher named = message == null ? null : NOT_A_PROPERTY_OF.matcher(message.asString());
+		if (typed.ok() || named == null || !named.find()) {
+			if (linked) {
+				log.accept(at + ": a navigation, not followed: TM1 named no type for it (" + typed.status()
+						+ (message == null ? "" : ", " + message.asString()) + ")");
+			}
+			return null;
+		}
+		String qualified = named.group(1);
+		String simple = qualified.substring(qualified.lastIndexOf('.') + 1);
+		CsdlEntityType target = metadata.structuredTypes()
+			.filter(t -> t instanceof CsdlEntityType && t.name().equals(simple))
+			.map(CsdlEntityType.class::cast)
+			.findFirst()
+			.orElse(null);
+		if (target == null) {
+			if (linked) {
+				log.accept(at + ": a navigation, not followed: TM1 named " + qualified
+						+ ", which isn't an entity type in $metadata");
+			}
+			return null;
+		}
+		String key = target.key().isEmpty() ? null : target.key().get(0);
+		// The first member at most, where it's a collection: TM1 11 takes $top on a
+		// single-valued navigation too
+		String readAt = PropertyNameOracle.select(at, key == null ? "*" : key) + "&$top=1";
+		ProbeClient.Answer read = reachable(client.get(readAt), readAt);
+		boolean collection;
+		if (read.status() == 204) {
+			// A single-valued navigation that holds nothing
+			collection = false;
+		}
+		else if (read.ok() && read.body() != null) {
+			JsonNode body = read.body();
+			collection = body.path("value").isArray() && !body.path("@odata.context").asString("").endsWith("/$entity");
+		}
+		else {
+			log.accept(at + ": TM1 named " + qualified + " for it, but reading it answered " + read.status()
+					+ ": not followed");
+			return null;
+		}
+		String expandAt = PropertyNameOracle.select(entity, name) + "&$expand=" + name
+				+ (key == null ? "" : "($select=" + key + ")");
+		ProbeClient.Answer expanded = reachable(client.get(expandAt), expandAt);
+		boolean expands = expanded.ok() && expanded.body() != null && expanded.body().has(name);
+		return new ProbeReport.Navigation(simple, collection, expands);
+	}
+
+	/**
+	 * The answer, unless it says nothing about the path: a server error, or a refusal of
+	 * the probe's session, which would otherwise read as "not a navigation".
+	 */
+	private static ProbeClient.Answer reachable(ProbeClient.Answer answer, String path) {
+		int status = answer.status();
+		if (status == 0 || status == 401 || status == 403 || status == 429 || status >= 500) {
+			throw new IllegalStateException("Unexpected status " + status + " following " + path);
+		}
+		return answer;
 	}
 
 	static String kind(JsonNode value) {

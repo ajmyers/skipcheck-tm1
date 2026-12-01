@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -23,6 +24,62 @@ class ProbeReportTest {
 						"Process", new TreeMap<>(Map.of("UIData", "string")))),
 				new TreeMap<>(), new TreeSet<>(Set.of("View", "Annotation")), new TreeSet<>(Set.of("GitPlan")),
 				new TreeMap<>(), new TreeMap<>());
+	}
+
+	private static ProbeReport withNavigations() {
+		return new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3,
+				new TreeMap<>(Map.of("Cube",
+						new TreeMap<>(Map.of("MeasuresDimension", "navigation", "Hidden", "navigation")))),
+				new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), new TreeMap<>(), new TreeMap<>(),
+				new TreeMap<>(Map.of("Cube", new TreeMap<>(
+						Map.of("MeasuresDimension", new ProbeReport.Navigation("Dimension", false, true))))));
+	}
+
+	@Test
+	void writesWhereAFollowedNavigationLeadsBesideItsKind() {
+		String json = withNavigations().toJson();
+		JsonNode cube = ProbeClient.JSON.readTree(json).path("undeclared").path("Cube");
+		JsonNode measures = cube.path("MeasuresDimension");
+		assertThat(measures.path("json").asString()).isEqualTo("navigation");
+		assertThat(measures.path("type").asString()).isEqualTo("Dimension");
+		assertThat(measures.path("collection").asBoolean(true)).isFalse();
+		assertThat(measures.path("expand").asBoolean()).isTrue();
+		// One the probe couldn't follow keeps its kind alone
+		assertThat(cube.path("Hidden").propertyNames()).containsExactly("json");
+		ProbeReport read = ProbeReport.fromJson(json);
+		assertThat(read.targets()).isEqualTo(withNavigations().targets());
+		assertThat(read.toJson()).isEqualTo(json);
+		assertThat(read.withWrites(new WriteProbe.Result(new TreeMap<>(), new TreeMap<>())).targets())
+			.isEqualTo(withNavigations().targets());
+	}
+
+	@Test
+	void refusesToProbeTheWritesAloneOnAVersion2Report() {
+		// It has no navigation targets: writing it as version 3 would claim they were
+		// looked for
+		String v2 = report().toJson()
+			.replace("\"probeVersion\" : " + ProbeReport.PROBE_VERSION, "\"probeVersion\" : 2");
+		assertThat(v2).contains("\"probeVersion\" : 2");
+		assertThatThrownBy(() -> ProbeReport.fromJson(v2)).isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("TM1_PROBE_ONLY=known");
+		// Its names are still read, for the next probe
+		assertThat(Tm1Probe.earlierNames(List.of(v2))).containsExactly("Alias", "ExpandAbove", "UIData");
+	}
+
+	@Test
+	void refusesATargetThatIsntAnUndeclaredNavigation() {
+		NavigableMap<String, NavigableMap<String, ProbeReport.Navigation>> stray = new TreeMap<>(Map.of("Subset",
+				new TreeMap<>(Map.of("Alias", new ProbeReport.Navigation("Dimension", false, false)))));
+		assertThatThrownBy(() -> new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3, report().undeclared(),
+				new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), new TreeMap<>(), new TreeMap<>(), stray))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("Subset/Alias");
+		NavigableMap<String, NavigableMap<String, ProbeReport.Navigation>> unknownType = new TreeMap<>(Map.of("Cube",
+				new TreeMap<>(Map.of("MeasuresDimension", new ProbeReport.Navigation("Dimension", false, true)))));
+		assertThatThrownBy(() -> new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3, report().undeclared(),
+				new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), new TreeMap<>(), new TreeMap<>(), unknownType))
+			.isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("Cube/MeasuresDimension");
 	}
 
 	@Test
