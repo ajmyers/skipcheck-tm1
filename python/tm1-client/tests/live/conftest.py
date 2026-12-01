@@ -21,14 +21,17 @@ fails, rather than skipping. They make objects named ``tm1py_test_…`` and dele
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import os
 import uuid
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from skipcheck_tm1 import Tm1Client, Tm1Dialect, Tm1Session, Tm1Version
+from skipcheck_tm1 import Tm1Client, Tm1Dialect, Tm1Error, Tm1Session, Tm1SessionPool, Tm1Version
 
 if TYPE_CHECKING:
     from .raw_tm1 import RawTm1
@@ -236,3 +239,77 @@ def world(tm1: Tm1Client, name: str) -> Iterator[str]:
         ),
     ) as d:
         yield d
+
+
+@dataclass
+class LiveRuntime:
+    """Sync or async flavor for live runtime tests, mirroring ``tests/runtime/conftest.py``."""
+
+    flavor: str
+    loop: asyncio.AbstractEventLoop | None = None
+
+    @property
+    def Session(self) -> Any:  # noqa: N802
+        from skipcheck_tm1.aio import AsyncTm1Session
+
+        return Tm1Session if self.flavor == "sync" else AsyncTm1Session
+
+    @property
+    def Client(self) -> Any:  # noqa: N802
+        from skipcheck_tm1.aio import AsyncTm1Client
+
+        return Tm1Client if self.flavor == "sync" else AsyncTm1Client
+
+    @property
+    def Pool(self) -> Any:  # noqa: N802
+        from skipcheck_tm1.aio import AsyncTm1SessionPool
+
+        return Tm1SessionPool if self.flavor == "sync" else AsyncTm1SessionPool
+
+    def run(self, value: Any) -> Any:
+        if self.flavor == "sync" or not inspect.isawaitable(value):
+            return value
+        assert self.loop is not None
+        return self.loop.run_until_complete(value)
+
+    def stream_list(self, stream: Any) -> list[Any]:
+        if self.flavor == "sync":
+            return list(stream)
+
+        async def collect() -> list[Any]:
+            return [item async for item in stream]
+
+        return self.run(collect())
+
+    def session(self, **settings: Any) -> Any:
+        builder = _builder(self.Session.builder())
+        for setting, value in settings.items():
+            builder = getattr(builder, setting)(value)
+        return builder.build()
+
+    def client(self, **settings: Any) -> Any:
+        builder = _builder(self.Client.builder())
+        for setting, value in settings.items():
+            builder = getattr(builder, setting)(value)
+        return builder.build()
+
+    def close(self, obj: Any) -> None:
+        self.run(obj.close())
+
+    def close_quietly(self, obj: Any) -> None:
+        try:
+            self.run(obj.close())
+        except Tm1Error:
+            pass
+
+
+@pytest.fixture(params=["sync", "async"])
+def live(request: pytest.FixtureRequest) -> Iterator[LiveRuntime]:
+    if request.param == "sync":
+        yield LiveRuntime("sync")
+        return
+    loop = asyncio.new_event_loop()
+    try:
+        yield LiveRuntime("async", loop)
+    finally:
+        loop.close()

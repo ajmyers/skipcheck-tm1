@@ -2,7 +2,7 @@
 
 """Logging on to a TM1 v12 engine through its application (service-to-service) and through OAuth 2.0
 bearer tokens from Keycloak, including real error classification and refusal caching. A port of the
-Java client's Tm1EngineAuthTm1Test."""
+Java client's Tm1EngineAuthTm1Test. Runs against both the sync and asyncio clients."""
 
 from __future__ import annotations
 
@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 
-from skipcheck_tm1 import Tm1AuthenticationError, Tm1Client, Tm1Dialect, Tm1Error, Tm1ErrorKind, Tm1ForbiddenError, auth
+from skipcheck_tm1 import Tm1AuthenticationError, Tm1Dialect, Tm1ErrorKind, Tm1ForbiddenError, auth
+
+from .conftest import LiveRuntime
 
 testcontainers = pytest.importorskip("skipcheck_tm1_testcontainers", reason="tm1-testcontainers starts Keycloak and the TM1 v12 engine")
 
@@ -41,9 +43,9 @@ class Stack:
     def database(self) -> Any:
         return self.engine.database(testcontainers.Tm1EngineContainer.DEFAULT_DATABASE)
 
-    def client(self, authenticator: Any) -> Tm1Client:
+    def client(self, live: LiveRuntime, authenticator: Any) -> Any:
         db = self.database
-        return Tm1Client.builder().base_url(db.rest_url).dialect(Tm1Dialect.v12(db.instance, db.name)).authenticator(authenticator).build()
+        return live.Client.builder().base_url(db.rest_url).dialect(Tm1Dialect.v12(db.instance, db.name)).authenticator(authenticator).build()
 
     def master_realm_token(self) -> str:
         """A real JWT signed by Keycloak's master realm, not the realm TM1 trusts."""
@@ -69,80 +71,82 @@ def stack() -> Iterator[Stack]:
         made.stop()
 
 
-def close_quietly(client: Tm1Client) -> None:
-    try:
-        client.close()
-    except Tm1Error:
-        pass
-
-
-def test_logs_on_through_application_credentials(stack: Stack) -> None:
+def test_logs_on_through_application_credentials(live: LiveRuntime, stack: Stack) -> None:
     login = stack.database.login("analyst")
-    with stack.client(auth.application(login.client_id, login.client_secret, login.user)) as analyst:
-        user = analyst.users.active_user(expand="Groups")
+    analyst = stack.client(live, auth.application(login.client_id, login.client_secret, login.user))
+    try:
+        user = live.run(analyst.users.active_user(expand="Groups"))
         assert (user.name or "").lower() == "analyst"
         assert "Analysts" in [g.name for g in (user.groups or [])]
+    finally:
+        live.close(analyst)
 
 
-def test_refuses_wrong_application_secret_and_unknown_user(stack: Stack) -> None:
+def test_refuses_wrong_application_secret_and_unknown_user(live: LiveRuntime, stack: Stack) -> None:
     login = stack.database.login("analyst")
-    wrong_secret = stack.client(auth.application(login.client_id, "wrong-secret", login.user))
+    wrong_secret = stack.client(live, auth.application(login.client_id, "wrong-secret", login.user))
     try:
         with pytest.raises(Tm1AuthenticationError) as exc:
-            wrong_secret.users.active_user()
+            live.run(wrong_secret.users.active_user())
         assert exc.value.kind is Tm1ErrorKind.CREDENTIAL_REJECTED
         assert exc.value.error is not None and exc.value.error.code == "invalid_client"
         with pytest.raises(Tm1AuthenticationError):
-            wrong_secret.users.active_user()
+            live.run(wrong_secret.users.active_user())
     finally:
-        close_quietly(wrong_secret)
+        live.close_quietly(wrong_secret)
 
     # The gateway creates a session for the unknown user; the database refuses it (403)
-    unknown_user = stack.client(auth.application(login.client_id, login.client_secret, "nobody_here"))
+    unknown_user = stack.client(live, auth.application(login.client_id, login.client_secret, "nobody_here"))
     try:
         with pytest.raises(Tm1ForbiddenError) as forbidden:
-            unknown_user.users.active_user()
+            live.run(unknown_user.users.active_user())
         assert forbidden.value.kind is Tm1ErrorKind.FORBIDDEN
     finally:
-        close_quietly(unknown_user)
+        live.close_quietly(unknown_user)
 
 
-def test_logs_on_with_a_bearer_token(stack: Stack) -> None:
+def test_logs_on_with_a_bearer_token(live: LiveRuntime, stack: Stack) -> None:
     oauth2 = stack.database.oauth2_login("analyst")
-    with stack.client(auth.bearer(oauth2.token)) as supplied:
-        user = supplied.users.active_user(expand="Groups")
+    supplied = stack.client(live, auth.bearer(oauth2.token))
+    try:
+        user = live.run(supplied.users.active_user(expand="Groups"))
         assert (user.name or "").lower() == "analyst"
         assert "Analysts" in [g.name for g in (user.groups or [])]
+    finally:
+        live.close(supplied)
 
-    with stack.client(auth.bearer(oauth2.token())) as fixed:
-        assert (fixed.users.active_user().name or "").lower() == "analyst"
+    fixed = stack.client(live, auth.bearer(oauth2.token()))
+    try:
+        assert (live.run(fixed.users.active_user()).name or "").lower() == "analyst"
+    finally:
+        live.close(fixed)
 
 
-def test_refuses_invalid_and_wrong_realm_bearer_tokens_once_without_retrying(stack: Stack) -> None:
+def test_refuses_invalid_and_wrong_realm_bearer_tokens_once_without_retrying(live: LiveRuntime, stack: Stack) -> None:
     asked = [0]
 
     def wrong_realm_token() -> str:
         asked[0] += 1
         return stack.master_realm_token()
 
-    wrong_realm = stack.client(auth.bearer(wrong_realm_token))
+    wrong_realm = stack.client(live, auth.bearer(wrong_realm_token))
     try:
         with pytest.raises(Tm1AuthenticationError) as exc:
-            wrong_realm.users.active_user()
+            live.run(wrong_realm.users.active_user())
         assert exc.value.kind is Tm1ErrorKind.CREDENTIAL_REJECTED
         with pytest.raises(Tm1AuthenticationError):
-            wrong_realm.users.active_user()
+            live.run(wrong_realm.users.active_user())
         assert asked[0] == 1, "supplier asked once: a refusal isn't retried at once"
     finally:
-        close_quietly(wrong_realm)
+        live.close_quietly(wrong_realm)
 
-    malformed = stack.client(auth.bearer("not.a.token"))
+    malformed = stack.client(live, auth.bearer("not.a.token"))
     try:
         with pytest.raises(Tm1AuthenticationError) as bad:
-            malformed.users.active_user()
+            live.run(malformed.users.active_user())
         assert bad.value.kind is Tm1ErrorKind.CREDENTIAL_REJECTED
     finally:
-        close_quietly(malformed)
+        live.close_quietly(malformed)
 
 
 def kill_session(stack: Stack, session_id: int) -> int:
@@ -159,18 +163,21 @@ def kill_session(stack: Stack, session_id: int) -> int:
         return int(resp.status)
 
 
-def test_relogs_in_with_application_credentials_after_session_is_killed(stack: Stack) -> None:
+def test_relogs_in_with_application_credentials_after_session_is_killed(live: LiveRuntime, stack: Stack) -> None:
     login = stack.database.login("analyst")
-    with stack.client(auth.application(login.client_id, login.client_secret, login.user)) as analyst:
-        first = analyst.session.session_id()
+    analyst = stack.client(live, auth.application(login.client_id, login.client_secret, login.user))
+    try:
+        first = live.run(analyst.session.session_id())
         assert kill_session(stack, first) == 204
 
-        user = analyst.users.active_user()
+        user = live.run(analyst.users.active_user())
         assert (user.name or "").lower() == "analyst"
-        assert analyst.session.session_id() != first
+        assert live.run(analyst.session.session_id()) != first
+    finally:
+        live.close(analyst)
 
 
-def test_relogs_in_with_a_fresh_bearer_token_after_session_is_killed(stack: Stack) -> None:
+def test_relogs_in_with_a_fresh_bearer_token_after_session_is_killed(live: LiveRuntime, stack: Stack) -> None:
     oauth2 = stack.database.oauth2_login("analyst")
     issued = [0]
 
@@ -178,12 +185,15 @@ def test_relogs_in_with_a_fresh_bearer_token_after_session_is_killed(stack: Stac
         issued[0] += 1
         return str(oauth2.token())
 
-    with stack.client(auth.bearer(fresh_token)) as analyst:
-        first = analyst.session.session_id()
+    analyst = stack.client(live, auth.bearer(fresh_token))
+    try:
+        first = live.run(analyst.session.session_id())
         assert issued[0] == 1
         assert kill_session(stack, first) == 204
 
-        user = analyst.users.active_user()
+        user = live.run(analyst.users.active_user())
         assert (user.name or "").lower() == "analyst"
         assert issued[0] == 2, "a fresh bearer token is requested on relogin"
-        assert analyst.session.session_id() != first
+        assert live.run(analyst.session.session_id()) != first
+    finally:
+        live.close(analyst)
