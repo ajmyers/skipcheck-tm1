@@ -2,7 +2,7 @@
 	"specVersion": 1,
 	"name": "content-v12",
 	"tm1From": "12.0",
-	"description": "TM1 v12 contents tree: Name-keyed entries in Applications (folder, document reference, link, move) and direct documents in Files.",
+	"description": "TM1 v12 contents tree: Name-keyed entries in Applications (folder, document reference, a second reference to its content, link, move) and direct documents in Files.",
 	"names": [
 		"app",
 		"other",
@@ -143,6 +143,53 @@
 				"fields": {
 					"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
 					"Name": "${doc}.txt"
+				}
+			}
+		},
+		{
+			"service": "contents",
+			"method": "create",
+			"params": [
+				"folder",
+				"scope",
+				"entry"
+			],
+			"args": [
+				{
+					"$type": "ContentPath",
+					"factory": "child",
+					"args": [
+						{
+							"$type": "ContentPath",
+							"factory": "applications",
+							"args": []
+						},
+						"${app}",
+						{
+							"$enum": "ContentScope",
+							"name": "PUBLIC",
+							"json": "PUBLIC"
+						}
+					]
+				},
+				{
+					"$enum": "ContentScope",
+					"name": "PUBLIC",
+					"json": "PUBLIC"
+				},
+				{
+					"$patch": "DocumentReferenceCreate",
+					"json": {
+						"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
+						"Name": "${doc}-ref",
+						"Document@odata.bind": "Contents('Applications')/Contents('${app}')/Contents('${doc}.txt')/ibm.tm1.api.v1.DocumentReference/Document"
+					}
+				}
+			],
+			"expect": {
+				"fields": {
+					"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
+					"Name": "${doc}-ref"
 				}
 			}
 		},

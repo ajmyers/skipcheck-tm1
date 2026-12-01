@@ -1,7 +1,7 @@
 {
 	"specVersion" : 1,
 	"name" : "writes",
-	"description" : "What the probe found TM1 applies, written through every client's create and patch types: each property a create or a patch applies, by tm1-probe-<schema>.json, that no other scenario writes, read back after its create and after its patch. ProbedWritesCoverageTest holds the scenarios to the probe. It also writes, through each client's builders, what LiveBuildersCoverageTest holds every builder and setter to that no other scenario writes: a dimension's default hierarchy, a hierarchy's subsets, an element's parents and components, a cube's views with bound axis and title subsets, a process's code and variables, a chore's tasks, a user's new group, and an application folder with contents and a reference to each kind of object.",
+	"description" : "What the probe found TM1 applies, written through every client's create and patch types: each property a create or a patch applies, by tm1-probe-<schema>.json, that no other scenario writes, read back after its create and after its patch. ProbedWritesCoverageTest holds the scenarios to the probe. It also writes, through each client's builders, what LiveBuildersCoverageTest holds every builder and setter to that no other scenario writes: a dimension's default hierarchy, a hierarchy's subsets, an element's parents, components and edges, a cube's views with bound axis and title subsets, a process's code and variables, a chore's tasks, a user's new group, and an application folder with contents and a reference to each kind of object.",
 	"names" : [ "dim", "month", "third", "cube", "native", "process", "chore", "sandbox", "subset", "user", "level", "fourth", "views", "coded", "member", "group", "app", "bound", "ascii", "viewed" ],
 	"steps" : [
 		{
@@ -321,6 +321,13 @@
 			"params" : [ "dimension", "hierarchy", "element" ],
 			"args" : [ "${dim}", "${dim}", { "$patch" : "ElementCreate", "json" : { "Name" : "D", "Type" : "Numeric", "Parents" : [ { "Name" : "Up", "Type" : "Consolidated" } ] } } ],
 			"expect" : { "fields" : { "Name" : "D" } }
+		},
+		{
+			"service" : "elements",
+			"method" : "create",
+			"params" : [ "dimension", "hierarchy", "element" ],
+			"args" : [ "${dim}", "${dim}", { "$patch" : "ElementCreate", "json" : { "Name" : "Hub", "Type" : "Consolidated", "Edges" : [ { "ParentName" : "Hub", "ComponentName" : "B", "Weight" : 1.0 } ] } } ],
+			"expect" : { "fields" : { "Name" : "Hub" } }
 		},
 		{
 			"service" : "elements",

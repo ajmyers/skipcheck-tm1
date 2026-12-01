@@ -407,10 +407,20 @@
 			"type": "Entry",
 			"write": "create",
 			"read": {
-				"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
 				"Name": "notes.txt"
 			},
 			"error": "has no create"
+		},
+		{
+			"id": "a root's create starts from a document reference's read with its own, which a read can't bind the document of",
+			"type": "Entry",
+			"write": "create",
+			"read": {
+				"@odata.type": "#ibm.tm1.api.v1.DocumentReference",
+				"ID": "notes.blob",
+				"Name": "notes"
+			},
+			"error": "A DocumentReference create needs Document"
 		},
 		{
 			"id": "a UniqueName of four parts makes no path",
