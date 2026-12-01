@@ -300,6 +300,9 @@ public static class ConformanceLive
         return node["tm1Before"] is not { } before || version.CompareTo(Version.Tm1Version.Parse(before.GetValue<string>())) < 0;
     }
 
+    /// <summary>How long a settling step waits before it reads again, as the other clients.</summary>
+    public static readonly TimeSpan SettlePause = TimeSpan.FromMilliseconds(500);
+
     /// <summary>Runs the scenario; the steps whose expectation failed. Its <c>finally</c> steps always run.
     /// What a step saves joins <paramref name="names"/>, so the traffic written after it has TM1's made-up
     /// values as their placeholders too.</summary>
@@ -330,7 +333,23 @@ public static class ConformanceLive
                 }
                 traffic.Step = $"steps[{i}]";
                 var outcome = await Outcome(client, step, names, kept);
-                var why = Check(Substitute(step["expect"], names)!.AsObject(), outcome) ?? Save(step, outcome, names);
+                var why = Check(Substitute(step["expect"], names)!.AsObject(), outcome);
+                // A read TM1 answers late settles: it's read again until it meets its expectation, or the step's
+                // time is up
+                if (why is not null && step["settles"] is { } settles)
+                {
+                    // A monotonic clock: a change to the wall clock can't stretch or cut the step's time
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var time = TimeSpan.FromSeconds(settles.GetValue<double>());
+                    // Read every half second, none after the step's time
+                    while (why is not null && clock.Elapsed + SettlePause <= time)
+                    {
+                        await Task.Delay(SettlePause);
+                        outcome = await Outcome(client, step, names, kept);
+                        why = Check(Substitute(step["expect"], names)!.AsObject(), outcome);
+                    }
+                }
+                why ??= Save(step, outcome, names);
                 if (why is not null)
                 {
                     failures.Add($"step {i} {step["service"]}.{step["method"]}: {why}");

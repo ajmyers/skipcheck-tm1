@@ -206,6 +206,51 @@ public class ConformanceLiveRunnerTests
         Assert.Equal(["finally[0]", "finally[1]", "finally[2]"], traffic.Exchanges.TakeLast(3).Select(e => e["step"]!.GetValue<string>()));
     }
 
+    /// <summary>A scenario whose one step reads the static configuration, which TM1 answers stale first.</summary>
+    private static JsonObject Settling(double seconds) =>
+        JsonNode
+            .Parse(
+                "{\"specVersion\":1,\"name\":\"settling\",\"names\":[],\"steps\":[{\"service\":\"server\",\"method\":\"staticConfiguration\","
+                    + "\"params\":[\"query\"],\"args\":[{\"$query\":{}}],\"settles\":"
+                    + seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + ",\"repeats\":\"^GET StaticConfiguration\",\"expect\":{\"fields\":{\"ServerName\":\"tm1\"}}}]}"
+            )!
+            .AsObject();
+
+    /// <summary>A TM1 that answers the static configuration's first <paramref name="stale"/> reads with the old name.</summary>
+    private static FakeTm1 StaleFirst(int stale, int[] reads) =>
+        new()
+        {
+            Respond = _ =>
+            {
+                reads[0]++;
+                return new System.Collections.Generic.Dictionary<string, object?> { ["ServerName"] = reads[0] <= stale ? "old" : "tm1" };
+            },
+        };
+
+    [Fact]
+    public async Task ReadsAgainUntilAStepThatSettlesMeetsItsExpectation()
+    {
+        var scenario = Settling(5);
+        var reads = new int[1];
+        var fake = StaleFirst(2, reads);
+        var traffic = new ConformanceLive.Traffic(fake, FakeTm1.Base);
+        Assert.Empty(await ConformanceLive.Run(fake.Client(b => b.HttpHandler(traffic)), traffic, scenario, ConformanceLive.NamesFor(scenario)));
+        Assert.Equal(3, reads[0]);
+    }
+
+    [Fact]
+    public async Task FailsAStepThatDoesntSettleInItsTime()
+    {
+        var scenario = Settling(0.2);
+        var reads = new int[1];
+        var fake = StaleFirst(100, reads);
+        var traffic = new ConformanceLive.Traffic(fake, FakeTm1.Base);
+        var failures = await ConformanceLive.Run(fake.Client(b => b.HttpHandler(traffic)), traffic, scenario, ConformanceLive.NamesFor(scenario));
+        Assert.StartsWith("step 0 server.staticConfiguration", Assert.Single(failures));
+        Assert.Equal(1, reads[0]); // none after its time
+    }
+
     [Fact]
     public void AppliesWhatTheServerHasAndIs()
     {
