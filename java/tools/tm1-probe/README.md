@@ -72,7 +72,9 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
    needs an ODBC source). TM1 doesn't list a debug context, so the probe starts from it. The
    context holds its process locked until the probe deletes its breakpoints and continues it, once
    the names are probed: closing the session doesn't release it, and a later change of the process
-   waits until TM1 restarts. Where TM1 refuses one of these, it's logged and its types go unchecked.
+   waits until TM1 restarts. The contexts start only once every server's fixtures are made. One
+   that won't end is logged, the report is still written, and its process is left out of the
+   cleanup rather than waited on. `TM1_PROBE_ONLY=writes` starts none. Where TM1 refuses one of these, it's logged and its types go unchecked.
 3. **Paths.** From the entity sets and singletons, breadth first through the navigation properties
    `$metadata` declares, in name order, a path to each entity type. Through a collection it picks a
    fixture first, then any object but a control object.
@@ -198,7 +200,8 @@ messages or the values read, which can hold the names of objects the run made.
 - **Git plans.** `GitPlans` answers only once the server has a Git repository (`GitInit`). TM1
   takes a local bare repository (`file:///…`) as its remote, so no Git server is needed, but
   making one needs the server's file system, which the probe reaches only through REST, and a
-  `GitPullPlan` needs a branch pushed first.- **Names the binary doesn't hold** in a form the tokenizer reads, such as compressed or
+  `GitPullPlan` needs a branch pushed first.
+- **Names the binary doesn't hold** in a form the tokenizer reads, such as compressed or
   computed ones. Names an earlier probe found are tried again whatever the binary holds.
 
 ## Developing it
