@@ -19,6 +19,7 @@ from skipcheck_tm1_testcontainers import (
     Namespace,
     Network,
     RequiresTm1Engine,
+    Tm1AdminServerContainer,
     Tm1EngineContainer,
     Tm1EngineSource,
     Tm1Seed,
@@ -516,6 +517,23 @@ def test_a_tm1_server_left_on_the_engines_network_removes_it_when_it_stops() -> 
     server.stop()
     assert own.closed == 0
     cognos.stop()
+    assert own.closed == 1
+
+    # With an Admin Server of the server's on it too (with_admin_server after with_pass_through),
+    # whichever stops last
+    admin = Tm1AdminServerContainer(TM1)
+    server = Tm1ServerContainer(TM1)
+    engine = Tm1EngineContainer(SOURCE)
+    own = _Recording()
+    engine._own_network = own
+    engine.with_network(own).with_pass_through(server)
+    server.with_admin_server(admin)
+    assert admin.network is own
+    server._container, admin._container = _Removable(), _Removable()
+    engine.stop()
+    server.stop()
+    assert own.closed == 0
+    admin.stop()
     assert own.closed == 1
 
     # An engine started again on it keeps it, and removes it at its own stop
