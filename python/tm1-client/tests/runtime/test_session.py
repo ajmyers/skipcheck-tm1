@@ -505,15 +505,88 @@ def test_observes_the_relogin_with_its_reason(rt: Runtime, caplog: pytest.LogCap
 
 
 def test_shares_one_relogin_between_requests_that_saw_the_same_expiry(rt: Runtime) -> None:
-    rt.fake.on_login = each(
-        json_response(200, {"ID": 1}, "TM1SessionId=old; Path=/api/"),
-        lambda r: (time.sleep(0.05), json_response(200, {"ID": 2}, "TM1SessionId=new; Path=/api/"))[1],
-    )
-    rt.fake.respond = lambda r: json_response(401) if cookie(r) == "old" else {}
     session = rt.session()
-    rt.run(session.connect())
-    rt.gather(lambda: session.execute(SERVER), lambda: session.execute(SERVER))
+    if rt.flavor == "sync":
+        barrier = threading.Barrier(3)
+        relogin_arrived, relogin_release = threading.Event(), threading.Event()
+        anon = 0
+        anon_lock = threading.Lock()
+
+        def relogin(request: httpx2.Request) -> httpx2.Response:
+            relogin_arrived.set()
+            assert relogin_release.wait(10)
+            return json_response(200, {"ID": 2}, "TM1SessionId=new; Path=/api/")
+
+        def respond(request: httpx2.Request) -> httpx2.Response:
+            nonlocal anon
+            if cookie(request) == "old":
+                barrier.wait(10)
+                with anon_lock:
+                    anon += 1
+                    n = anon
+                return json_response(401, None, f"TM1SessionId=anon{n}; Path=/api/")
+            return json_response(200, {})
+
+        rt.fake.on_login = each(json_response(200, {"ID": 1}, "TM1SessionId=old; Path=/api/"), relogin)
+        rt.fake.respond = respond
+        rt.run(session.connect())
+
+        results: list[Any] = [None] * 3
+        errors: list[BaseException] = []
+
+        def run_one(slot: int) -> None:
+            try:
+                results[slot] = session.execute(SERVER)
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        threads = [threading.Thread(target=run_one, args=(i,), daemon=True) for i in range(3)]
+        for t in threads:
+            t.start()
+        assert relogin_arrived.wait(5)
+        relogin_release.set()
+        for t in threads:
+            t.join(5)
+            assert not t.is_alive()
+        assert not errors, errors
+    else:
+        arrived = 0
+        all_expired = asyncio.Event()
+        relogin_arrived, relogin_release = asyncio.Event(), asyncio.Event()
+
+        async def relogin_async() -> httpx2.Response:
+            relogin_arrived.set()
+            await relogin_release.wait()
+            return json_response(200, {"ID": 2}, "TM1SessionId=new; Path=/api/")
+
+        async def respond_async(request: httpx2.Request) -> httpx2.Response:
+            nonlocal arrived
+            if cookie(request) == "old":
+                arrived += 1
+                n = arrived
+                if arrived == 3:
+                    all_expired.set()
+                await all_expired.wait()
+                return json_response(401, None, f"TM1SessionId=anon{n}; Path=/api/")
+            return json_response(200, {})
+
+        rt.fake.on_login = each(json_response(200, {"ID": 1}, "TM1SessionId=old; Path=/api/"), lambda r: relogin_async())
+        rt.fake.respond = respond_async
+        rt.run(session.connect())
+
+        async def scenario() -> list[Any]:
+            tasks = [asyncio.create_task(session.execute(SERVER)) for _ in range(3)]
+            await asyncio.wait_for(relogin_arrived.wait(), 5)
+            relogin_release.set()
+            return list(await asyncio.wait_for(asyncio.gather(*tasks), 5))
+
+        results = rt.run(scenario())
+
+    assert results == [{}, {}, {}]
     assert len(rt.fake.login_requests) == 2
+    sent = requests_to(rt, "GET Server?$select=Name")
+    assert [cookie(r) for r in sent].count("old") == 3
+    assert [cookie(r) for r in sent].count("new") == 3
 
 
 def test_gives_up_if_the_replay_is_refused_too_without_logging_in_again(rt: Runtime) -> None:
@@ -562,9 +635,58 @@ def test_passes_an_authenticator_failure_through_without_sending_a_login(rt: Run
 
 def test_doesnt_log_in_again_once_closed(rt: Runtime) -> None:
     session = rt.session()
-    rt.run(session.connect())
-    rt.run(session.close())
-    rt.raises(Tm1SessionClosedError, lambda: session.execute(SERVER))
+    if rt.flavor == "sync":
+        arrived, release = threading.Event(), threading.Event()
+
+        def respond(request: httpx2.Request) -> httpx2.Response:
+            if target(request) == CLOSE:
+                return json_response(204)
+            arrived.set()
+            assert release.wait(10)
+            return json_response(401, None, "TM1SessionId=anon; Path=/api/")
+
+        rt.fake.respond = respond
+        rt.run(session.connect())
+
+        caught: list[BaseException] = []
+
+        def run_request() -> None:
+            try:
+                session.execute(SERVER)
+            except BaseException as e:  # noqa: BLE001
+                caught.append(e)
+
+        in_flight = threading.Thread(target=run_request, daemon=True)
+        in_flight.start()
+        assert arrived.wait(5)
+        rt.run(session.close())
+        release.set()
+        in_flight.join(5)
+        assert not in_flight.is_alive()
+        assert len(caught) == 1 and isinstance(caught[0], Tm1SessionClosedError)
+    else:
+        arrived_async, release_async = asyncio.Event(), asyncio.Event()
+
+        async def respond_async(request: httpx2.Request) -> httpx2.Response:
+            if target(request) == CLOSE:
+                return json_response(204)
+            arrived_async.set()
+            await release_async.wait()
+            return json_response(401, None, "TM1SessionId=anon; Path=/api/")
+
+        rt.fake.respond = respond_async
+        rt.run(session.connect())
+
+        async def scenario() -> None:
+            in_flight = asyncio.create_task(session.execute(SERVER))
+            await asyncio.wait_for(arrived_async.wait(), 5)
+            await asyncio.wait_for(session.close(), 5)
+            release_async.set()
+            with pytest.raises(Tm1SessionClosedError):
+                await asyncio.wait_for(in_flight, 5)
+
+        rt.run(scenario())
+
     assert len(rt.fake.login_requests) == 1
 
 
