@@ -1,7 +1,7 @@
 {
 	"specVersion" : 1,
 	"name" : "round-trips",
-	"description" : "Writes built from what was read: each object is read (and kept), its write type's builder(read) is changed by one setter ($fromRead) and sent through its service's update, then read back. So what builder(read) copies is sent to TM1 as a caller would send it, in every client: the reads select what builder(read) copies, and the change is to another property, so the copied values go out with it. The element's patch is sent as read, unchanged, and none of these write types binds a navigation. The server's static configuration isn't sent back here: TM1 rereads tm1s.cfg as it changes, and the settings scenario writes it.",
+	"description" : "Writes built from what was read: each object is read (and kept), its write type's builder(read) is changed by one setter ($fromRead) and sent through its service's update, then read back. So what builder(read) copies is sent to TM1 as a caller would send it, in every client: the reads select what builder(read) copies, and the change is to another property, so the copied values go out with it. The element's patch is sent as read, unchanged, and none of these write types binds a navigation. A chore task's patch is sent as the task was read when it was added, after a change to its parameter's value, so the value read is what it reads back: its parameters go out with their names, which TM1 matches them to the process's by and refuses a PATCH without (#360). The server's static configuration isn't sent back here: TM1 rereads tm1s.cfg as it changes, and the settings scenario writes it.",
 	"names" : [ "dim", "month", "cube", "mdx", "subset", "process", "chore", "user", "sandbox" ],
 	"steps" : [
 		{
@@ -206,6 +206,35 @@
 			"params" : [ "name", "query" ],
 			"args" : [ "${chore}", { "$query" : { "select" : [ "DSTSensitive", "Active" ] } } ],
 			"expect" : { "fields" : { "DSTSensitive" : true, "Active" : false } }
+		},
+		{
+			"service" : "chores",
+			"method" : "addTask",
+			"params" : [ "name", "task" ],
+			"args" : [ "${chore}", { "$patch" : "ChoreTaskCreate", "json" : { "Process@odata.bind" : "Processes('${process}')", "Parameters" : [ { "Name" : "pA", "Value" : "3" } ] } } ],
+			"expect" : { "fields" : { "Step" : 1, "Parameters" : [ { "Name" : "pA", "Value" : "3" } ] } },
+			"keep" : "task"
+		},
+		{
+			"service" : "chores",
+			"method" : "updateTask",
+			"params" : [ "name", "step", "patch" ],
+			"args" : [ "${chore}", 1, { "$patch" : "ChoreTaskPatch", "json" : { "Parameters" : [ { "Name" : "pA", "Value" : "4" } ] } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "chores",
+			"method" : "updateTask",
+			"params" : [ "name", "step", "patch" ],
+			"args" : [ "${chore}", 1, { "$fromRead" : "ChoreTaskPatch", "read" : "task", "json" : {  } } ],
+			"expect" : { "none" : true }
+		},
+		{
+			"service" : "chores",
+			"method" : "tasks",
+			"params" : [ "name", "query" ],
+			"args" : [ "${chore}", { "$query" : { "select" : [ "Step", "Parameters" ] } } ],
+			"expect" : { "items" : { "Step" : [ 0, 1 ], "Parameters" : [ [ { "Name" : "pA", "Value" : "2" } ], [ { "Name" : "pA", "Value" : "3" } ] ] } }
 		},
 		{
 			"service" : "users",
