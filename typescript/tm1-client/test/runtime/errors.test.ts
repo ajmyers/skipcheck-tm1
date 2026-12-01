@@ -155,6 +155,21 @@ describe("Tm1 errors", () => {
     expect(unsupported.mayHaveApplied()).toBe(false);
   });
 
+  it("classifies retryable and may-have-applied statuses", () => {
+    expect(api(429, "").isRetryable()).toBe(true);
+    expect(api(429, "").mayHaveApplied()).toBe(false);
+    for (const status of [502, 503, 504]) {
+      const e = api(status, "");
+      expect(e, `status ${status}`).toBeInstanceOf(Tm1ServerException);
+      expect(e.isRetryable(), `retryable ${status}`).toBe(true);
+      expect(e.mayHaveApplied(), `mayHaveApplied ${status}`).toBe(true);
+    }
+    expect(api(500, "").isRetryable()).toBe(false);
+    expect(api(500, "").mayHaveApplied()).toBe(true);
+    expect(api(501, "").isRetryable()).toBe(false);
+    expect(api(501, "").mayHaveApplied()).toBe(false);
+  });
+
   it("reads an error body whatever its form", () => {
     expect(ODataError.parse(new TextEncoder().encode(msg("Boom")))!.message).toBe("Boom");
     expect(ODataError.parse("Error: Bad Request\r\nPlain words.\r\n")!.message).toBe("Plain words.");

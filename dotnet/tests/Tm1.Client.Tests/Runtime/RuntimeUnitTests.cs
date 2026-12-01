@@ -172,6 +172,24 @@ public class Tm1ErrorsTest
         Assert.Equal("bad (GET x)", protocol.Message);
     }
 
+    [Fact]
+    public void ClassifiesRetryableAndMayHaveAppliedStatuses()
+    {
+        Assert.True(Api(429, "").IsRetryable());
+        Assert.False(Api(429, "").MayHaveApplied());
+        foreach (var status in new[] { 502, 503, 504 })
+        {
+            var error = Api(status, "");
+            Assert.IsType<Tm1ServerException>(error);
+            Assert.True(error.IsRetryable());
+            Assert.True(error.MayHaveApplied());
+        }
+        Assert.False(Api(500, "").IsRetryable());
+        Assert.True(Api(500, "").MayHaveApplied());
+        Assert.False(Api(501, "").IsRetryable());
+        Assert.False(Api(501, "").MayHaveApplied());
+    }
+
     private static Tm1ApiException Api(int status, string body) =>
         Tm1ApiException.Of(status, body.Length == 0 ? null : Error(body), "GET", "Cubes('NoSuchCube')", Tm1ErrorClassifier.Defaults());
 
