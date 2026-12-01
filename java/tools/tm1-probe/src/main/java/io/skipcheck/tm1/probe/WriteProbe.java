@@ -19,7 +19,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
@@ -219,6 +219,12 @@ public final class WriteProbe {
 
 		final JsonNode teardown;
 
+		/**
+		 * What every PATCH of the type carries, where TM1 refuses one without it (a
+		 * task's {@code Parameters}): the try's own property goes over it.
+		 */
+		final JsonNode patchWith;
+
 		final List<String> names = new ArrayList<>();
 
 		private int next;
@@ -234,6 +240,7 @@ public final class WriteProbe {
 			numbered = c.path("numbered").isString() ? c.path("numbered").asString() : null;
 			setup = c.path("setup");
 			teardown = c.path("teardown");
+			patchWith = c.path("patchWith");
 			c.path("key").forEach(k -> keys.add(k.asString()));
 			if (named) {
 				keys.add("Name");
@@ -281,6 +288,11 @@ public final class WriteProbe {
 			}
 			run(teardown, name);
 			return name;
+		}
+
+		/** A PATCH's body before its try: the case's {@code patchWith}, else empty. */
+		ObjectNode patchBody(String name) {
+			return merge(substitute(patchWith, name), NODES.objectNode());
 		}
 
 		ObjectNode body(String name) {
@@ -367,9 +379,10 @@ public final class WriteProbe {
 	 * A case, with its {@code prepare} steps run first and {@code finish} steps after,
 	 * whatever happens: what the case's objects live in, made for it, such as a debug
 	 * session for breakpoints. A step can capture a field of its answer
-	 * ({@code "capture": {"field": "ID", "as": "context"}}), which the case then uses as
-	 * {@code {context}}; and repeat until a field of its answer has a value
-	 * ({@code "until": {"field": "Status", "is": "Complete"}}), at most 10 times.
+	 * ({@code "capture": {"field": "ID", "as": "context"}}; of a list's first member),
+	 * which the case then uses as {@code {context}}; and repeat until a field of its
+	 * answer has a value ({@code "until": {"field": "Status", "is": "Complete"}}), at
+	 * most 10 times.
 	 */
 	private JsonNode probeCase(JsonNode c) {
 		if (!c.has("prepare")) {
@@ -389,8 +402,11 @@ public final class WriteProbe {
 					return result;
 				}
 				if (s.has("capture") && answer.body() != null) {
+					// From a list, such as a folder's contents by name: its first member
+					JsonNode from = answer.body().path("value").isArray() ? answer.body().path("value").path(0)
+							: answer.body();
 					vars.put(s.path("capture").path("as").asString(),
-							answer.body().path(s.path("capture").path("field").asString()).asString());
+							from.path(s.path("capture").path("field").asString()).asString());
 				}
 			}
 			prepared = withVars(c, vars);
@@ -562,7 +578,7 @@ public final class WriteProbe {
 				patch.set(property, tryPatch(shape, select, property, value));
 			}
 			Made m = shape.post(shape.fresh());
-			ObjectNode toNull = NODES.objectNode();
+			ObjectNode toNull = shape.patchBody(m.name());
 			toNull.putNull(property);
 			patchNull.set(property, m.ok() ? outcome(client.send("PATCH", m.where(), toNull)) : outcome(m.answer()));
 			shape.remove(m);
@@ -754,7 +770,7 @@ public final class WriteProbe {
 			return outcome(made.answer());
 		}
 		JsonNode baseline = readBack(made.where(), select).get(property);
-		ObjectNode body = NODES.objectNode();
+		ObjectNode body = shape.patchBody(made.name());
 		body.set(property, value);
 		ProbeClient.Answer answer = client.send("PATCH", made.where(), body);
 		JsonNode got = answer.ok() ? readBack(made.where(), select).get(property) : null;
@@ -878,7 +894,7 @@ public final class WriteProbe {
 			return outcome(made.answer());
 		}
 		List<Map<String, String>> baseline = links(made.where(), property, navs);
-		ObjectNode body = NODES.objectNode();
+		ObjectNode body = shape.patchBody(made.name());
 		body.set(property, value);
 		ProbeClient.Answer answer = client.send("PATCH", made.where(), body);
 		List<Map<String, String>> got = answer.ok() ? links(made.where(), property, navs) : null;
@@ -1151,7 +1167,7 @@ public final class WriteProbe {
 			return outcome(made.answer());
 		}
 		JsonNode baseline = readNested(made.where(), holder, key == null && !whole ? null : field, whole);
-		ObjectNode change = NODES.objectNode();
+		ObjectNode change = shape.patchBody(name);
 		change.set(holder.property(), changed);
 		ProbeClient.Answer answer = client.send("PATCH", made.where(), change);
 		JsonNode got = answer.ok() ? readNested(made.where(), holder, key == null && !whole ? null : field, whole)
@@ -1211,7 +1227,7 @@ public final class WriteProbe {
 			if (value == null) {
 				value = NODES.stringNode("Probe");
 			}
-			ObjectNode body = NODES.objectNode();
+			ObjectNode body = shape.patchBody(made.name());
 			body.set(key, value);
 			ProbeClient.Answer answer = client.send("PATCH", made.where(), body);
 			ObjectNode result = NODES.objectNode();
@@ -1246,7 +1262,7 @@ public final class WriteProbe {
 			shape.remove(created);
 
 			Made made = shape.post(shape.fresh());
-			ObjectNode change = NODES.objectNode();
+			ObjectNode change = shape.patchBody(made.name());
 			change.put(property, second);
 			ProbeClient.Answer patched = made.ok() ? client.send("PATCH", made.where(), change) : made.answer();
 			patch.set(property, patched.ok() ? signedIn(made.name(), second, first) : outcome(patched));
@@ -1316,14 +1332,31 @@ public final class WriteProbe {
 					value = all.add(bound);
 				}
 				Sent bind = new Sent(nav + "@odata.bind", value, keyOf(bound), null);
-				post.set("bind", navPost(shape, nav, () -> bind));
-				patch.set("bind", navPatch(shape, nav, () -> bind));
+				post.set("bind", navPost(shape, nav, holder -> bind));
+				patch.set("bind", navPatch(shape, nav, holder -> bind));
 			}
+			JsonNode own = c.path("nest").path(nav);
 			JsonNode nestBody = cases.path("nest").path(target);
 			JsonNode nestedCase = caseFor(target);
-			if (nestBody.isObject()) {
+			if (own.isObject()) {
+				// The case's own, for this navigation: a body naming the object it's
+				// nested
+				// in ({holder}: an element's edge, whose parent it is), and what goes
+				// with
+				// it in the same body (a hierarchy's edge, with the elements it joins)
+				Function<String, Sent> ownBody = holder -> {
+					String nestedName = prefix + "N" + String.format(Locale.ROOT, "%03d", sequence++);
+					Map<String, String> vars = Map.of("holder", holder);
+					JsonNode made = substitute(withVars(own.path("body"), vars), nestedName);
+					JsonNode with = substitute(withVars(own.path("with"), vars), nestedName);
+					return new Sent(nav, many ? NODES.arrayNode().add(made) : made, bodyKey(made), null, with);
+				};
+				post.set("nested", navPost(shape, nav, ownBody));
+				patch.set("nested", navPatch(shape, nav, ownBody));
+			}
+			else if (nestBody.isObject()) {
 				// A body to nest, for a type without a case to make one from
-				Supplier<Sent> nestedBody = () -> {
+				Function<String, Sent> nestedBody = holder -> {
 					JsonNode made = substitute(nestBody, prefix + "N" + String.format(Locale.ROOT, "%03d", sequence++));
 					return new Sent(nav, many ? NODES.arrayNode().add(made) : made, bodyKey(made), null);
 				};
@@ -1335,7 +1368,7 @@ public final class WriteProbe {
 				patch.putObject("nested").put("outcome", "untested");
 			}
 			else {
-				Supplier<Sent> nested = () -> {
+				Function<String, Sent> nested = holder -> {
 					String into = text(nestedCase.path("collection").asString(), "");
 					String name = fresh(into);
 					ObjectNode body = withName(substitute(nestedCase.path("base"), name), name);
@@ -1350,9 +1383,16 @@ public final class WriteProbe {
 
 	/**
 	 * What a navigation write sends: the property, its value, the key the navigation
-	 * should then hold, and what to delete after (a nested entity), or null.
+	 * should then hold, what to delete after (a nested entity), or null, and what goes
+	 * with it in the same body (a nested edge's elements), or nothing.
 	 */
-	private record Sent(String property, JsonNode value, @Nullable String key, @Nullable String cleanup) {
+	private record Sent(String property, JsonNode value, @Nullable String key, @Nullable String cleanup,
+			JsonNode with) {
+
+		Sent(String property, JsonNode value, @Nullable String key, @Nullable String cleanup) {
+			this(property, value, key, cleanup, NODES.objectNode());
+		}
+
 	}
 
 	/**
@@ -1396,10 +1436,10 @@ public final class WriteProbe {
 	/** What a navigation's members are listed by, in this order. */
 	private static final List<String> KEYS = List.of("Name", "ID", "LocaleID", "ComponentName", "Step", "Timestamp");
 
-	private JsonNode navPost(Shape shape, String nav, Supplier<Sent> make) {
+	private JsonNode navPost(Shape shape, String nav, Function<String, Sent> make) {
 		String name = shape.fresh();
-		Sent sent = make.get();
-		ObjectNode body = shape.body(name);
+		Sent sent = make.apply(name);
+		ObjectNode body = merge(shape.body(name), sent.with());
 		body.set(sent.property(), sent.value());
 		Made made = shape.post(name, body);
 		List<String> after = made.ok() ? navKeys(made.where(), nav) : null;
@@ -1422,15 +1462,15 @@ public final class WriteProbe {
 				: sent.key() == null || after.contains(sent.key()) ? "applied" : "transformed");
 	}
 
-	private JsonNode navPatch(Shape shape, String nav, Supplier<Sent> make) {
+	private JsonNode navPatch(Shape shape, String nav, Function<String, Sent> make) {
 		Made made = shape.post(shape.fresh());
 		if (!made.ok()) {
 			shape.remove(made);
 			return outcome(made.answer());
 		}
 		List<String> before = navKeys(made.where(), nav);
-		Sent sent = make.get();
-		ObjectNode body = NODES.objectNode();
+		Sent sent = make.apply(made.name());
+		ObjectNode body = merge(shape.patchBody(made.name()), sent.with());
 		body.set(sent.property(), sent.value());
 		ProbeClient.Answer answer = client.send("PATCH", made.where(), body);
 		List<String> after = answer.ok() ? navKeys(made.where(), nav) : null;

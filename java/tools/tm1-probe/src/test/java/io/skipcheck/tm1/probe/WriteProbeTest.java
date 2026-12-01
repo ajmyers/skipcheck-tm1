@@ -390,6 +390,114 @@ class WriteProbeTest {
 	}
 
 	@Test
+	void sendsWhatTheCasesPatchWithCarriesInEveryPatch() throws Exception {
+		// A server that refuses a PATCH without a ticket, as TM1 refuses a task PATCH
+		// without
+		// its process's parameters
+		List<String> tickets = new ArrayList<>();
+		JsonNode thing = ticketed("""
+				, "patchWith": {"Ticket": "{name}"}""", tickets);
+		assertThat(outcome(thing.path("patch").path("Kept"))).isEqualTo("applied");
+		assertThat(outcome(thing.path("patch").path("Dropped"))).isEqualTo("ignored");
+		assertThat(outcome(thing.path("patch").path("Normalised"))).isEqualTo("transformed");
+		assertThat(outcome(thing.path("patchNull").path("Kept"))).isEqualTo("accepted");
+		// Each PATCH carried it, with the name of the object it was sent to
+		assertThat(tickets).isNotEmpty().allSatisfy(t -> assertThat(t).matches("Things\\('(PW\\d+)'\\) \\1"));
+		// Without it, the server refuses each
+		JsonNode refused = ticketed("", new ArrayList<>());
+		assertThat(outcome(refused.path("patch").path("Kept"))).isEqualTo("rejected");
+	}
+
+	private static JsonNode ticketed(String more, List<String> tickets) throws Exception {
+		String cases = """
+				{"cases": [{"id": "Thing", "type": "Thing", "collection": "Things", "source": "Things('{p}Source')",
+				  "base": {}%s}]}""".formatted(more);
+		Things things = new Things();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("PATCH")) {
+				if (body == null || !body.has("Ticket")) {
+					return FakeTm1.Reply.refused();
+				}
+				tickets.add(target.replaceAll("\\?.*", "") + " " + body.path("Ticket").asString());
+			}
+			return things.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			return new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(), ProbeClient.JSON.readTree(cases), "P",
+					s -> {
+					})
+				.run()
+				.writes()
+				.get("Thing");
+		}
+	}
+
+	@Test
+	void nestsTheCasesOwnBodyNamingItsHolderWithWhatGoesWithIt() throws Exception {
+		// A server that takes a nested friend only naming the pal it's nested in, and
+		// with
+		// a club in the same body, as TM1 takes an element's edge only from its parent,
+		// and
+		// a hierarchy's with its elements
+		CsdlDocument metadata = CsdlParser.parse(PAL_METADATA);
+		String cases = """
+				{"targets": {"Pal": "Pals('{p}Target')"},
+				 "cases": [{"id": "Pal", "type": "Pal", "collection": "Pals", "source": "Pals('{p}Source')", "base": {},
+				  "nest": {"Friends": {"body": {"Name": "{name}", "Holder": "{holder}"}, "with": {"Club": "{p}Club"}}}}]}""";
+		List<String> sent = new ArrayList<>();
+		Pals pals = new Pals();
+		JsonNode navigations;
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("POST") && body != null && body.has("Friends")) {
+				JsonNode friend = body.path("Friends").path(0);
+				sent.add(body.path("Name").asString() + " " + friend.path("Holder").asString() + " "
+						+ body.path("Club").asString());
+				if (!friend.path("Holder").asString().equals(body.path("Name").asString()) || !body.has("Club")) {
+					return FakeTm1.Reply.refused();
+				}
+			}
+			return pals.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			navigations = new WriteProbe(client, metadata, Map.of(), ProbeClient.JSON.readTree(cases), "P", s -> {
+			}).run().writes().get("Pal").path("navigations");
+		}
+		assertThat(outcome(navigations.path("Friends").path("post").path("nested"))).isEqualTo("applied");
+		assertThat(outcome(navigations.path("Friends").path("patch").path("nested"))).isEqualTo("rejected");
+		// Another navigation still nests what the cases' nest or a case makes
+		assertThat(outcome(navigations.path("Best").path("post").path("nested"))).isEqualTo("ignored");
+		assertThat(sent).isNotEmpty().allSatisfy(s -> assertThat(s).matches("(PW\\d+) \\1 PClub"));
+	}
+
+	@Test
+	void capturesAFieldOfAListsFirstMember() throws Exception {
+		// The source found by a query, as a document is found in a folder by its name
+		String cases = """
+				{"cases": [{"id": "Thing", "type": "Thing", "collection": "Things", "source": "Things('{source}')", "base": {},
+				  "prepare": [{"method": "GET", "path": "Things?$filter=Name eq '{p}Source'&$select=Name",
+				   "capture": {"field": "Name", "as": "source"}}]}]}""";
+		Things things = new Things();
+		JsonNode thing;
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("GET") && target.startsWith("Things?")) {
+				return FakeTm1.Reply.ok("{\"value\": [{\"Name\": \"PSource\"}]}");
+			}
+			return things.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			thing = new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(), ProbeClient.JSON.readTree(cases), "P",
+					s -> {
+					})
+				.run()
+				.writes()
+				.get("Thing");
+		}
+		assertThat(thing.has("source")).as("the source was found").isFalse();
+		assertThat(outcome(thing.path("minimal"))).isEqualTo("accepted");
+		assertThat(outcome(thing.path("post").path("Kept"))).isEqualTo("applied");
+	}
+
+	@Test
 	void probesAnUndeclaredNavigationTheNameProbeFollowedAsADeclaredOne() throws Exception {
 		// Best isn't declared: the name probe found it, and where it leads
 		CsdlDocument metadata = CsdlParser
