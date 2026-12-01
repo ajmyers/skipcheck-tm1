@@ -89,6 +89,14 @@ class Tm1SourceTest {
 	}
 
 	@Test
+	void tagsTheRollingReleaseWithEdge() {
+		// latest-release.yml versions master's rolling packages 0.0.0-latest.N; master
+		// publishes
+		// only edge
+		assertThat(Tm1ServerContainer.imageTag("0.0.0-latest.42")).isEqualTo("edge");
+	}
+
+	@Test
 	void findsItsOwnVersion() {
 		// The version this build gives the library (Gradle's project.version), not a
 		// fallback: it picks the default image's tag
