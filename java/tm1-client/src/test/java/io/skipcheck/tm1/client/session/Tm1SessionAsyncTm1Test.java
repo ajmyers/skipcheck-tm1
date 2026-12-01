@@ -3,20 +3,29 @@
 package io.skipcheck.tm1.client.session;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
 
 import io.skipcheck.tm1.client.LiveServer;
 import io.skipcheck.tm1.client.LiveTm1;
 import io.skipcheck.tm1.client.ServerAssumptions;
 import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.Tm1Request;
+import io.skipcheck.tm1.client.error.Tm1ApiException;
+import io.skipcheck.tm1.client.error.Tm1BadRequestException;
+import io.skipcheck.tm1.client.error.Tm1NotFoundException;
 import io.skipcheck.tm1.client.model.ProcessCreate;
 import io.skipcheck.tm1.client.model.ProcessExecuteStatusCode;
 import io.skipcheck.tm1.client.model.Thread;
@@ -31,12 +40,15 @@ class Tm1SessionAsyncTm1Test {
 
 	private static final Duration WAIT = Duration.ofSeconds(60);
 
+	private static LiveServer server;
+
 	private static Tm1Client tm1;
 
 	private static Tm1Client async;
 
 	@BeforeAll
-	static void connect(LiveServer server) {
+	static void connect(LiveServer live) {
+		server = live;
 		tm1 = server.clientBuilder().build();
 		async = tm1.withAsync(Duration.ofMillis(200));
 	}
@@ -107,6 +119,52 @@ class Tm1SessionAsyncTm1Test {
 		finally {
 			waitFor(process, false);
 			tm1.processes().delete(process).block(WAIT);
+		}
+	}
+
+	private static final Pattern ASYNC_MONITOR = Pattern.compile("_async\\([^/?#]*\\)");
+
+	@Test
+	void unwrapsErrorsAndDeletesCompletedV12Monitors() {
+		List<String> polledMonitors = new CopyOnWriteArrayList<>();
+		List<String> deletedMonitors = new CopyOnWriteArrayList<>();
+		Tm1Session spying = server.sessionBuilder().webClient(WebClient.builder().filter((request, next) -> {
+			String url = request.url().toString();
+			if (url.contains("_async(")) {
+				if ("GET".equals(request.method().name())) {
+					polledMonitors.add(url);
+				}
+				else if ("DELETE".equals(request.method().name())) {
+					deletedMonitors.add(url);
+				}
+			}
+			return next.exchange(request);
+		})).build();
+		try {
+			Tm1Client asyncSpy = Tm1Client.of(spying).withAsync(Duration.ofMillis(200));
+			Tm1Request<JsonNode> badMdx = Tm1Request.post(ODataPath.of("ExecuteMDX"),
+					Map.of("MDX", "SELECT {INVALID_SYNTAX} ON 0 FROM [zz_no_such_cube]"), JsonNode.class);
+			assertThatThrownBy(() -> asyncSpy.session().execute(badMdx).block(WAIT))
+				.isInstanceOf(Tm1BadRequestException.class)
+				.satisfies(e -> assertThat(((Tm1ApiException) e).error()).isNotNull());
+			assertThat(polledMonitors).as("badMdx went through the 202 async monitor").isNotEmpty();
+
+			assertThat(asyncSpy.cubes().list(ODataQuery.none().select("Name")).collectList().block(WAIT)).isNotEmpty();
+
+			if (ServerAssumptions.isV12(tm1)) {
+				assertThat(deletedMonitors).as("completed v12 monitors are deleted").isNotEmpty();
+				for (String deleted : deletedMonitors) {
+					Matcher match = ASYNC_MONITOR.matcher(deleted);
+					assertThat(match.find()).as("deleted monitor URL: " + deleted).isTrue();
+					String monitorLink = match.group();
+					assertThatThrownBy(() -> spying
+						.execute(Tm1Request.get(ODataPath.link(monitorLink), ODataQuery.none(), JsonNode.class))
+						.block(WAIT)).isInstanceOf(Tm1NotFoundException.class);
+				}
+			}
+		}
+		finally {
+			spying.close().block(WAIT);
 		}
 	}
 

@@ -176,6 +176,41 @@ public sealed class Tm1SessionLiveTests : IDisposable
     }
 
     [Tm1Fact]
+    public async Task StreamsACollectionWithMaxPageSize()
+    {
+        var session = Session();
+        var dim = "zz_paged_" + Guid.NewGuid().ToString("N")[..8];
+        var expected = new[] { "e1", "e2", "e3", "e4", "e5" };
+        try
+        {
+            var dimension = new Dictionary<string, object?>
+            {
+                ["Name"] = dim,
+                ["Hierarchies"] = new[]
+                {
+                    new Dictionary<string, object?>
+                    {
+                        ["Name"] = dim,
+                        ["Elements"] = expected.Select(e => new Dictionary<string, object?> { ["Name"] = e, ["Type"] = "Numeric" }).ToArray(),
+                    },
+                },
+            };
+            await session.ExecuteAsync(Tm1Request.Post(ODataPath.Of("Dimensions"), dimension));
+
+            var elements = Tm1Request
+                .List<JsonElement>(ODataPath.Of("Dimensions").Key(dim).Nav("Hierarchies").Key(dim).Nav("Elements"), ODataQuery.None().Select("Name"))
+                .WithHeader("Prefer", "odata.maxpagesize=2");
+            var paged = await session.StreamAsync(elements).Select(e => e.GetProperty("Name").GetString()!).ToListAsync();
+            Assert.Equal(expected, paged.OrderBy(n => n, StringComparer.Ordinal).ToArray());
+        }
+        finally
+        {
+            await LiveModel.Quietly(() => session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Dimensions").Key(dim))));
+            await session.CloseAsync();
+        }
+    }
+
+    [Tm1Fact]
     public async Task ReportsAMissingObjectAsNotFound()
     {
         var session = Session();

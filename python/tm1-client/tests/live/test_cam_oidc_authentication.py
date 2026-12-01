@@ -2,7 +2,8 @@
 
 """Logging on to a TM1 in CAM security through Cognos's OpenID Connect namespace, with Keycloak as
 the provider: a password Cognos checks with Keycloak, and an ID token the application holds,
-exchanged at Cognos for a passport. A port of the Java client's CamOidcAuthenticationTm1Test."""
+exchanged at Cognos for a passport. A port of the Java client's CamOidcAuthenticationTm1Test. Runs
+against both the sync and asyncio clients."""
 
 from __future__ import annotations
 
@@ -11,9 +12,10 @@ from typing import Any
 
 import pytest
 
-from skipcheck_tm1 import Tm1Client, auth
+from skipcheck_tm1 import auth
+from skipcheck_tm1.aio import cognos as aio_cognos
 
-from .conftest import CONFIGURED, REASON
+from .conftest import CONFIGURED, REASON, LiveRuntime
 
 testcontainers = pytest.importorskip("skipcheck_tm1_testcontainers", reason="tm1-testcontainers starts Cognos and the TM1 in CAM security")
 
@@ -49,8 +51,8 @@ class Stack:
             finally:
                 self.keycloak.stop()
 
-    def client(self, authenticator: Any) -> Tm1Client:
-        return Tm1Client.builder().base_url(self.tm1.rest_url).authenticator(authenticator).build()
+    def client(self, live: LiveRuntime, authenticator: Any) -> Any:
+        return live.Client.builder().base_url(self.tm1.rest_url).authenticator(authenticator).build()
 
 
 @pytest.fixture(scope="module")
@@ -63,12 +65,19 @@ def stack() -> Iterator[Stack]:
         made.stop()
 
 
-def test_logs_on_with_a_password_cognos_checks_with_the_provider(stack: Stack) -> None:
-    with stack.client(auth.cam_namespace("admin", "adminpw", "OIDC")) as admin:
-        assert admin.users.active_user().name == 'CAMID("OIDC:u:admin")'
+def test_logs_on_with_a_password_cognos_checks_with_the_provider(live: LiveRuntime, stack: Stack) -> None:
+    admin = stack.client(live, auth.cam_namespace("admin", "adminpw", "OIDC"))
+    try:
+        assert live.run(admin.users.active_user()).name == 'CAMID("OIDC:u:admin")'
+    finally:
+        live.close(admin)
 
 
-def test_exchanges_an_id_token_for_a_passport(stack: Stack) -> None:
-    id_token = auth.cognos_id_token(stack.cognos.url, "OIDC", lambda: stack.keycloak.id_token("viewer", "viewerpw"))
-    with stack.client(id_token) as viewer:
-        assert 'CAMID("OIDC:g:readers")' in [g.name for g in viewer.users.groups('CAMID("OIDC:u:viewer")')]
+def test_exchanges_an_id_token_for_a_passport(live: LiveRuntime, stack: Stack) -> None:
+    make_id_token = auth.cognos_id_token if live.flavor == "sync" else aio_cognos.cognos_id_token
+    id_token = make_id_token(stack.cognos.url, "OIDC", lambda: stack.keycloak.id_token("viewer", "viewerpw"))
+    viewer = stack.client(live, id_token)
+    try:
+        assert 'CAMID("OIDC:g:readers")' in [g.name for g in live.run(viewer.users.groups('CAMID("OIDC:u:viewer")'))]
+    finally:
+        live.close(viewer)

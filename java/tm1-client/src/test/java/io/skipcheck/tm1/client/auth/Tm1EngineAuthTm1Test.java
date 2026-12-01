@@ -47,11 +47,15 @@ class Tm1EngineAuthTm1Test {
 
 	private static final Pattern ACCESS_TOKEN = Pattern.compile("\"access_token\"\\s*:\\s*\"([^\"]+)\"");
 
+	private static final HttpClient HTTP = HttpClient.newHttpClient();
+
 	private static KeycloakContainer keycloak;
 
 	private static Tm1EngineContainer engine;
 
 	private static Tm1Database database;
+
+	private static Tm1Login adminLogin;
 
 	@BeforeAll
 	@SuppressWarnings("resource") // stopped in stop()
@@ -62,6 +66,7 @@ class Tm1EngineAuthTm1Test {
 			.withOAuth2(keycloak);
 		engine.start();
 		database = engine.database(Tm1EngineContainer.DEFAULT_DATABASE);
+		adminLogin = database.login();
 	}
 
 	@AfterAll
@@ -96,8 +101,7 @@ class Tm1EngineAuthTm1Test {
 					.ofString("grant_type=password&client_id=admin-cli&username=admin&password=admin"))
 				.timeout(WAIT)
 				.build();
-			HttpResponse<String> response = HttpClient.newHttpClient()
-				.send(request, HttpResponse.BodyHandlers.ofString());
+			HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
 			Matcher matcher = ACCESS_TOKEN.matcher(response.body());
 			assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
 			assertThat(matcher.find()).as(response.body()).isTrue();
@@ -210,6 +214,65 @@ class Tm1EngineAuthTm1Test {
 		}
 		finally {
 			malformed.close().onErrorComplete().block(WAIT);
+		}
+	}
+
+	/** Kills session {@code id} at the TM1 v12 instance level as the database's admin. */
+	private static int killSession(long id) {
+		try {
+			String url = database.getEngine().getUrl() + database.getInstance() + "/api/v1/Sessions(" + id
+					+ ")/tm1s.Close";
+			HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+				.header("Cookie", adminLogin.cookie())
+				.header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString("{}"))
+				.timeout(WAIT)
+				.build();
+			return HTTP.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+		}
+		catch (Exception e) {
+			throw new RuntimeException(e);
+		}
+	}
+
+	@Test
+	void relogsInWithApplicationCredentialsAfterSessionIsKilled() {
+		Tm1Login login = database.login("analyst");
+		Tm1Client analyst = client(
+				Tm1Authenticator.application(login.getClientId(), login.getClientSecret(), login.getUser()));
+		try {
+			long first = analyst.session().sessionId().block(WAIT);
+			assertThat(killSession(first)).isEqualTo(204);
+
+			User user = analyst.users().activeUser(ODataQuery.none()).block(WAIT);
+			assertThat(user.name()).isEqualToIgnoringCase("analyst");
+			assertThat(analyst.session().sessionId().block(WAIT)).isNotEqualTo(first);
+		}
+		finally {
+			analyst.close().block(WAIT);
+		}
+	}
+
+	@Test
+	void relogsInWithAFreshBearerTokenAfterSessionIsKilled() {
+		Tm1Login oauth2 = database.oauth2Login("analyst");
+		AtomicInteger issued = new AtomicInteger();
+		Tm1Client analyst = client(Tm1Authenticator.bearer(() -> Mono.fromCallable(() -> {
+			issued.incrementAndGet();
+			return oauth2.token();
+		})));
+		try {
+			long first = analyst.session().sessionId().block(WAIT);
+			assertThat(issued).hasValue(1);
+			assertThat(killSession(first)).isEqualTo(204);
+
+			User user = analyst.users().activeUser(ODataQuery.none()).block(WAIT);
+			assertThat(user.name()).isEqualToIgnoringCase("analyst");
+			assertThat(issued).as("a fresh bearer token is requested on relogin").hasValue(2);
+			assertThat(analyst.session().sessionId().block(WAIT)).isNotEqualTo(first);
+		}
+		finally {
+			analyst.close().block(WAIT);
 		}
 	}
 

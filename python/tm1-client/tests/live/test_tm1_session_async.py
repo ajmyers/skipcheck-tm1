@@ -1,51 +1,61 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The async view against TM1: results through the monitor, and cancelling a run. A port of the
-Java client's Tm1SessionAsyncTm1Test."""
+Java client's Tm1SessionAsyncTm1Test. Runs against both the sync and asyncio clients."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import re
 import uuid
 from typing import Any
 
+import httpx2
 import pytest
 
-from skipcheck_tm1 import ODataPath, ODataQuery, Tm1Client, Tm1Request
+from skipcheck_tm1 import ODataPath, ODataQuery, Tm1BadRequestError, Tm1Client, Tm1Error, Tm1NotFoundError, Tm1Request
 from skipcheck_tm1.model import ProcessCreate, ProcessExecuteStatusCode
 
-from .conftest import CONFIGURED, REASON, async_client
-from .support import TM1_12
+from .conftest import CONFIGURED, REASON, LiveRuntime, _builder, async_client
+from .support import TM1_12, is_v12
 
 pytestmark = pytest.mark.skipif(not CONFIGURED, reason=REASON)
 
+_ASYNC_MONITOR = re.compile(r"_async\([^/?#]*\)")
 
-def test_runs_a_process_and_reads_a_collection_through_the_monitor(tm1: Tm1Client) -> None:
+
+def test_runs_a_process_and_reads_a_collection_through_the_monitor(live: LiveRuntime) -> None:
     process = "tm1-client-" + uuid.uuid4().hex[:8]
-    polled = tm1.with_async(0.2)
-    tm1.processes.create(ProcessCreate.builder().name(process).prolog_procedure("x = 1;\n").build())
+    c = live.client()
     try:
-        assert polled.processes.execute_with_return(process).process_execute_status_code is ProcessExecuteStatusCode.COMPLETED_SUCCESSFULLY
-        assert polled.cubes.list(select="Name")
+        polled = c.with_async(0.2)
+        live.run(c.processes.create(ProcessCreate.builder().name(process).prolog_procedure("x = 1;\n").build()))
+        assert live.run(polled.processes.execute_with_return(process)).process_execute_status_code is ProcessExecuteStatusCode.COMPLETED_SUCCESSFULLY
+        assert live.run(polled.cubes.list(select="Name"))
     finally:
-        tm1.processes.delete(process)
+        with contextlib.suppress(Tm1Error):
+            live.run(c.processes.delete(process))
+        live.close(c)
 
 
-def test_waits_before_going_async_when_requested(tm1: Tm1Client) -> None:
+def test_waits_before_going_async_when_requested(live: LiveRuntime) -> None:
     fast = "tm1-client-" + uuid.uuid4().hex[:8]
     slow = "tm1-client-" + uuid.uuid4().hex[:8]
+    c = live.client()
     try:
-        tm1.processes.create(ProcessCreate.builder().name(fast).prolog_procedure("x = 1;\n").build())
-        tm1.processes.create(ProcessCreate.builder().name(slow).prolog_procedure("Sleep(2000);\n").build())
-        long_wait = tm1.with_async(0.2, wait=10)
-        assert long_wait.processes.execute_with_return(fast).process_execute_status_code is ProcessExecuteStatusCode.COMPLETED_SUCCESSFULLY
-        short_wait = tm1.with_async(0.2, wait=1)
-        assert short_wait.processes.execute_with_return(slow).process_execute_status_code is ProcessExecuteStatusCode.COMPLETED_SUCCESSFULLY
+        live.run(c.processes.create(ProcessCreate.builder().name(fast).prolog_procedure("x = 1;\n").build()))
+        live.run(c.processes.create(ProcessCreate.builder().name(slow).prolog_procedure("Sleep(2000);\n").build()))
+        long_wait = c.with_async(0.2, wait=10)
+        assert live.run(long_wait.processes.execute_with_return(fast)).process_execute_status_code is ProcessExecuteStatusCode.COMPLETED_SUCCESSFULLY
+        short_wait = c.with_async(0.2, wait=1)
+        assert live.run(short_wait.processes.execute_with_return(slow)).process_execute_status_code is ProcessExecuteStatusCode.COMPLETED_SUCCESSFULLY
     finally:
         for proc in (fast, slow):
             with contextlib.suppress(Exception):
-                tm1.processes.delete(proc)
+                live.run(c.processes.delete(proc))
+        live.close(c)
 
 
 def test_stops_the_work_on_tm1_when_cancelled() -> None:
@@ -84,3 +94,50 @@ def test_stops_the_work_on_tm1_when_cancelled() -> None:
                 await tm1.processes.delete(process)
 
     asyncio.run(go())
+
+
+def test_unwraps_errors_and_deletes_completed_v12_monitors(live: LiveRuntime, tm1: Tm1Client) -> None:
+    polled_monitors: list[str] = []
+    deleted_monitors: list[str] = []
+    v12 = is_v12(tm1)
+    verify = os.environ.get("TM1_VERIFY", "true").lower() != "false"
+
+    def record(request: httpx2.Request) -> None:
+        url = str(request.url)
+        if "_async(" in url:
+            if request.method == "GET":
+                polled_monitors.append(url)
+            elif request.method == "DELETE":
+                deleted_monitors.append(url)
+
+    async def record_async(request: httpx2.Request) -> None:
+        record(request)
+
+    http: Any = (
+        httpx2.Client(verify=verify, event_hooks={"request": [record]})
+        if live.flavor == "sync"
+        else httpx2.AsyncClient(verify=verify, event_hooks={"request": [record_async]})
+    )
+    try:
+        spying = _builder(live.Session.builder()).http_client(http).build()
+        try:
+            async_spy = live.Client(spying).with_async(0.2)
+            bad_mdx = Tm1Request.post(ODataPath.of("ExecuteMDX"), {"MDX": "SELECT {INVALID_SYNTAX} ON 0 FROM [zz_no_such_cube]"}, dict)
+            with pytest.raises(Tm1BadRequestError) as exc:
+                live.run(async_spy.session.execute(bad_mdx))
+            assert exc.value.error is not None
+            assert polled_monitors, "bad_mdx went through the 202 async monitor"
+
+            assert live.run(async_spy.cubes.list(select="Name"))
+
+            if v12:
+                assert deleted_monitors, "completed v12 monitors are deleted"
+                for deleted in deleted_monitors:
+                    match = _ASYNC_MONITOR.search(deleted)
+                    assert match is not None, f"deleted monitor URL: {deleted}"
+                    with pytest.raises(Tm1NotFoundError):
+                        live.run(spying.execute(Tm1Request.get(ODataPath.link(match.group(0)), ODataQuery.none(), dict)))
+        finally:
+            live.close(spying)
+    finally:
+        live.run(http.close() if live.flavor == "sync" else http.aclose())

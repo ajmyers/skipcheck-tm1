@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Skipcheck.Tm1.Client.Errors;
 using Skipcheck.Tm1.Client.OData;
 
 namespace Skipcheck.Tm1.Client.Tests.Live;
@@ -81,6 +86,74 @@ public class Tm1SessionAsyncLiveTests
         {
             await WaitFor(tm1, process, false);
             await tm1.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Processes").Key(process)));
+        }
+    }
+
+    private static readonly Regex AsyncMonitor = new(@"_async\([^/?#]*\)", RegexOptions.Compiled);
+
+    private sealed class MonitorSpyHandler(HttpMessageHandler inner, ConcurrentQueue<string> polledMonitors, ConcurrentQueue<string> deletedMonitors)
+        : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri?.AbsoluteUri;
+            if (url is not null && url.Contains("_async(", StringComparison.Ordinal))
+            {
+                if (request.Method == HttpMethod.Get)
+                {
+                    polledMonitors.Enqueue(url);
+                }
+                else if (request.Method == HttpMethod.Delete)
+                {
+                    deletedMonitors.Enqueue(url);
+                }
+            }
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    [Tm1Fact]
+    public async Task UnwrapsErrorsAndDeletesCompletedV12Monitors()
+    {
+        var polledMonitors = new ConcurrentQueue<string>();
+        var deletedMonitors = new ConcurrentQueue<string>();
+        var inner = new SocketsHttpHandler
+        {
+            UseCookies = false,
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.All,
+        };
+        if (string.Equals(Environment.GetEnvironmentVariable("TM1_VERIFY"), "false", StringComparison.OrdinalIgnoreCase))
+        {
+            inner.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        }
+        using var spyHandler = new MonitorSpyHandler(inner, polledMonitors, deletedMonitors);
+        await using var spying = Live.Builder(handler: spyHandler).Build();
+        var asyncSpy = spying.WithAsync(TimeSpan.FromMilliseconds(200));
+
+        var badMdx = Tm1Request.Post<JsonElement>(
+            ODataPath.Of("ExecuteMDX"),
+            new Dictionary<string, object?> { ["MDX"] = "SELECT {INVALID_SYNTAX} ON 0 FROM [zz_no_such_cube]" }
+        );
+        var error = await Assert.ThrowsAsync<Tm1BadRequestException>(() => asyncSpy.Session.ExecuteAsync(badMdx).WaitAsync(Wait));
+        Assert.NotNull(error.Error);
+        Assert.NotEmpty(polledMonitors);
+
+        var cubes = await asyncSpy.Cubes.ListAsync(ODataQuery.None().Select("Name")).ToListAsync();
+        Assert.NotEmpty(cubes);
+
+        if (await ServerAssumptions.IsV12Async(spying))
+        {
+            var deletedList = deletedMonitors.ToArray();
+            Assert.NotEmpty(deletedList);
+            foreach (var deleted in deletedList)
+            {
+                var match = AsyncMonitor.Match(deleted);
+                Assert.True(match.Success, $"deleted monitor URL: {deleted}");
+                await Assert.ThrowsAsync<Tm1NotFoundException>(() =>
+                    spying.Session.ExecuteAsync(Tm1Request.Get<JsonElement>(ODataPath.Link(match.Value))).WaitAsync(Wait)
+                );
+            }
         }
     }
 

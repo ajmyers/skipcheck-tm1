@@ -115,6 +115,34 @@ describe("Tm1Session on TM1" + liveReason, () => {
     }
   });
 
+  tm1Test("streams a collection with max page size", async () => {
+    const s = await session();
+    const dim = scratch("zz_paged_");
+    const expected = ["e1", "e2", "e3", "e4", "e5"];
+    try {
+      const dimension = {
+        Name: dim,
+        Hierarchies: [{ Name: dim, Elements: expected.map((Name) => ({ Name, Type: "Numeric" })) }],
+      };
+      await s.execute(Tm1Request.post(ODataPath.of("Dimensions"), dimension));
+
+      const elements = Tm1Request.list<{ Name: string }>(
+        ODataPath.of("Dimensions").key(dim).nav("Hierarchies").key(dim).nav("Elements"),
+        ODataQuery.none().select("Name"),
+      ).withHeader("Prefer", "odata.maxpagesize=2");
+      const paged = await s
+        .stream(elements)
+        .map((e) => e.Name)
+        .toArray();
+      expect([...paged].sort()).toEqual(expected);
+    } finally {
+      await s.execute(Tm1Request.delete(ODataPath.of("Dimensions").key(dim))).catch((e: unknown) => {
+        if (!(e instanceof Tm1Exception)) throw e;
+      });
+      await s.close();
+    }
+  });
+
   tm1Test("reports a missing object as not found", async () => {
     const s = await session();
     try {
