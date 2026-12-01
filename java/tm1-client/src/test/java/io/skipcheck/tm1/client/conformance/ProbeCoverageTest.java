@@ -18,6 +18,9 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
+import io.skipcheck.tm1.client.metadata.Endpoints;
+import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
+import io.skipcheck.tm1.client.version.Tm1Version;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -59,16 +62,24 @@ class ProbeCoverageTest {
 		assertThat(probes).isNotEmpty();
 		for (Path probe : probes) {
 			JsonNode root = JSON.readTree(probe.toFile());
+			String schema = root.path("server").path("schemaVersion").asString();
+			assertThat(probe.getFileName().toString()).as("probe filename matches server.schemaVersion")
+				.isEqualTo("tm1-probe-" + schema + ".json");
+			assertThat(Tm1Version.parse(root.path("server").path("productVersion").asString())).isNotNull();
+			assertThat(Endpoints.of(MetadataSnapshot.load(schema))).as("metadata snapshot for " + schema).isNotEmpty();
+			Set<String> probeVerified = new HashSet<>();
 			JsonNode writes = root.path("writes");
 			for (String id : writes.propertyNames()) {
-				collect(writes.path(id), id, types, verified);
+				collect(writes.path(id), id, types, probeVerified);
 			}
 			for (String id : root.path("collections").propertyNames()) {
 				String[] parts = id.split("/", 2);
 				if (parts.length == 2 && DOES.contains(root.path("collections").path(id).path("outcome").asString())) {
-					verified.add(parts[0] + "|patch|" + parts[1]);
+					probeVerified.add(parts[0] + "|patch|" + parts[1]);
 				}
 			}
+			assertThat(probeVerified).as("verified writes in " + probe.getFileName()).isNotEmpty();
+			verified.addAll(probeVerified);
 		}
 		JsonNode offers = spec.path("offers");
 		JsonNode builders = JSON.readTree(REPO.resolve("spec/conformance/builders.json").toFile()).path("builders");

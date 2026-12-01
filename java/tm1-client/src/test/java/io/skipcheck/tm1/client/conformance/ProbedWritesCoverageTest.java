@@ -18,17 +18,23 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
+import io.skipcheck.tm1.client.ServerAssumptions;
+import io.skipcheck.tm1.client.metadata.Endpoints;
+import io.skipcheck.tm1.client.metadata.MetadataSnapshot;
+import io.skipcheck.tm1.client.version.Tm1Version;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Every write the probe found TM1 applies is sent through every client against a real
  * TM1: each property a create or a patch applies, by {@code tm1-probe-<schema>.json}, is
- * in the JSON of a create (or patch) of its type in some live scenario
- * ({@code spec/conformance/live}), which every client runs and {@code compareLiveTraffic}
- * compares. A newly probed type or property fails here until a scenario writes it
- * ({@code live/writes.json} holds those no other scenario needs). That's each property a
- * create or a patch applies, nested ones by their path in their holder's value
+ * in the JSON of a create (or patch) of its type in a live scenario
+ * ({@code spec/conformance/live}) that actually applies to that probe's TM1 version and
+ * schema ({@link ConformanceScenarios#applies}), which every client runs and
+ * {@code compareLiveTraffic} compares. A newly probed type or property fails here until a
+ * scenario active on that TM1 version writes it ({@code live/writes.json} and
+ * {@code live/writes-v12.json} hold those no other scenario needs). That's each property
+ * a create or a patch applies, nested ones by their path in their holder's value
  * ({@code Access/SSL/Enable}), each navigation bound or nested as it applies, each
  * collection a PATCH replaces or appends to, and a rename: whatever of it a client's
  * builders can send ({@link #sendable}). Transformed, ignored and rejected writes aren't
@@ -48,17 +54,10 @@ class ProbedWritesCoverageTest {
 
 	@Test
 	void everyWriteTheProbeFoundAppliedIsInALiveScenario() throws IOException {
-		// What the scenarios write, in steps TM1 is expected to accept: per
-		// write type, every JSON path its writes hold (Access/SSL/Enable,
-		// Columns/Subset@odata.bind), through lists' members
-		Map<String, Set<String>> written = new HashMap<>();
+		List<JsonNode> scenarios = new ArrayList<>();
 		try (Stream<Path> files = Files.list(REPO.resolve("spec/conformance/live"))) {
-			for (Path file : files.filter(f -> f.toString().endsWith(".json")).toList()) {
-				for (JsonNode step : JSON.readTree(file.toFile()).path("steps")) {
-					if (!step.path("expect").has("error")) {
-						collect(step.path("args"), written);
-					}
-				}
+			for (Path file : files.filter(f -> f.toString().endsWith(".json")).sorted().toList()) {
+				scenarios.add(JSON.readTree(file.toFile()));
 			}
 		}
 		JsonNode plan = JSON.readTree(REPO.resolve("spec/tm1-api.json").toFile()).path("builders");
@@ -72,8 +71,16 @@ class ProbedWritesCoverageTest {
 		assertThat(probes).isNotEmpty();
 		for (Path probe : probes) {
 			JsonNode root = JSON.readTree(probe.toFile());
-			JsonNode writes = root.path("writes");
 			String file = probe.getFileName().toString();
+			String schema = root.path("server").path("schemaVersion").asString();
+			assertThat(file).as("probe filename matches server.schemaVersion")
+				.isEqualTo("tm1-probe-" + schema + ".json");
+			Tm1Version product = Tm1Version.parse(root.path("server").path("productVersion").asString());
+			Set<String> endpoints = Endpoints.of(MetadataSnapshot.load(schema));
+			// What the scenarios write on THIS probe's TM1 version and schema, in steps
+			// TM1 is expected to accept
+			Map<String, Set<String>> written = writtenFor(scenarios, endpoints, product);
+			JsonNode writes = root.path("writes");
 			for (String id : writes.propertyNames()) {
 				// "Subset/dynamic" and "Subset/static" are both Subset's, as each says
 				JsonNode probed = writes.path(id);
@@ -126,6 +133,47 @@ class ProbedWritesCoverageTest {
 		assertThat(unsent)
 			.as("applied writes no client's builders can send: list each, with why, in probed-writes-unsent.txt")
 			.isEqualTo(listed);
+	}
+
+	@Test
+	void versionGatedStepsOnlyCountForProbesWhereTheyApply() throws IOException {
+		JsonNode scenario = JSON.readTree("""
+				{
+					"name": "synthetic",
+					"steps": [
+						{
+							"tm1Before": "12.0",
+							"args": [ { "$patch": "CubePatch", "json": { "Rules": "v11" } } ],
+							"expect": { "none": true }
+						},
+						{
+							"tm1From": "12.0",
+							"args": [ { "$patch": "CubePatch", "json": { "ViewStorageMinTime": 5 } } ],
+							"expect": { "none": true }
+						}
+					]
+				}
+				""");
+		Map<String, Set<String>> v11 = writtenFor(List.of(scenario), Set.of(), Tm1Version.parse("11.8.03500.6"));
+		assertThat(v11.get("CubePatch")).containsExactly("Rules");
+		Map<String, Set<String>> v12 = writtenFor(List.of(scenario), Set.of(), Tm1Version.parse("12.6.7"));
+		assertThat(v12.get("CubePatch")).containsExactly("ViewStorageMinTime");
+	}
+
+	static Map<String, Set<String>> writtenFor(List<JsonNode> scenarios, Set<String> endpoints, Tm1Version product) {
+		Map<String, Set<String>> written = new HashMap<>();
+		for (JsonNode scenario : scenarios) {
+			if (!ConformanceScenarios.applies(scenario, endpoints, product, ServerAssumptions.Install.WRITABLE)) {
+				continue;
+			}
+			for (JsonNode step : scenario.path("steps")) {
+				if (!step.path("expect").has("error")
+						&& ConformanceScenarios.applies(step, endpoints, product, ServerAssumptions.Install.WRITABLE)) {
+					collect(step.path("args"), written);
+				}
+			}
+		}
+		return written;
 	}
 
 	/**
