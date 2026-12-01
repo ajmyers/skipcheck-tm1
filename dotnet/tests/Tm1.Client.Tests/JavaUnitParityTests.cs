@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 
 namespace Skipcheck.Tm1.Client.Tests;
 
@@ -17,38 +18,63 @@ namespace Skipcheck.Tm1.Client.Tests;
 /// says why not, as <c>ClassName#methodName: reason</c>, or <c>ClassName: reason</c> for a whole class.
 /// A line naming a class or a test Java doesn't have, a test this client has after all, or a test of
 /// a class excluded whole, fails too, so the list can't rot.
-/// <para>Two kinds of Java test class are someone else's to check, and aren't read here: the live
-/// tests (<c>*Tm1Test</c>, <c>*BehaviorTest</c>: LiveTestParityTests), and the service tests that
-/// record their calls (<c>new Conformance(</c>: every client replays the recordings in
-/// spec/conformance). Unlike the live gate, a test may be in any class: the unit tests here are
-/// grouped by what they test, not by Java's classes. This reads sources and this assembly
-/// only.</para></summary>
+/// <para>Two kinds of Java test are someone else's to check, and aren't read here: the live tests
+/// (<c>*Tm1Test</c>, <c>*BehaviorTest</c>: LiveTestParityTests), and the service test methods whose
+/// calls are recorded in <c>spec/conformance/calls</c> (every client replays those recordings). An
+/// unrecorded test inside a conformance service test class — such as path helpers, client-side
+/// validation, or cancellation cleanup — IS gated here. Unlike the live gate, a test may be in any
+/// class: the unit tests here are grouped by what they test, not by Java's classes. This reads
+/// sources, the conformance recordings, and this assembly only.</para></summary>
 public class JavaUnitParityTests
 {
     private const string ExcludedName = "unit-excluded.txt";
 
     private static readonly string ExcludedFile = Path.Combine(Repo.Root, "dotnet", "coverage", ExcludedName);
 
-    private const string Records = "new Conformance(";
+    /// <summary>Every Java <c>(ClassName, methodName)</c> that recorded calls into
+    /// <c>spec/conformance/calls/*.json</c> (each case's id is <c>ClassName#methodName#n</c>).</summary>
+    public static HashSet<(string ClassName, string Method)> RecordedConformanceTests()
+    {
+        var recorded = new HashSet<(string, string)>();
+        var callsDir = Path.Combine(Repo.Conformance, "calls");
+        foreach (var file in Directory.GetFiles(callsDir, "*.json"))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            if (!doc.RootElement.TryGetProperty("cases", out var cases))
+            {
+                continue;
+            }
+            foreach (var entry in cases.EnumerateArray())
+            {
+                if (entry.TryGetProperty("id", out var id) && id.GetString() is { } text)
+                {
+                    var parts = text.Split('#');
+                    if (parts.Length >= 2)
+                    {
+                        recorded.Add((parts[0], parts[1]));
+                    }
+                }
+            }
+        }
+        Assert.True(recorded.Count > 0, "the recorded conformance calls weren't found in " + callsDir);
+        return recorded;
+    }
 
-    /// <summary>Each Java unit test class that is neither live nor recorded, with its tests, in the
-    /// order they're written. A class with no tests is left out.</summary>
+    /// <summary>Each Java unit test class that is not live, with its unrecorded tests in the order
+    /// they're written. A class whose tests are all recorded (or absent) is left out.</summary>
     public static SortedDictionary<string, List<string>> JavaTests()
     {
+        var recorded = RecordedConformanceTests();
         var result = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var file in Directory.GetFiles(Repo.JavaTests, "*Test.java", SearchOption.AllDirectories))
         {
             var name = Path.GetFileNameWithoutExtension(file);
-            var source = File.ReadAllText(file);
-            if (
-                name.EndsWith("Tm1Test", StringComparison.Ordinal)
-                || name.EndsWith("BehaviorTest", StringComparison.Ordinal)
-                || source.Contains(Records, StringComparison.Ordinal)
-            )
+            if (name.EndsWith("Tm1Test", StringComparison.Ordinal) || name.EndsWith("BehaviorTest", StringComparison.Ordinal))
             {
                 continue;
             }
-            var tests = LiveTestParityTests.TestsOf(source);
+            var source = File.ReadAllText(file);
+            var tests = LiveTestParityTests.TestsOf(source).Where(t => !recorded.Contains((name, t))).ToList();
             if (tests.Count > 0)
             {
                 Assert.True(result.TryAdd(name, tests), "two Java test classes named " + name);
@@ -158,7 +184,9 @@ public class JavaUnitParityTests
         Assert.Contains("splitsABigQueue", java["Tm1SessionBatchTest"]);
         Assert.Contains("decodesAndEncodesBackToTheSameJson", java["PayloadRoundTripTest"]); // a @ParameterizedTest
         Assert.DoesNotContain(java.Keys, c => c.EndsWith("Tm1Test", StringComparison.Ordinal) || c.EndsWith("BehaviorTest", StringComparison.Ordinal));
-        Assert.DoesNotContain("GroupServiceTest", java.Keys); // records its calls
+        Assert.DoesNotContain("GroupServiceTest", java.Keys); // every test records its calls
+        Assert.Contains("worksWithinAChangeSetAndEndsIt", java["ChangeSetServiceTest"]); // unrecorded test in a Conformance class is gated
+        Assert.DoesNotContain("beginsEndsAndUndoes", java["ChangeSetServiceTest"]); // recorded method in the same class is not gated here
         var here = TestsHere();
         Assert.True(here.ContainsKey(nameof(EveryJavaUnitTestIsHereOrExcludedWithAReason)));
         Assert.False(here.ContainsKey("ReadsTheServerAndClosesItsSessionLeavingNoneBehind")); // a live test

@@ -13,9 +13,6 @@ const EXCLUDED = "unit-excluded.txt";
 /** Java's live tests: test/java-live-parity.test.ts holds this client to those. */
 const LIVE = /(Tm1Test|BehaviorTest)$/;
 
-/** Java's service tests that record their calls: every client replays the recordings in spec/conformance. */
-const RECORDS = "new Conformance(";
-
 function files(dir: string, suffix: string): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir).sort()) {
@@ -26,16 +23,34 @@ function files(dir: string, suffix: string): string[] {
   return out;
 }
 
-/** Each Java unit test class that is neither live nor recorded, with its test methods: a class with
- * none (a base class, a helper) isn't one. */
+/** Every Java `ClassName#methodName` that recorded calls into `spec/conformance/calls/*.json`
+ * (each case's id is `ClassName#methodName#<n>`). */
+function recordedConformanceTests(): Set<string> {
+  const recorded = new Set<string>();
+  const callsDir = join(Repo.conformance, "calls");
+  for (const file of files(callsDir, ".json")) {
+    const data = JSON.parse(readFileSync(file, "utf8")) as { cases?: Array<{ id?: string }> };
+    for (const entry of data.cases ?? []) {
+      if (typeof entry.id !== "string") continue;
+      const parts = entry.id.split("#");
+      if (parts.length >= 2) recorded.add(`${parts[0]}#${parts[1]}`);
+    }
+  }
+  if (recorded.size === 0) throw new Error(`no recorded conformance calls found in ${callsDir}`);
+  return recorded;
+}
+
+/** Each Java unit test class that is not live, with its unrecorded test methods: a class whose
+ * tests are all recorded (or absent) isn't one. */
 function javaUnitTests(): Map<string, string[]> {
+  const recorded = recordedConformanceTests();
   const out = new Map<string, string[]>();
   for (const file of files(Repo.javaTests, "Test.java")) {
     const cls = basename(file, ".java");
-    const source = readFileSync(file, "utf8");
-    if (LIVE.test(cls) || source.includes(RECORDS)) continue;
+    if (LIVE.test(cls)) continue;
     if (out.has(cls)) throw new Error(`two Java classes named ${cls}`);
-    const tests = javaTests(source);
+    const source = readFileSync(file, "utf8");
+    const tests = javaTests(source).filter((method) => !recorded.has(`${cls}#${method}`));
     if (tests.length > 0) out.set(cls, tests);
   }
   return out;
@@ -113,18 +128,23 @@ export function problems(java: Map<string, string[]>, here: Map<string, number>,
  * have, for a test this client has after all, or for a method of a class excluded whole, fails too,
  * so the list can't rot.
  *
- * Two kinds of Java test class are someone else's to check, and aren't read here: the live tests
- * (`*Tm1Test`, `*BehaviorTest`: test/java-live-parity.test.ts), and the service tests that record
- * their calls (`new Conformance(`: every client replays the recordings in spec/conformance).
+ * Two kinds of Java test are someone else's to check, and aren't read here: the live tests
+ * (`*Tm1Test`, `*BehaviorTest`: test/java-live-parity.test.ts), and the service test methods whose
+ * calls are recorded in spec/conformance/calls (every client replays those recordings). Unrecorded
+ * tests inside a conformance service test class — such as path helpers, client-side validation, or
+ * cancellation cleanup — ARE gated here.
  *
  * Unlike the live gate, a test may be in any file: the unit tests here are grouped by what they test,
- * not by Java's classes. This reads sources only. */
+ * not by Java's classes. This reads sources and the conformance recordings only. */
 describe("Java unit test parity", () => {
   const java = javaUnitTests();
 
   it("reads Java's unit tests", () => {
     expect(java.size).toBeGreaterThan(20);
     expect([...java.values()].reduce((n, methods) => n + methods.length, 0)).toBeGreaterThan(150);
+    expect(java.has("GroupServiceTest")).toBe(false); // every test records its calls
+    expect(java.get("ChangeSetServiceTest")).toContain("worksWithinAChangeSetAndEndsIt"); // unrecorded test in a Conformance class is gated
+    expect(java.get("ChangeSetServiceTest")).not.toContain("beginsEndsAndUndoes"); // recorded method in the same class is not gated here
   });
 
   it("has every Java unit test, by its name, or says why not", () => {

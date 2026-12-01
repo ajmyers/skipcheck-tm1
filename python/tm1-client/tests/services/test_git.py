@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from skipcheck_tm1._sync.services.git import GitCommitDetails, GitCredentials
-from skipcheck_tm1.model import GitPlanExecutionMode, GitPullPlan, GitPushPlan
+from skipcheck_tm1.model import GitPlan, GitPlanExecutionMode, GitPullPlan, GitPushPlan
 
 from ..conftest import Api, FakeTm1, target
 
@@ -22,14 +22,29 @@ def body(request: httpx2.Request) -> object:
 TOKEN = GitCredentials.password("tm1-bot", "s3cret")
 
 
-def test_credentials_hide_their_secrets() -> None:
+def test_keeps_the_secrets_out_of_to_string() -> None:
     assert repr(TOKEN) == "GitCredentials[username=tm1-bot, password=***, sshKey=none]"
     assert "s3cret" not in str(TOKEN) and TOKEN.password == "s3cret"
-    ssh = GitCredentials.ssh_key("pub", "priv", None)
+    ssh = GitCredentials.ssh_key("pub", "priv", "my-secret-passphrase")
     assert repr(ssh) == "GitCredentials[username=None, password=none, sshKey=***]"
+    assert "priv" not in str(ssh) and "my-secret-passphrase" not in str(ssh)
     assert GitCredentials.none() == GitCredentials()
+    assert repr(GitCredentials.none()) == "GitCredentials[username=None, password=none, sshKey=none]"
+
+
+def test_a_commit_needs_each_part() -> None:
+    with pytest.raises(TypeError):
+        GitCommitDetails(None, "a", "e")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
         GitCommitDetails("m", None, "e")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        GitCommitDetails("m", "a", None)  # type: ignore[arg-type]
+
+
+def test_a_plan_of_an_unknown_kind_cant_be_executed(api: Api, fake: FakeTm1) -> None:
+    with pytest.raises(ValueError, match="push or pull plan"):
+        api.run(api.client.git.execute(GitPlan(id="p9")))
+    assert fake.requests == []
 
 
 def test_init_status_uninit_and_deploy(api: Api, fake: FakeTm1) -> None:

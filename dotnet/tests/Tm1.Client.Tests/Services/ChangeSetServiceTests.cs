@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Skipcheck.Tm1.Client.Session;
 
@@ -39,7 +40,7 @@ public class ChangeSetServiceTests
     }
 
     [Fact]
-    public async Task WorksWithinAChangeSet()
+    public async Task WorksWithinAChangeSetAndEndsIt()
     {
         var tm1 = _tm1.Client();
         var result = await tm1.ChangeSets.WithinAsync(async session =>
@@ -69,7 +70,6 @@ public class ChangeSetServiceTests
     [Fact]
     public async Task DoesNoWorkIfTheChangeSetCantBegin()
     {
-        // Java: doesNoWorkIfTheChangeSetCantBegin
         _tm1.Respond = _ =>
             FakeTm1.Json(
                 new Dictionary<string, object?>
@@ -90,18 +90,37 @@ public class ChangeSetServiceTests
     }
 
     [Fact]
-    public async Task StreamsWithinAChangeSetAndEndsItHoweverTheStreamEnds()
+    public async Task StreamsWithinAChangeSetAndEndsIt()
     {
         var tm1 = _tm1.Client();
         Assert.Equal([1, 2, 3], await tm1.ChangeSets.WithinAsync(Numbers).ToListAsync());
         Assert.Equal(["BeginChangeSet", "Cubes('Sales')/tm1.Update?!ChangeSet=7", "EndChangeSet"], _tm1.Requests.Select(r => r.Target));
+    }
 
-        _tm1.Requests.Clear();
+    [Fact]
+    public async Task EndsTheChangeSetWhenTheWorkIsCancelled()
+    {
+        var tm1 = _tm1.Client();
         await foreach (var _ in tm1.ChangeSets.WithinAsync(Numbers))
         {
             break;
         }
-        Assert.Equal("EndChangeSet", _tm1.Last.Target);
+        Assert.Equal(["BeginChangeSet", "Cubes('Sales')/tm1.Update?!ChangeSet=7", "EndChangeSet"], _tm1.Requests.Select(r => r.Target));
+
+        _tm1.Requests.Clear();
+        using var cancel = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            tm1.ChangeSets.WithinAsync<int>(
+                async _ =>
+                {
+                    await cancel.CancelAsync();
+                    cancel.Token.ThrowIfCancellationRequested();
+                    return 1;
+                },
+                cancel.Token
+            )
+        );
+        Assert.Equal(["BeginChangeSet", "EndChangeSet"], _tm1.Requests.Select(r => r.Target));
     }
 
     private static async IAsyncEnumerable<int> Numbers(Tm1Session session)

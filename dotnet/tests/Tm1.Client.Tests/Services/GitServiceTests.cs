@@ -79,7 +79,13 @@ public class GitServiceTests
         Assert.Equal("POST GitPlans('p1')/tm1.GitPushPlan/tm1.Execute", Sent);
         await tm1.Git.ExecuteAsync(pull);
         Assert.Equal("POST GitPlans('p2')/tm1.GitPullPlan/tm1.Execute", Sent);
-        await Assert.ThrowsAsync<ArgumentException>(() => tm1.Git.ExecuteAsync(new GitPlan { Id = "p3" }));
+    }
+
+    [Fact]
+    public async Task APlanOfAnUnknownKindCantBeExecuted()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() => _tm1.Client().Git.ExecuteAsync(new GitPlan { Id = "p3" }));
+        Assert.Empty(_tm1.Requests);
     }
 
     [Fact]
@@ -100,10 +106,18 @@ public class GitServiceTests
     }
 
     [Fact]
-    public void KeepsPasswordsOutOfToString()
+    public void KeepsTheSecretsOutOfToString()
     {
         Assert.Equal("GitCredentials[username=me, password=***, sshKey=none]", GitCredentials.Password("me", "s3cret").ToString());
         Assert.Equal("GitCredentials[username=, password=none, sshKey=***]", GitCredentials.SshKey("pub", "priv", "phrase").ToString());
-        Assert.Throws<ArgumentNullException>(() => new GitCommitDetails("message", null!, "a@example.com"));
+        Assert.Equal("GitCredentials[username=, password=none, sshKey=none]", GitCredentials.None().ToString());
+    }
+
+    [Fact]
+    public void ACommitNeedsEachPart()
+    {
+        Assert.Throws<ArgumentNullException>(() => new GitCommitDetails(null!, "a", "a@example.com"));
+        Assert.Throws<ArgumentNullException>(() => new GitCommitDetails("m", null!, "a@example.com"));
+        Assert.Throws<ArgumentNullException>(() => new GitCommitDetails("m", "a", null!));
     }
 }

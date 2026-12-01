@@ -16,11 +16,11 @@ async function joined(chunks: AsyncIterable<Uint8Array>): Promise<string> {
 }
 
 /** ContentService and ContentPath against a fake TM1: each method sends what the Java client's
- * does (the Java client has no unit test of its own for these; this is the .NET client's
- * ContentServiceTests, with Java's requests). */
+ * does, and path construction and entry lookup match Java's ContentServiceTest. */
 describe("ContentService", () => {
-  it("finds children by ID", () => {
-    const notes = ContentPath.applications().child("Planning").child("notes.txt.blob");
+  it("builds paths by id in each scope", () => {
+    const planning = ContentPath.applications().child("Planning");
+    const notes = planning.child("notes.txt.blob");
     expect(notes.path().toString()).toBe("Contents('Applications')/Contents('Planning')/Contents('notes.txt.blob')");
     expect(notes.toString()).toBe("Applications/Planning/notes.txt.blob");
     expect(notes.inBlobs()).toBe(false);
@@ -31,10 +31,24 @@ describe("ContentService", () => {
     expect(ContentPath.files().path().toString()).toBe("Contents('Files')");
     expect(ContentPath.home().path().toString()).toBe("Contents('Home')");
     expect(ContentPath.session().path().toString()).toBe("Contents('Session')");
+    expect(ContentPath.root("Other").path().toString()).toBe("Contents('Other')");
 
+    const mine = planning.child("mine", ContentScope.Private).child("x.blob");
+    expect(mine.path().toString()).toBe("Contents('Applications')/Contents('Planning')/PrivateContents('mine')/Contents('x.blob')");
+    expect(mine.toString()).toBe("Applications/Planning/(private) mine/x.blob");
+    expect(ContentPath.root("O'Brien").path().toString()).toBe("Contents('O''Brien')");
+    expect(planning.child("x").equals(ContentPath.root("Applications").child("Planning").child("x", ContentScope.Public))).toBe(true);
+    expect(planning.child("x").equals(planning.child("x", ContentScope.Private))).toBe(false);
+    expect(ContentScope.navigation(ContentScope.Private)).toBe("PrivateContents");
+    expect(ContentScope.navigation(ContentScope.Public)).toBe("Contents");
+    // Immutable: a child is a new path
+    const apps = ContentPath.applications();
+    apps.child("x");
+    expect(apps.toString()).toBe("Applications");
+  });
+
+  it("finds a child by the id of the entry tm one returned", () => {
     const mine = ContentPath.applications().child("mine", ContentScope.Private);
-    expect(mine.path().toString()).toBe("Contents('Applications')/PrivateContents('mine')");
-    expect(mine.toString()).toBe("Applications/(private) mine");
     expect(
       ContentPath.root("Applications")
         .child("notes.txt.blob")
@@ -52,20 +66,12 @@ describe("ContentService", () => {
     ).toBe(true);
     expect(ContentPath.applications().child({ ID: "mine" }, ContentScope.Private).equals(mine)).toBe(true);
     expect(ContentPath.applications().child({ Name: "mine" }, ContentScope.Private).equals(mine)).toBe(true);
-    expect(mine.equals(ContentPath.applications().child("mine"))).toBe(false);
-    expect(ContentPath.root("O'Brien").path().toString()).toBe("Contents('O''Brien')");
     for (const missing of [{}, { ID: "" }, { Name: "" }, { ID: "", Name: "" }]) {
       expect(() => ContentPath.applications().child(missing)).toThrow(RangeError);
     }
     expect(() => ContentPath.applications().child(null as unknown as Entry)).toThrow(TypeError);
     expect(() => ContentPath.applications().child({ Name: "x" }, null as unknown as ContentScope)).toThrow(TypeError);
     expect(() => ContentPath.root(null as unknown as string)).toThrow(TypeError);
-    expect(ContentScope.navigation(ContentScope.Private)).toBe("PrivateContents");
-    expect(ContentScope.navigation(ContentScope.Public)).toBe("Contents");
-    // Immutable: a child is a new path
-    const apps = ContentPath.applications();
-    apps.child("x");
-    expect(apps.toString()).toBe("Applications");
   });
 
   it("lists, gets and deletes", async () => {

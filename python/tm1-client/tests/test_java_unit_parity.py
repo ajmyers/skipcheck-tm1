@@ -11,16 +11,18 @@ another: a behaviour change starts with a Java test, and this fails until that t
   reason`` for a whole class. A line naming a class or a test Java doesn't have, or a test this
   client has after all, fails too, so the list can't rot.
 
-Two kinds of Java test class are someone else's to check, and aren't read here: the live tests
-(``*Tm1Test``, ``*BehaviorTest``: tests/test_java_live_parity.py), and the service tests that record
-their calls (``new Conformance()``: every client replays the recordings in spec/conformance).
+Two kinds of Java test are someone else's to check, and aren't read here: the live tests
+(``*Tm1Test``, ``*BehaviorTest``: tests/test_java_live_parity.py), and the individual service test
+methods recorded in ``spec/conformance/calls/*.json`` (every client replays those recordings).
+Unrecorded test methods inside a ``new Conformance(`` class ARE read here.
 
 Unlike the live gate, a test may be in any file: the unit tests here are grouped by what they test,
-not by Java's classes. This reads sources only.
+not by Java's classes. This reads sources and the conformance recordings only.
 """
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
@@ -29,22 +31,36 @@ from .test_java_live_parity import exclusions, java_tests, named, python_tests_i
 
 ROOT = Path(__file__).resolve().parents[3]
 JAVA = ROOT / "java" / "tm1-client" / "src" / "test" / "java"
+CALLS = ROOT / "spec" / "conformance" / "calls"
 TESTS = Path(__file__).resolve().parent
 EXCLUDED = Path(__file__).resolve().parents[1] / "coverage" / "unit-excluded.txt"
 
 _LIVE = ("Tm1Test", "BehaviorTest")
-_RECORDS = "new Conformance("
+
+
+def recorded_conformance_tests() -> set[tuple[str, str]]:
+    """Every ``(ClassName, methodName)`` recorded in ``spec/conformance/calls/*.json``."""
+    out: set[tuple[str, str]] = set()
+    for path in sorted(CALLS.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for case in data.get("cases", []):
+            parts = case["id"].split("#")
+            if len(parts) >= 2:
+                out.add((parts[0], parts[1]))
+    assert out, f"no recorded conformance calls found in {CALLS}"
+    return out
 
 
 def java_unit_tests() -> dict[str, list[str]]:
-    """Each Java unit test class that is neither live nor recorded, with its test methods."""
+    """Each Java unit test class (neither live nor fully recorded), with its unrecorded test methods."""
+    recorded = recorded_conformance_tests()
     out: dict[str, list[str]] = {}
     for path in sorted(JAVA.rglob("*Test.java")):
-        source = path.read_text(encoding="utf-8")
-        if path.stem.endswith(_LIVE) or _RECORDS in source:
+        if path.stem.endswith(_LIVE):
             continue
+        source = path.read_text(encoding="utf-8")
         assert path.stem not in out, f"two Java classes named {path.stem}"
-        tests = java_tests(source)
+        tests = [method for method in java_tests(source) if (path.stem, method) not in recorded]
         if tests:
             out[path.stem] = tests
     return out
@@ -111,10 +127,13 @@ def test_every_java_unit_test_is_here_or_excluded_with_a_reason() -> None:
 # The gate itself
 
 
-def test_leaves_out_the_live_tests_and_those_that_record_conformance_calls() -> None:
+def test_leaves_out_the_live_tests_and_recorded_conformance_methods() -> None:
     java = java_unit_tests()
     assert [c for c in java if c.endswith(_LIVE)] == []
-    assert "CubeServiceTest" not in java, "it records conformance calls"
+    assert "CubeServiceTest" not in java, "every test in CubeServiceTest records conformance calls"
+    assert "ChangeSetServiceTest" in java, "unrecorded tests in a Conformance class are gated"
+    assert "worksWithinAChangeSetAndEndsIt" in java["ChangeSetServiceTest"]
+    assert "beginsEndsAndUndoes" not in java["ChangeSetServiceTest"], "recorded conformance test"
     assert "Tm1SessionTest" in java
 
 

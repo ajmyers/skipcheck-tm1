@@ -42,3 +42,6 @@ Tm1SessionTest#streamsPutBodiesOnTm1V12: checks Java's reactive Publisher<DataBu
 
 # A check over every client's source, run once in Java
 OperationParametersCheckedTest: Java's test reads every client's services as text (this one's included) for requires(operation.capability()), so it already holds this client to passing the operation
+
+# Java-only overload split: TypeScript takes an optional nullable before parameter on one method
+HierarchyServiceTest#theOverloadWithBeforeNeedsOne: HierarchyService.setElement has one signature with optional before?: string | null where null/undefined appends last; there is no separate before-only overload

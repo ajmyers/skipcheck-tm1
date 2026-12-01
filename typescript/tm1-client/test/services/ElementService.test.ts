@@ -34,14 +34,18 @@ describe("ElementService", () => {
     expect([tm1.last.method, tm1.last.target]).toEqual(["DELETE", `${ELEMENTS}('West')`]);
   });
 
-  it("refuses an update with a name or attributes", () => {
+  it("an update with a name or attributes is refused", () => {
     const tm1 = new FakeTm1();
     const client = tm1.client();
     // Refused at compile time: ElementPatch offers neither, as TM1 ignores the name and refuses
     // Attributes in an element's PATCH
     expect(Object.getOwnPropertyNames(ElementPatchBuilder.prototype)).not.toContain("name");
     expect(Object.getOwnPropertyNames(ElementPatchBuilder.prototype)).not.toContain("attributes");
-    void client;
+    // And refused at runtime if a caller without the compiler (JavaScript) passes Name or Attributes
+    const withName = ElementCreate.builder().name("East").build() as unknown as ElementPatch;
+    const withAttributes = new ElementPatch(new Map([["Attributes", { Caption: "West" }]]));
+    expect(() => client.elements.update("Region", "Region", "West", withName)).toThrow(RangeError);
+    expect(() => client.elements.update("Region", "Region", "West", withAttributes)).toThrow(RangeError);
     expect(tm1.requests).toEqual([]);
   });
 
@@ -73,6 +77,19 @@ describe("ElementService", () => {
     expect(tm1.last.text).toBe(`{"Element@odata.bind":"${ELEMENTS}('West')","Weight":2}`);
     await client.elements.setComponent("Region", "Region", "Total", "West", "East", -1.0);
     expect(tm1.last.text).toBe(`{"Element@odata.bind":"${ELEMENTS}('West')","Before@odata.bind":"${ELEMENTS}('East')","Weight":-1}`);
+  });
+
+  it("the overload with before needs one", () => {
+    const tm1 = new FakeTm1();
+    const client = tm1.client();
+    const signal = new AbortController().signal;
+    expect(() => client.elements.setComponent("Region", "Region", "Total", "West", null as unknown as string, 1.0)).toThrow(TypeError);
+    expect(() => client.elements.setComponent("Region", "Region", "Total", "West", undefined as unknown as string, 1.0)).toThrow(TypeError);
+    expect(() => client.elements.setComponent("Region", "Region", "Total", "West", undefined as unknown as number, { signal })).toThrow(TypeError);
+    expect(() =>
+      client.elements.setComponent("Region", "Region", "Total", "West", undefined as unknown as string, undefined as unknown as number, { signal }),
+    ).toThrow(TypeError);
+    expect(tm1.requests).toEqual([]);
   });
 
   it("runs the element's operations", async () => {

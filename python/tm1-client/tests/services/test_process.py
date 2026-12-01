@@ -5,6 +5,7 @@ against a fake TM1: each method sends what the Java client's does."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -236,7 +237,7 @@ def test_finishes_a_run_by_removing_breakpoints_and_resuming(api: Api, fake: Fak
     ]
 
 
-def test_debugging_finishes_however_the_work_ends(api: Api, fake: FakeTm1) -> None:
+def test_debugging_finishes_the_run_when_the_work_fails(api: Api, fake: FakeTm1) -> None:
     _finishing(fake, pauses=1)
     seen = []
 
@@ -257,6 +258,8 @@ def test_debugging_finishes_however_the_work_ends(api: Api, fake: FakeTm1) -> No
     assert seen == ["c1"]
     assert target(fake.last) == "POST ProcessDebugContexts('c1')/tm1.Continue"
 
+
+def test_debugging_finishes_the_run_after_the_work(api: Api, fake: FakeTm1) -> None:
     _finishing(fake, pauses=1)
     if api.flavor == "async":
 
@@ -269,10 +272,39 @@ def test_debugging_finishes_however_the_work_ends(api: Api, fake: FakeTm1) -> No
             return "done " + context.id
 
     assert api.run(api.client.process_debugging.debugging("Load", {"p": 1}, ok)) == "done c1"
-    # As the Java client's ProcessDebugServiceTest.debuggingFinishesTheRunAfterTheWork: debugged
-    # with the parameters, then finished
     debug = next(r for r in reversed(fake.requests) if r.url.path.endswith("tm1.Debug"))
     assert json.loads(debug.content) == {"Parameters": [{"Name": "p", "Value": 1}]}
+    assert target(fake.last) == "POST ProcessDebugContexts('c1')/tm1.Continue"
+
+
+def test_debugging_finishes_the_run_when_its_cancelled(api: Api, fake: FakeTm1) -> None:
+    _finishing(fake, pauses=1)
+    if api.flavor == "async":
+        started = asyncio.Event()
+
+        async def blocked(context: Any) -> str:
+            started.set()
+            await asyncio.Event().wait()
+            return "never"
+
+        async def scenario() -> None:
+            task = asyncio.create_task(api.client.process_debugging.debugging("Load", {}, blocked))
+            await asyncio.wait_for(started.wait(), 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 5)
+
+        api.run(scenario())
+    else:
+
+        class Cancelled(BaseException):
+            pass
+
+        def cancelled(context: Any) -> str:
+            raise Cancelled
+
+        with pytest.raises(Cancelled):
+            api.run(api.client.process_debugging.debugging("Load", {}, cancelled))
     assert target(fake.last) == "POST ProcessDebugContexts('c1')/tm1.Continue"
 
 

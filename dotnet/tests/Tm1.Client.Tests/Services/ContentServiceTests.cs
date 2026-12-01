@@ -21,9 +21,10 @@ public class ContentServiceTests
     private string Sent => $"{_tm1.Last.Method} {_tm1.Last.Target}";
 
     [Fact]
-    public void PathsFindChildrenById()
+    public void BuildsPathsByIdInEachScope()
     {
-        var notes = ContentPath.Applications().Child("Planning").Child("notes.txt.blob");
+        var planning = ContentPath.Applications().Child("Planning");
+        var notes = planning.Child("notes.txt.blob");
         Assert.Equal("Contents('Applications')/Contents('Planning')/Contents('notes.txt.blob')", notes.Path().ToString());
         Assert.Equal("Applications/Planning/notes.txt.blob", notes.ToString());
         Assert.False(notes.InBlobs());
@@ -34,19 +35,35 @@ public class ContentServiceTests
         Assert.Equal("Contents('Files')", ContentPath.Files().Path().ToString());
         Assert.Equal("Contents('Home')", ContentPath.Home().Path().ToString());
         Assert.Equal("Contents('Session')", ContentPath.Session().Path().ToString());
+        Assert.Equal("Contents('Other')", ContentPath.Root("Other").Path().ToString());
 
-        var mine = ContentPath.Applications().Child("mine", ContentScope.Private);
-        Assert.Equal("Contents('Applications')/PrivateContents('mine')", mine.Path().ToString());
-        Assert.Equal("Applications/(private) mine", mine.ToString());
+        var mine = planning.Child("mine", ContentScope.Private).Child("x.blob");
+        Assert.Equal("Contents('Applications')/Contents('Planning')/PrivateContents('mine')/Contents('x.blob')", mine.Path().ToString());
+        Assert.Equal("Applications/Planning/(private) mine/x.blob", mine.ToString());
+        Assert.Equal("Contents('Applications')/Contents('Planning')/Contents('Joe''s')", planning.Child("Joe's").Path().ToString());
+        Assert.Equal(ContentPath.Root("Applications").Child("Planning").Child("x", ContentScope.Public), planning.Child("x"));
+        Assert.Equal(ContentPath.Root("Applications").Child("Planning").Child("x", ContentScope.Public).GetHashCode(), planning.Child("x").GetHashCode());
+        Assert.NotEqual(planning.Child("x", ContentScope.Private), planning.Child("x"));
+        Assert.Equal("Contents", ContentScope.Public.Navigation());
+        Assert.Equal("PrivateContents", ContentScope.Private.Navigation());
+    }
+
+    [Fact]
+    public void FindsAChildByTheIdOfTheEntryTmOneReturned()
+    {
+        var planning = ContentPath.Applications().Child("Planning");
+        var mine = planning.Child("mine", ContentScope.Private);
         Assert.Equal(
-            ContentPath.Root("Applications").Child("notes.txt.blob"),
-            ContentPath.Applications().Child(new Folder { Id = "notes.txt.blob", Name = "notes.txt" })
+            ContentPath.Root("Applications").Child("Planning").Child("notes.txt.blob"),
+            planning.Child(new Folder { Id = "notes.txt.blob", Name = "notes.txt" })
         );
-        Assert.Equal(ContentPath.Applications().Child("Planning"), ContentPath.Applications().Child(new Folder { Name = "Planning" }));
-        Assert.Equal(ContentPath.Applications().Child("Planning"), ContentPath.Applications().Child(new Folder { Id = "", Name = "Planning" }));
-        Assert.Equal(mine, ContentPath.Applications().Child(new Folder { Name = "mine" }, ContentScope.Private));
-        Assert.Equal(ContentPath.Applications().Child("Planning").GetHashCode(), ContentPath.Applications().Child("Planning").GetHashCode());
-        Assert.NotEqual(mine, ContentPath.Applications().Child("mine"));
+        Assert.Equal(
+            planning.Child("notes.txt.blob", ContentScope.Private),
+            planning.Child(new Folder { Id = "notes.txt.blob", Name = "notes.txt" }, ContentScope.Private)
+        );
+        Assert.Equal(planning.Child("Planning"), planning.Child(new Folder { Name = "Planning" }));
+        Assert.Equal(planning.Child("Planning"), planning.Child(new Folder { Id = "", Name = "Planning" }));
+        Assert.Equal(mine, planning.Child(new Folder { Name = "mine" }, ContentScope.Private));
         foreach (
             var missing in new[]
             {
@@ -57,10 +74,11 @@ public class ContentServiceTests
             }
         )
         {
-            Assert.Throws<ArgumentException>(() => ContentPath.Applications().Child(missing));
+            Assert.Throws<ArgumentException>(() => planning.Child(missing));
         }
-        Assert.Throws<ArgumentNullException>(() => ContentPath.Applications().Child((Entry)null!));
-        Assert.Equal("PrivateContents", ContentScope.Private.Navigation());
+        Assert.Throws<ArgumentNullException>(() => planning.Child((Entry)null!));
+        Assert.Throws<ArgumentNullException>(() => planning.Child((string)null!));
+        Assert.Throws<ArgumentNullException>(() => ContentPath.Root(null!));
     }
 
     [Fact]

@@ -41,7 +41,7 @@ describe("UserService", () => {
     expect([tm1.last.method, tm1.last.target]).toEqual(["DELETE", "Users('jsmith')"]);
   });
 
-  it("refuses an update with groups, at once", () => {
+  it("refuses an update that sets groups", () => {
     // UserPatch offers no Groups: a PATCH with them replaces them, and setGroups sets them (#361)
     expect("groups" in UserPatch.builder()).toBe(false);
     expect("bindGroups" in UserPatch.builder()).toBe(false);

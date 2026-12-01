@@ -24,7 +24,7 @@ def body(request: httpx2.Request) -> object:
 PLANNING = ContentPath.applications().child("Planning")
 
 
-def test_paths_find_children_by_id() -> None:
+def test_builds_paths_by_id_in_each_scope() -> None:
     notes = ContentPath.applications().child("Planning").child("notes.txt.blob")
     assert str(notes.path()) == "Contents('Applications')/Contents('Planning')/Contents('notes.txt.blob')"
     assert str(notes) == "Applications/Planning/notes.txt.blob"
@@ -32,8 +32,28 @@ def test_paths_find_children_by_id() -> None:
     assert str(private.path()) == "Contents('Applications')/Contents('Planning')/PrivateContents('mine')"
     assert str(private) == "Applications/Planning/(private) mine"
     assert PLANNING.child(scope=ContentScope.PRIVATE, id="x") == PLANNING.child("x", ContentScope.PRIVATE)
+    assert PLANNING.child("x") != PLANNING.child("x", ContentScope.PRIVATE)
+    assert hash(PLANNING.child("x")) == hash(ContentPath.applications().child("Planning").child("x"))
+    assert str(ContentPath.applications().child("Joe's").path()) == "Contents('Applications')/Contents('Joe''s')"
+    assert ContentPath.blobs().in_blobs() and not PLANNING.in_blobs()
+    assert not ContentPath.files().in_blobs()
+    assert not ContentPath.home().in_blobs()
+    assert not ContentPath.session().in_blobs()
+    assert ContentPath.root("Blobs") == ContentPath.blobs()
+    assert str(ContentPath.root("Other").path()) == "Contents('Other')"
+    assert str(ContentPath.files().path()) == "Contents('Files')"
+    assert str(ContentPath.home().path()) == "Contents('Home')"
+    assert str(ContentPath.session().path()) == "Contents('Session')"
+    assert ContentScope.PUBLIC.navigation() == "Contents"
+    assert ContentScope.PRIVATE.navigation() == "PrivateContents"
+    # One class for both flavors' behaviour: the asyncio one is the same code
+    assert str(AsyncContentPath.applications().child("x").path()) == "Contents('Applications')/Contents('x')"
+
+
+def test_finds_a_child_by_the_id_of_the_entry_tm_one_returned() -> None:
     # As TM1 returned it: by its ID on TM1 11, falling back to Name on TM1 12
     assert PLANNING.child(Folder(name="Guide", id="Guide.extr")) == PLANNING.child("Guide.extr")
+    assert PLANNING.child(Folder(name="Guide", id="Guide.extr"), ContentScope.PRIVATE) == PLANNING.child("Guide.extr", ContentScope.PRIVATE)
     assert PLANNING.child(Folder(name="Guide")) == PLANNING.child("Guide")
     assert PLANNING.child(Folder(name="Guide", id="")) == PLANNING.child("Guide")
     assert PLANNING.child(Folder(name="Guide"), ContentScope.PRIVATE) == PLANNING.child("Guide", ContentScope.PRIVATE)
@@ -43,18 +63,11 @@ def test_paths_find_children_by_id() -> None:
     with pytest.raises(TypeError):
         PLANNING.child(None)
     with pytest.raises(TypeError):
+        PLANNING.child("x", scope=None)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
         PLANNING.child(Folder(name="Guide"), scope=None)  # type: ignore[arg-type]
-    assert ContentPath.blobs().in_blobs() and not PLANNING.in_blobs()
-    assert not ContentPath.files().in_blobs()
-    assert not ContentPath.home().in_blobs()
-    assert not ContentPath.session().in_blobs()
-    assert ContentPath.root("Blobs") == ContentPath.blobs()
-    assert str(ContentPath.files().path()) == "Contents('Files')"
-    assert str(ContentPath.home().path()) == "Contents('Home')"
-    assert str(ContentPath.session().path()) == "Contents('Session')"
-    assert ContentScope.PRIVATE.navigation() == "PrivateContents"
-    # One class for both flavors' behaviour: the asyncio one is the same code
-    assert str(AsyncContentPath.applications().child("x").path()) == "Contents('Applications')/Contents('x')"
+    with pytest.raises(TypeError):
+        ContentPath.root(None)  # type: ignore[arg-type]
 
 
 def test_reads_the_tree(api: Api, fake: FakeTm1) -> None:
