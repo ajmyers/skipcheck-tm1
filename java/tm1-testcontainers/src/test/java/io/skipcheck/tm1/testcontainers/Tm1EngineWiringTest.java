@@ -24,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
+import org.testcontainers.lifecycle.Startable;
+import org.testcontainers.utility.DockerImageName;
 
 import com.sun.net.httpserver.HttpServer;
 import tools.jackson.databind.json.JsonMapper;
@@ -741,6 +743,61 @@ class Tm1EngineWiringTest {
 	}
 
 	@Test
+	void aNetworkDockerWontRemoveDoesntFailTheEnginesStop() {
+		// A container of someone else's still on it: it can't take the network over, so
+		// the engine tries, Docker refuses, and Testcontainers removes it after the run
+		var sidecar = new Sidecar();
+		var engine = new Tm1EngineContainer(SOURCE);
+		var stuck = ownNetwork(engine, new Recording(true));
+		sidecar.withNetwork(stuck);
+		engine.dependsOn(sidecar);
+		engine.stop();
+		assertThat(stuck.closed).isOne();
+	}
+
+	@Test
+	void aFailedStartWaitsForTheTm1ServerItIsStarting() {
+		// Something else the engine depends on fails at once, while the server is still
+		// starting: the engine waits for it before stopping, so the server takes the
+		// network over rather than having it removed from under it
+		var server = new Created(TM1) {
+			@Override
+			public void start() {
+				try {
+					Thread.sleep(300);
+				}
+				catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+				created = true;
+			}
+		};
+		var engine = new Tm1EngineContainer(SOURCE) {
+			{
+				// Nothing here starts a container: not the datastore either
+				dependencies.remove(getDatastore());
+			}
+		};
+		var own = ownNetwork(engine, new Recording(false));
+		engine.withPassThrough(server);
+		engine.dependsOn(new Startable() {
+			@Override
+			public void start() {
+				throw new IllegalStateException("can't start");
+			}
+
+			@Override
+			public void stop() {
+			}
+		});
+		assertThatThrownBy(engine::start).hasMessage("can't start");
+		assertThat(server.created).isTrue();
+		assertThat(own.closed).isZero();
+		server.stop();
+		assertThat(own.closed).isOne();
+	}
+
+	@Test
 	void removesItsOwnNetworkWhenItStops() {
 		var engine = new Tm1EngineContainer(SOURCE);
 		var own = ownNetwork(engine, new Recording(false));
@@ -869,6 +926,20 @@ class Tm1EngineWiringTest {
 		public void stop() {
 			created = false;
 			super.stop();
+		}
+
+	}
+
+	/** A container of someone else's, created as far as stop() asks. */
+	static final class Sidecar extends GenericContainer<Sidecar> {
+
+		Sidecar() {
+			super(DockerImageName.parse("sidecar:test"));
+		}
+
+		@Override
+		public String getContainerId() {
+			return "created";
 		}
 
 	}
