@@ -13,18 +13,30 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.ContainerLaunchException;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
+import org.testcontainers.lifecycle.Startable;
 import org.testcontainers.utility.DockerImageName;
 
 import com.github.dockerjava.api.command.InspectContainerResponse;
@@ -158,6 +170,15 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 
 	private final List<Bind> binds = new ArrayList<>();
 
+	private static final Logger LOG = LoggerFactory.getLogger(Tm1EngineContainer.class);
+
+	// Where what an engine depends on starts: each start blocks, for minutes
+	private static final ExecutorService STARTING = Executors.newCachedThreadPool(task -> {
+		Thread thread = new Thread(task, "tm1-engine-dependency");
+		thread.setDaemon(true);
+		return thread;
+	});
+
 	private final GenericContainer<?> datastore;
 
 	// instance/database, in the order they were added
@@ -180,6 +201,11 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 	private @Nullable JsonNode credentials;
 
 	private @Nullable Tm1Version version;
+
+	// The network the engine made for itself and its datastore, which it removes when it
+	// stops; not one it was given, which is the giver's. Not final: a test puts one there
+	// that records being removed
+	Network ownNetwork = Network.newNetwork();
 
 	/**
 	 * A container that gets TM1 from {@code source}, with the default image for it.
@@ -226,13 +252,14 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 				"mongodb://" + DATASTORE_USER + ":" + DATASTORE_PASSWORD + "@" + DATASTORE_ALIAS + ":27017");
 		dependsOn(datastore);
 		// A network of their own unless one is given. It's made in Docker only when used.
-		withNetwork(Network.newNetwork());
+		withNetwork(ownNetwork);
 		mountSource();
 	}
 
 	/**
 	 * Puts the engine, and its datastore with it, on a network. They have one of their
-	 * own unless this is called.
+	 * own unless this is called, which the engine removes when it stops; a network that's
+	 * given is never removed by the engine.
 	 * @param network the network
 	 * @return this container
 	 */
@@ -818,22 +845,95 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 		// And before the TM1 server, and the Cognos behind it, take minutes to start
 		usersForTheImage();
 		try {
-			super.start();
+			startDependencies();
+			// Started: Testcontainers would start each again, and what isn't a container
+			// may not take that
+			Set<Startable> started = new LinkedHashSet<>(dependencies);
+			dependencies.clear();
+			try {
+				super.start();
+			}
+			finally {
+				dependencies.addAll(started);
+			}
 		}
 		catch (Throwable e) {
 			// Testcontainers stops the engine it couldn't start, not what it depends on.
-			// Any
-			// failure: one of what it depends on comes as a checked exception, thrown
-			// unchecked
-			datastore.stop();
+			// Any failure: one of what it depends on comes as a checked exception, thrown
+			// unchecked. Stopped as a whole: the datastore, and the network the engine
+			// made, which a TM1 server or a Keycloak it started takes with it when
+			// stopped
+			try {
+				stop();
+			}
+			catch (RuntimeException suppressed) {
+				e.addSuppressed(suppressed);
+			}
 			throw e;
 		}
 	}
 
-	/** Puts the engine and its datastore on one network: the one given, or a new one. */
+	/**
+	 * Starts what the engine depends on, at once, as Testcontainers would, but waits for
+	 * every start to end before throwing the first failure. Testcontainers' own
+	 * (Startables.deepStart) fails as soon as one fails, while a TM1 server or a Keycloak
+	 * may still be starting: the engine's stop would then find it not there yet, and
+	 * remove the network from under it, or lose the hand-over.
+	 */
+	private void startDependencies() {
+		Map<Startable, CompletableFuture<Void>> started = new HashMap<>();
+		AtomicReference<@Nullable Throwable> first = new AtomicReference<>();
+		try {
+			startAll(started, getDependencies(), first).join();
+		}
+		catch (CompletionException e) {
+			// The first to fail, as Testcontainers would throw
+			Throwable cause = first.get();
+			if (cause == null) {
+				cause = e.getCause() != null ? e.getCause() : e;
+			}
+			if (cause instanceof RuntimeException unchecked) {
+				throw unchecked;
+			}
+			if (cause instanceof Error error) {
+				throw error;
+			}
+			throw new IllegalStateException("Couldn't start what the engine depends on", cause);
+		}
+	}
+
+	/**
+	 * Starts each of {@code startables} once its own dependencies have started; done when
+	 * every one has, or has failed. Each is started once, however many depend on it; the
+	 * first start to fail is kept in {@code first}.
+	 */
+	private static CompletableFuture<Void> startAll(Map<Startable, CompletableFuture<Void>> started,
+			Collection<? extends Startable> startables, AtomicReference<@Nullable Throwable> first) {
+		List<CompletableFuture<Void>> all = new ArrayList<>();
+		for (Startable startable : startables) {
+			CompletableFuture<Void> future = started.get(startable);
+			if (future == null) {
+				future = startAll(started, startable.getDependencies(), first).thenRunAsync(() -> {
+					try {
+						startable.start();
+					}
+					catch (RuntimeException | Error e) {
+						first.compareAndSet(null, e);
+						throw e;
+					}
+				}, STARTING);
+				started.put(startable, future);
+			}
+			all.add(future);
+		}
+		// allOf waits for every one, failed or not
+		return CompletableFuture.allOf(all.toArray(CompletableFuture[]::new));
+	}
+
+	/** Puts the engine and its datastore on one network: the one given, or its own. */
 	private void joinNetwork() {
 		if (getNetwork() == null) {
-			withNetwork(Network.newNetwork());
+			withNetwork(ownNetwork);
 		}
 		datastore.withNetwork(getNetwork());
 		KeycloakContainer joined = keycloak;
@@ -936,14 +1036,132 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 		logger().info("TM1 {} is up at {} ({}), with {}", version, getUrl(), source.describe(), databases());
 	}
 
+	/**
+	 * Stops the engine, then its datastore, and removes the network if the engine made
+	 * it. A Keycloak or a TM1 server of yours that's still on that network keeps it until
+	 * it's stopped, and removes it then.
+	 */
 	@Override
 	public void stop() {
-		super.stop();
-		// Not a dependent: Testcontainers starts what this depends on, and leaves
-		// stopping to us
-		datastore.stop();
-		forgetCredentials();
-		version = null;
+		// Whatever removing the engine says, its datastore and its network aren't left
+		// behind; and its failure is the one thrown, with the datastore's suppressed
+		RuntimeException failed = null;
+		try {
+			super.stop();
+		}
+		catch (RuntimeException e) {
+			failed = e;
+		}
+		try {
+			// Not a dependent: Testcontainers starts what this depends on, and leaves
+			// stopping to us
+			datastore.stop();
+		}
+		catch (RuntimeException e) {
+			if (failed == null) {
+				failed = e;
+			}
+			else {
+				failed.addSuppressed(e);
+			}
+		}
+		finally {
+			forgetCredentials();
+			version = null;
+			releaseNetwork();
+		}
+		if (failed != null) {
+			throw failed;
+		}
+	}
+
+	/**
+	 * Removes the network the engine made, now that it's stopped. Only its own: a network
+	 * it was given is whoever gave it's to remove. And not from under a Keycloak or a TM1
+	 * server that's still on it, which is the caller's to stop: Docker would refuse.
+	 * Whichever of them stops last removes it then.
+	 */
+	private void releaseNetwork() {
+		Network own = ownNetwork;
+		if (!Objects.equals(getNetwork(), own)) {
+			return;
+		}
+		List<GenericContainer<?>> left = stillOn(own);
+		if (left.isEmpty()) {
+			try {
+				own.close();
+			}
+			catch (RuntimeException e) {
+				// Something else is still on it (a container of yours that joined it):
+				// left to Testcontainers, which removes it when the run ends. The engine
+				// is stopped whatever removing it says
+				LOG.debug("Couldn't remove the engine's network", e);
+			}
+		}
+		for (GenericContainer<?> container : left) {
+			// Once for a network, however often the engine is stopped
+			Objects.requireNonNull(afterStopOf(container), "afterStop").put(own, () -> removeLeft(own));
+		}
+	}
+
+	/**
+	 * The containers the engine depends on, and theirs (a TM1 server's Cognos or Admin
+	 * Server), that are the caller's to stop and still there on a network. Not the
+	 * datastore, which the engine stops. Only this library's, which can take the network
+	 * over, as in the other languages: one of someone else's doesn't keep the engine from
+	 * trying to remove it, and Testcontainers removes it after the run if Docker refuses.
+	 */
+	private List<GenericContainer<?>> stillOn(Network network) {
+		List<GenericContainer<?>> found = new ArrayList<>();
+		Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		seen.add(this);
+		seen.add(datastore);
+		List<Object> waiting = new ArrayList<>(getDependencies());
+		while (!waiting.isEmpty()) {
+			Object next = waiting.remove(waiting.size() - 1);
+			if (!seen.add(next) || !(next instanceof GenericContainer<?> container)) {
+				continue;
+			}
+			waiting.addAll(container.getDependencies());
+			// Created, running or not: Docker won't remove a network a container is on
+			if (Objects.equals(container.getNetwork(), network) && container.getContainerId() != null
+					&& afterStopOf(container) != null) {
+				found.add(container);
+			}
+		}
+		return found;
+	}
+
+	/**
+	 * Removes a network the engine made and left under a container of the caller's, now
+	 * that one has stopped: unless another is still on it, whose stop comes here again,
+	 * or the engine was started on it again, whose own stop removes it.
+	 */
+	private void removeLeft(Network network) {
+		if ((getContainerId() != null || datastore.getContainerId() != null) && Objects.equals(getNetwork(), network)) {
+			return;
+		}
+		if (stillOn(network).isEmpty()) {
+			network.close();
+		}
+	}
+
+	/** Where a container of this library's keeps what's left to do when it stops. */
+	private static @Nullable AfterStop afterStopOf(GenericContainer<?> container) {
+		if (container instanceof Tm1ServerContainer server) {
+			return server.afterStop;
+		}
+		if (container instanceof KeycloakContainer keycloak) {
+			return keycloak.afterStop;
+		}
+		if (container instanceof CognosContainer cognos) {
+			return cognos.afterStop;
+		}
+		if (container instanceof Tm1AdminServerContainer admin) {
+			return admin.afterStop;
+		}
+		// Someone else's, which can't take the network over
+		return null;
 	}
 
 	/**

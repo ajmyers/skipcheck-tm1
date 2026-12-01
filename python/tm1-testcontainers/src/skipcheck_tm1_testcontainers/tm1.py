@@ -384,6 +384,11 @@ class Tm1ServerContainer(GenericContainer):
         except httpx2.HTTPError:
             self.logger.debug("Couldn't close the version-check session; TM1 will time it out", exc_info=True)
 
+    def stop(self, force: bool = True, delete_volume: bool = True) -> None:
+        """Stops the server, then removes a network a ``Tm1EngineContainer`` made and left under
+        it, if nothing else of yours is still on it."""
+        super().stop(force, delete_volume)
+
 
 class Tm1AdminServerContainer(GenericContainer):
     """A TM1 Admin Server that several :class:`Tm1ServerContainer` register with
@@ -421,3 +426,8 @@ class Tm1AdminServerContainer(GenericContainer):
     def container_is_started(self) -> None:
         """Called once the container is up: logs where it is and what it came from."""
         self.logger.info("TM1 Admin Server is up at %s (%s)", self.rest_url, self._source.describe())
+
+    def stop(self, force: bool = True, delete_volume: bool = True) -> None:
+        """Stops the Admin Server, then removes a network a ``Tm1EngineContainer`` made and left under
+        it, if nothing else of yours is still on it."""
+        super().stop(force, delete_volume)

@@ -64,10 +64,10 @@ class Network(_TcNetwork):
     def close(self) -> None:
         """Removes the network, if it was created."""
         if self._network is not None:
-            try:
-                self.remove()
-            finally:
-                self._network = None
+            # Forgotten only once it's gone: if Docker refuses (a container is still on it), it
+            # stays, and a next start uses it as it is
+            self.remove()
+            self._network = None
 
 
 def _ensure_created(network: _TcNetwork) -> None:

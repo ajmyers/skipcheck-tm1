@@ -19,6 +19,7 @@ from skipcheck_tm1_testcontainers import (
     Namespace,
     Network,
     RequiresTm1Engine,
+    Tm1AdminServerContainer,
     Tm1EngineContainer,
     Tm1EngineSource,
     Tm1Seed,
@@ -518,6 +519,23 @@ def test_a_tm1_server_left_on_the_engines_network_removes_it_when_it_stops() -> 
     cognos.stop()
     assert own.closed == 1
 
+    # With an Admin Server of the server's on it too (with_admin_server after with_pass_through),
+    # whichever stops last
+    admin = Tm1AdminServerContainer(TM1)
+    server = Tm1ServerContainer(TM1)
+    engine = Tm1EngineContainer(SOURCE)
+    own = _Recording()
+    engine._own_network = own
+    engine.with_network(own).with_pass_through(server)
+    server.with_admin_server(admin)
+    assert admin.network is own
+    server._container, admin._container = _Removable(), _Removable()
+    engine.stop()
+    server.stop()
+    assert own.closed == 0
+    admin.stop()
+    assert own.closed == 1
+
     # An engine started again on it keeps it, and removes it at its own stop
     server = Tm1ServerContainer(TM1)
     engine = Tm1EngineContainer(SOURCE)
@@ -606,6 +624,79 @@ def test_a_failed_start_leaves_its_network_to_the_tm1_server_it_started() -> Non
     assert own.closed == 0
     server.stop()
     assert own.closed == 1
+
+
+def test_a_network_docker_wont_remove_doesnt_fail_the_engines_stop() -> None:
+    # A container of someone else's still on it (testcontainers-python's own, say): it can't take
+    # the network over, so the engine tries, Docker refuses, and Testcontainers removes it after
+    # the run
+    class Sidecar:
+        network: object = None
+        is_running = True
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+    engine = Tm1EngineContainer(SOURCE)
+    stuck = _Recording(refuses=True)
+    engine._own_network = stuck
+    engine.with_network(stuck)
+    sidecar = Sidecar()
+    sidecar.network = stuck
+    engine.depends_on(sidecar)
+    engine.stop()
+    assert stuck.closed == 1
+
+
+def test_a_failed_start_waits_for_the_tm1_server_it_is_starting() -> None:
+    # Here what the engine depends on starts one at a time, in the order it was added: nothing is
+    # still starting when one fails, and the server that started takes the network over
+    class Failing:
+        network: object = None
+        is_running = False
+
+        def start(self) -> None:
+            raise RuntimeError("can't start")
+
+        def stop(self) -> None:
+            pass
+
+    server = Tm1ServerContainer(TM1)
+    engine = Tm1EngineContainer(SOURCE)
+    own = _Recording()
+    engine._own_network = own
+    engine.with_network(own).with_pass_through(server)
+    engine.datastore.start = lambda: engine.datastore  # type: ignore[method-assign]
+
+    def started() -> Tm1ServerContainer:
+        server._container = _Removable()
+        return server
+
+    server.start = started  # type: ignore[method-assign]
+    engine.depends_on(Failing())
+    with pytest.raises(RuntimeError, match="can't start"):
+        engine.start()
+    assert server._container is not None
+    assert own.closed == 0
+    server.stop()
+    assert own.closed == 1
+
+
+def test_removes_its_own_network_when_it_stops() -> None:
+    engine = Tm1EngineContainer(SOURCE)
+    own = _Recording()
+    engine._own_network = own
+    engine.with_network(own)
+    engine.stop()
+    assert own.closed == 1
+    # A network it was given stays
+    given = _Recording()
+    joining = Tm1EngineContainer(SOURCE).with_network(given)
+    joining.stop()
+    assert given.closed == 0
 
 
 def test_its_datastore_is_on_its_network_before_anything_starts() -> None:

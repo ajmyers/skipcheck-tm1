@@ -1418,6 +1418,265 @@ describe("Tm1Engine wiring", () => {
     expect(new Tm1EngineContainer(SOURCE).getDockerImageName()).toBe("tm1-engine:test");
   });
 
+  /** A network that counts how often it's removed, and can refuse; never in Docker. */
+  const recording = (network: Network = Network.newNetwork(), refuses = false): Network & { removed: number } => {
+    const counted = Object.assign(network, { removed: 0 });
+    counted.close = () => {
+      counted.removed++;
+      return refuses ? Promise.reject(new Error("the network has active endpoints")) : Promise.resolve();
+    };
+    return counted;
+  };
+  /** The network the engine made for itself, counted. */
+  const ownOf = (engine: Tm1EngineContainer, refuses = false): Network & { removed: number } => recording(engine.getNetwork()!, refuses);
+
+  /** A container that's created in Docker, as far as a stop asks, until it's stopped. */
+  class CreatedServer extends Tm1ServerContainer {
+    created = false;
+    override isRunning(): boolean {
+      return this.created;
+    }
+    override async stop(): Promise<void> {
+      this.created = false;
+      await super.stop();
+    }
+  }
+  class CreatedKeycloak extends KeycloakContainer {
+    created = false;
+    override isRunning(): boolean {
+      return this.created;
+    }
+    override async stop(): Promise<void> {
+      this.created = false;
+      await super.stop();
+    }
+  }
+  class CreatedCognos extends CognosContainer {
+    created = false;
+    override isRunning(): boolean {
+      return this.created;
+    }
+    override async stop(): Promise<void> {
+      this.created = false;
+      await super.stop();
+    }
+  }
+  class CreatedAdmin extends Tm1AdminServerContainer {
+    created = false;
+    override isRunning(): boolean {
+      return this.created;
+    }
+    override async stop(): Promise<void> {
+      this.created = false;
+      await super.stop();
+    }
+  }
+  class CreatedEngine extends Tm1EngineContainer {
+    created = false;
+    override isRunning(): boolean {
+      return this.created;
+    }
+  }
+
+  it("leaves its network under a TM1 server that is still running", async () => {
+    const server = new CreatedServer(TM1);
+    const engine = new Tm1EngineContainer(SOURCE);
+    const own = ownOf(engine);
+    engine.withPassThrough(server);
+    expect(server.getNetwork()).toBe(own);
+    // The server is the caller's to stop, after the engine: Docker wouldn't remove the network
+    // from under it
+    server.created = true;
+    await engine.stop();
+    expect(own.removed).toBe(0);
+    server.created = false;
+    await engine.stop();
+    expect(own.removed).toBe(1);
+  });
+
+  it("a TM1 server left on the engine's network removes it when it stops", async () => {
+    let server = new CreatedServer(TM1);
+    let engine = new Tm1EngineContainer(SOURCE);
+    let own = ownOf(engine);
+    engine.withPassThrough(server);
+    server.created = true;
+    // Twice: the network is handed over once
+    await engine.stop();
+    await engine.stop();
+    expect(own.removed).toBe(0);
+    // The caller stops the server after the engine: the network isn't left in Docker
+    await server.stop();
+    expect(own.removed).toBe(1);
+    await server.stop();
+    expect(own.removed).toBe(1);
+
+    // With Cognos on it too (withCamSecurity after withPassThrough), whichever stops last
+    const cam = new CreatedCognos(new CognosSource.PrivateImage("cognos-server:test")).withUser("admin", "adminpw", "Admins");
+    server = new CreatedServer(TM1);
+    engine = new Tm1EngineContainer(SOURCE);
+    own = ownOf(engine);
+    engine.withPassThrough(server);
+    server.withCamSecurity(cam, "admin");
+    expect(cam.getNetwork()).toBe(own);
+    server.created = true;
+    cam.created = true;
+    await engine.stop();
+    await server.stop();
+    expect(own.removed).toBe(0);
+    await cam.stop();
+    expect(own.removed).toBe(1);
+
+    // With an Admin Server of the server's on it too (withAdminServer after withPassThrough),
+    // whichever stops last
+    const admin = new CreatedAdmin(TM1);
+    server = new CreatedServer(TM1);
+    engine = new Tm1EngineContainer(SOURCE);
+    own = ownOf(engine);
+    engine.withPassThrough(server);
+    server.withAdminServer(admin);
+    expect(admin.getNetwork()).toBe(own);
+    server.created = true;
+    admin.created = true;
+    await engine.stop();
+    await server.stop();
+    expect(own.removed).toBe(0);
+    await admin.stop();
+    expect(own.removed).toBe(1);
+
+    // An engine started again on it keeps it, and removes it at its own stop
+    server = new CreatedServer(TM1);
+    const again = new CreatedEngine(SOURCE);
+    own = ownOf(again);
+    again.withPassThrough(server);
+    server.created = true;
+    await again.stop();
+    again.created = true;
+    await server.stop();
+    expect(own.removed).toBe(0);
+    again.created = false;
+    await again.stop();
+    expect(own.removed).toBe(1);
+
+    // A network Docker won't remove doesn't fail the server's stop
+    server = new CreatedServer(TM1);
+    engine = new Tm1EngineContainer(SOURCE);
+    const stuck = ownOf(engine, true);
+    engine.withPassThrough(server);
+    server.created = true;
+    await engine.stop().catch(() => undefined);
+    await server.stop();
+    expect(stuck.removed).toBe(1);
+
+    // And a network the engine was given is never the engine's, or the server's, to remove
+    const given = recording();
+    server = new CreatedServer(TM1);
+    server.withNetwork(given);
+    engine = new Tm1EngineContainer(SOURCE).withPassThrough(server);
+    expect(engine.getNetwork()).toBe(given);
+    server.created = true;
+    await engine.stop();
+    await server.stop();
+    expect(given.removed).toBe(0);
+  });
+
+  it("a Keycloak left on the engine's network removes it when it stops", async () => {
+    const keycloak = new CreatedKeycloak();
+    const engine = new Tm1EngineContainer(SOURCE);
+    const own = ownOf(engine);
+    engine.withOAuth2(keycloak);
+    keycloak.created = true;
+    await engine.stop();
+    await engine.stop();
+    expect(own.removed).toBe(0);
+    // The caller stops the Keycloak after the engine: the network isn't left in Docker
+    await keycloak.stop();
+    expect(own.removed).toBe(1);
+    await keycloak.stop();
+    expect(own.removed).toBe(1);
+
+    // A network the Keycloak brought stays
+    const given = recording();
+    const placed = new CreatedKeycloak();
+    placed.withNetwork(given);
+    const joining = new Tm1EngineContainer(SOURCE).withOAuth2(placed);
+    placed.created = true;
+    await joining.stop();
+    await placed.stop();
+    expect(given.removed).toBe(0);
+  });
+
+  it("a failed start leaves its network to the TM1 server it started", async () => {
+    const server = new CreatedServer(TM1);
+    // Started, as far as the engine can tell
+    server.start = () => {
+      server.created = true;
+      return Promise.resolve();
+    };
+    const engine = new Tm1EngineContainer(SOURCE);
+    const own = ownOf(engine);
+    engine.withPassThrough(server);
+    // Nothing here reaches Docker: not the datastore either
+    engine.getDatastore().start = () => Promise.resolve();
+    engine.configure = () => {
+      throw new Error("can't start");
+    };
+    await expect(engine.start()).rejects.toThrow("can't start");
+    // The server the engine started is the caller's to stop, and takes the network with it
+    expect(own.removed).toBe(0);
+    await server.stop();
+    expect(own.removed).toBe(1);
+  });
+
+  it("a network Docker won't remove doesn't fail the engine's stop", async () => {
+    // A container of someone else's still on it: it can't take the network over, so the engine
+    // tries, Docker refuses, and Testcontainers removes it after the run
+    const sidecar = { start: () => Promise.resolve(), stop: () => Promise.resolve(), isRunning: () => true, [Symbol.asyncDispose]: () => Promise.resolve() };
+    const engine = new Tm1EngineContainer(SOURCE);
+    const stuck = ownOf(engine, true);
+    engine.dependsOn(sidecar);
+    await engine.stop();
+    expect(stuck.removed).toBe(1);
+  });
+
+  it("a failed start waits for the TM1 server it is starting", async () => {
+    // Something else the engine depends on fails at once, while the server is still starting: the
+    // engine waits for it before stopping, so the server takes the network over rather than
+    // having it removed from under it
+    const server = new CreatedServer(TM1);
+    server.start = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      server.created = true;
+    };
+    const engine = new Tm1EngineContainer(SOURCE);
+    const own = ownOf(engine);
+    engine.withPassThrough(server);
+    // Nothing here reaches Docker: not the datastore either
+    engine.getDatastore().start = () => Promise.resolve();
+    engine.dependsOn({
+      start: () => Promise.reject(new Error("can't start")),
+      stop: () => Promise.resolve(),
+      isRunning: () => false,
+      [Symbol.asyncDispose]: () => Promise.resolve(),
+    });
+    await expect(engine.start()).rejects.toThrow("can't start");
+    expect(server.created).toBe(true);
+    expect(own.removed).toBe(0);
+    await server.stop();
+    expect(own.removed).toBe(1);
+  });
+
+  it("removes its own network when it stops", async () => {
+    const engine = new Tm1EngineContainer(SOURCE);
+    const own = ownOf(engine);
+    await engine.stop();
+    expect(own.removed).toBe(1);
+    // A network it was given stays
+    const given = recording();
+    const joining = new Tm1EngineContainer(SOURCE).withNetwork(given);
+    await joining.stop();
+    expect(given.removed).toBe(0);
+  });
+
   // Java's options are the annotation's, kept by a subclass (@Inherited). Here they're fixtures of
   // the test, kept by a test extended from it. An engine that only answers stands in for the
   // shared one, and a source is set, so the test runs wherever this does

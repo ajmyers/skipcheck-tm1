@@ -29,6 +29,9 @@ import com.github.dockerjava.api.model.HostConfig;
  */
 public class Tm1AdminServerContainer extends GenericContainer<Tm1AdminServerContainer> {
 
+	// A network an engine left under it, removed once it stops
+	final AfterStop afterStop = new AfterStop();
+
 	/** The Admin Server's REST port inside the container. */
 	public static final int REST_PORT = 5895;
 
@@ -98,6 +101,20 @@ public class Tm1AdminServerContainer extends GenericContainer<Tm1AdminServerCont
 	@Override
 	protected void containerIsStarted(InspectContainerResponse info) {
 		logger().info("TM1 Admin Server is up at {} ({})", getRestUrl(), source.describe());
+	}
+
+	/**
+	 * Stops the Admin Server, then removes a network a {@link Tm1EngineContainer} made
+	 * and left under it, if nothing else of yours is still on it.
+	 */
+	@Override
+	public void stop() {
+		try {
+			super.stop();
+		}
+		finally {
+			afterStop.run();
+		}
 	}
 
 }

@@ -202,6 +202,11 @@ class CognosContainer(GenericContainer):
         """Called once the container is up: logs where it is and what it came from."""
         self.logger.info("Cognos is up at %s (%s), with %d test user(s) in namespace %s", self.url, self._source.describe(), len(self._users), self.NAMESPACE)
 
+    def stop(self, force: bool = True, delete_volume: bool = True) -> None:
+        """Stops Cognos, then removes a network a ``Tm1EngineContainer`` made and left under
+        it, if nothing else of yours is still on it."""
+        super().stop(force, delete_volume)
+
 
 class KeycloakContainer(GenericContainer):
     """Keycloak, for Cognos's OIDC namespace (:meth:`CognosContainer.with_keycloak`), whose
@@ -300,3 +305,8 @@ class KeycloakContainer(GenericContainer):
         if response.status_code != 200 or match is None:
             raise RuntimeError(f"Keycloak refused {user} (HTTP {response.status_code}): {response.text}")
         return match.group(1)
+
+    def stop(self, force: bool = True, delete_volume: bool = True) -> None:
+        """Stops Keycloak, then removes a network a ``Tm1EngineContainer`` made and left under
+        it, if nothing else of yours is still on it."""
+        super().stop(force, delete_volume)

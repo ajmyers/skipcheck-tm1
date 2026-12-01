@@ -186,6 +186,11 @@ export class CognosContainer extends GenericContainer {
   protected override async containerIsStarted(): Promise<void> {
     this.log(`Cognos is up at ${this.getUrl()} (${this.#source.describe()}), with ${this.#users.size} test user(s) in namespace ${CognosContainer.NAMESPACE}`);
   }
+  /** Stops Cognos, then removes a network a `Tm1EngineContainer` made and left under it, if
+   * nothing else of yours is still on it. */
+  override async stop(): Promise<void> {
+    await super.stop();
+  }
 }
 
 /** The types nested in {@link CognosContainer}, as in Java. */

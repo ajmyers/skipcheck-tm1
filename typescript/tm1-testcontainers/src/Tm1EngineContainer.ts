@@ -143,6 +143,9 @@ export class Tm1EngineContainer extends GenericContainer {
 
   readonly #source: Tm1EngineSource;
   readonly #datastore: GenericContainer;
+  // The network it made for itself and its datastore, which it removes when it stops; not one it
+  // was given, which is the giver's
+  readonly #ownNetwork = Network.newNetwork();
   // instance/database, in the order they were added
   readonly #databases = new Set<string>();
   readonly #users = new Map<string, string[]>();
@@ -174,7 +177,7 @@ export class Tm1EngineContainer extends GenericContainer {
     this.withEnv("TM1_DATASTORE_URL", `mongodb://${DATASTORE_USER}:${DATASTORE_PASSWORD}@${Tm1EngineContainer.DATASTORE_ALIAS}:27017`);
     this.dependsOn(this.#datastore);
     // A network of their own unless one is given. It's made in Docker only when used.
-    this.withNetwork(Network.newNetwork());
+    this.withNetwork(this.#ownNetwork);
     this.#mountSource();
   }
 
@@ -643,8 +646,10 @@ export class Tm1EngineContainer extends GenericContainer {
     return super.start().catch(async (e: unknown) => {
       // The engine that couldn't start is stopped for us, not what it depends on, whatever was
       // thrown. What it depends on starts at once, and one failing ends the start while the
-      // datastore's is still under way: its stop waits for that, so no MongoDB is left running
-      await this.#datastore.stop().catch(() => undefined);
+      // datastore's is still under way: its stop waits for that, so no MongoDB is left running.
+      // Stopped as a whole: the datastore, and the network the engine made, which a TM1 server or
+      // a Keycloak it started takes with it when stopped
+      await this.stop().catch(() => undefined);
       throw e;
     });
   }
@@ -714,17 +719,75 @@ export class Tm1EngineContainer extends GenericContainer {
     this.log(`TM1 ${version.toString()} is up at ${this.getUrl()} (${this.#source.describe()}), with [${databases.join(", ")}]`);
   }
 
-  /** Stops and removes the engine and its datastore, and forgets what it read from them. */
+  /** Stops and removes the engine and its datastore, forgets what it read from them, and removes
+   * the network if the engine made it. A Keycloak or a TM1 server of yours that's still on that
+   * network keeps it until it's stopped, and removes it then. */
   override async stop(): Promise<void> {
+    // Whatever removing the engine says, its datastore and its network aren't left behind; and its
+    // failure is the one thrown
+    let failed: { error: unknown } | undefined;
     try {
       await super.stop();
-    } finally {
-      // Not a dependent: what this depends on is started for it, and stopping is left to us. Also
-      // when the engine itself never came up
-      this.#credentials = undefined;
-      this.#version = undefined;
-      await this.#datastore.stop();
+    } catch (e) {
+      failed = { error: e };
     }
+    // Not a dependent: what this depends on is started for it, and stopping is left to us. Also
+    // when the engine itself never came up
+    this.#credentials = undefined;
+    this.#version = undefined;
+    try {
+      await this.#datastore.stop();
+    } catch (e) {
+      failed ??= { error: e };
+    } finally {
+      await this.#releaseNetwork();
+    }
+    if (failed) throw failed.error;
+  }
+
+  /** Removes the network the engine made, now that it's stopped. Only its own: a network it was
+   * given is whoever gave it's to remove. And not from under a Keycloak or a TM1 server that's
+   * still on it, which is the caller's to stop: Docker would refuse. Whichever of them stops last
+   * removes it then. */
+  async #releaseNetwork(): Promise<void> {
+    const own = this.#ownNetwork;
+    if (this.getNetwork() !== own) return;
+    const left = this.#stillOn(own);
+    if (left.length === 0) {
+      try {
+        await own.close();
+      } catch (e) {
+        // Something else is still on it (a container of yours that joined it): left to
+        // Testcontainers, which removes it when the run ends. The engine is stopped whatever
+        // removing it says, and the network stays created, so a next start uses it as it is
+        this.log(`Couldn't remove the engine's network ${own.getName()}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    // Once for a network, however often the engine is stopped
+    for (const container of left) container.afterStop(own, () => this.#removeLeft(own));
+  }
+
+  /** The containers the engine depends on, and theirs (a TM1 server's Cognos), that are the
+   * caller's to stop and still there on `network`. Not the datastore, which the engine stops. */
+  #stillOn(network: Network): GenericContainer[] {
+    const found: GenericContainer[] = [];
+    const seen = new Set<unknown>([this, this.#datastore]);
+    const waiting = [...this.getDependencies()];
+    for (let next = waiting.pop(); next !== undefined; next = waiting.pop()) {
+      if (seen.has(next) || !(next instanceof GenericContainer)) continue;
+      seen.add(next);
+      waiting.push(...next.getDependencies());
+      if (next.getNetwork() === network && next.isRunning()) found.push(next);
+    }
+    return found;
+  }
+
+  /** Removes a network the engine made and left under a container of the caller's, now that one
+   * has stopped: unless another is still on it, whose stop comes here again, or the engine was
+   * started on it again, whose own stop removes it. */
+  async #removeLeft(network: Network): Promise<void> {
+    if ((this.isRunning() || this.#datastore.isRunning()) && this.getNetwork() === network) return;
+    if (this.#stillOn(network).length === 0) await network.close();
   }
 
   /** Waits until the image has created every instance, application, database and user, and every
@@ -752,7 +815,7 @@ export class Tm1EngineContainer extends GenericContainer {
 
   /** Puts the engine and its datastore on one network: the one given, or a new one. */
   #joinNetwork(): void {
-    if (this.getNetwork() === undefined) this.withNetwork(Network.newNetwork());
+    if (this.getNetwork() === undefined) this.withNetwork(this.#ownNetwork);
     this.#datastore.withNetwork(this.getNetwork());
     // Moved since withOAuth2: TM1 couldn't reach its issuer
     if (this.#keycloak !== undefined && this.#keycloak.getNetwork() !== this.getNetwork()) throw new IllegalStateException(OTHER_NETWORK);

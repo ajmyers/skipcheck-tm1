@@ -115,7 +115,7 @@ public partial class Tm1EngineContainer : GenericContainer<Tm1EngineContainer>
     private Credentials? credentials;
     private Tm1Version? version;
 
-    // The network this made for itself, which goes with a start that failed; not one it was given
+    // The network this made for itself, which it removes when it stops; not one it was given, which is the giver's
     private Network? ownNetwork;
 
     /// <summary>TM1 from <paramref name="source"/>, in the default image for it: a private image as it
@@ -762,16 +762,105 @@ public partial class Tm1EngineContainer : GenericContainer<Tm1EngineContainer>
         Logger.LogInformation("TM1 {Version} is up at {Url} ({Source}), with {Databases}", version, Url, Source.Describe(), string.Join(", ", found));
     }
 
-    /// <summary>The datastore isn't a dependent: what this depends on is started with it, and stopping is left to it.</summary>
+    /// <summary>Stops the datastore, and removes the network if the engine made it. The datastore isn't a dependent:
+    /// what this depends on is started with it, and stopping is left to it. A Keycloak or a TM1 server of yours that's
+    /// still on the network keeps it until it's stopped, and removes it then.</summary>
     private protected override async Task StoppedAsync(CancellationToken cancellationToken)
     {
-        await Datastore.StopAsync(cancellationToken).ConfigureAwait(false);
-        credentials = null;
-        version = null;
+        try
+        {
+            await Datastore.StopAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            credentials = null;
+            version = null;
+            await ReleaseNetworkAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>For a test: makes <paramref name="network"/> the one the engine made for itself, as if it had.</summary>
+    internal Tm1EngineContainer WithOwnNetwork(Network network)
+    {
+        ownNetwork = network;
+        return WithNetwork(network);
+    }
+
+    /// <summary>Removes the network the engine made, now that it's stopped. Only its own: a network it was given is
+    /// whoever gave it's to remove. And not from under a Keycloak or a TM1 server that's still on it, which is the
+    /// caller's to stop: Docker would refuse. Whichever of them stops last removes it then.</summary>
+    private async Task ReleaseNetworkAsync()
+    {
+        if (ownNetwork is not { } own || !ReferenceEquals(Network, own))
+        {
+            return;
+        }
+        var left = StillOn(own);
+        if (left.Count == 0)
+        {
+#pragma warning disable CA1031 // the engine is stopped whatever removing the network says
+            try
+            {
+                await own.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Something else is still on it (a container of yours that joined it): left to Testcontainers, which
+                // removes it when the run ends. It stays created, so a next start uses it as it is. Not logged: the
+                // engine's logger is its container's, which is gone
+            }
+#pragma warning restore CA1031
+        }
+        foreach (var container in left)
+        {
+            // Once for a network, however often the engine is stopped
+            container.AfterStop(own, () => RemoveLeftAsync(own));
+        }
+    }
+
+    /// <summary>The containers the engine depends on, and theirs (a TM1 server's Cognos), that are the caller's to stop
+    /// and still there on <paramref name="network"/>. Not the datastore, which the engine stops.</summary>
+    private List<IGenericContainer> StillOn(Network network)
+    {
+        var found = new List<IGenericContainer>();
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance) { this, Datastore };
+        var waiting = new Stack<IStartable>(Dependencies);
+        while (waiting.TryPop(out var next))
+        {
+            if (!seen.Add(next) || next is not IGenericContainer container)
+            {
+                continue;
+            }
+            foreach (var dependency in container.Dependencies)
+            {
+                waiting.Push(dependency);
+            }
+            if (ReferenceEquals(container.Network, network) && container.IsCreated)
+            {
+                found.Add(container);
+            }
+        }
+        return found;
+    }
+
+    /// <summary>Removes a network the engine made and left under a container of the caller's, now that one has stopped:
+    /// unless another is still on it, whose stop comes here again, or the engine was started on it again, whose own stop
+    /// removes it.</summary>
+    private async Task RemoveLeftAsync(Network network)
+    {
+        if ((IsCreated || Datastore.IsCreated) && ReferenceEquals(Network, network))
+        {
+            return;
+        }
+        if (StillOn(network).Count == 0)
+        {
+            await network.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>A start that failed leaves nothing behind: not the engine, were it up and never set up, nor its
-    /// datastore, nor the network this made for them. As Java's <c>start()</c>, which stops what it started.</summary>
+    /// datastore, nor the network this made for them, which a TM1 server or a Keycloak it started takes with it when
+    /// that's stopped. As Java's <c>start()</c>, which stops what it started.</summary>
     private protected override async Task StartFailedAsync()
     {
 #pragma warning disable CA1031 // whatever goes wrong clearing up, it's the start's failure that's thrown
@@ -782,21 +871,6 @@ public partial class Tm1EngineContainer : GenericContainer<Tm1EngineContainer>
         catch (Exception)
         {
             // Testcontainers removes what's left when the run ends
-        }
-        // Not with a Keycloak or a TM1 server on it: that's the caller's, and may be running there still
-        if (ownNetwork is { } made && Keycloak is null && PassThrough is null)
-        {
-            // Another for the next start, as a new engine has
-            ownNetwork = Network.NewNetwork();
-            WithNetwork(ownNetwork);
-            try
-            {
-                await made.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception)
-            {
-                // As above
-            }
         }
 #pragma warning restore CA1031
     }
