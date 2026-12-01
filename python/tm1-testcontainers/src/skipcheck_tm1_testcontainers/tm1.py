@@ -68,7 +68,7 @@ def image_tag(library_version: str) -> str:
 
 def library_version() -> str:
     try:
-        return metadata.version("tm1-testcontainers")
+        return metadata.version("skipcheck-tm1-testcontainers")
     except metadata.PackageNotFoundError:
         return "0.0.0.dev0"
 

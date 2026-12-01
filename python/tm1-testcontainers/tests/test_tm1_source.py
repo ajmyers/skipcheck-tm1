@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import tomllib
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -80,6 +82,13 @@ def test_tags_snapshots_with_edge() -> None:
     assert Tm1ServerContainer.image_tag("0.1.0-SNAPSHOT") == "edge"
     assert Tm1ServerContainer.image_tag("0.1.0.dev0") == "edge"  # Python's snapshots
     assert Tm1ServerContainer.image_tag("0.1.0") == "0.1.0"
+
+
+def test_finds_its_own_version() -> None:
+    # The installed distribution's version, under the name pyproject.toml gives it, not the
+    # fallback: it picks the default image's tag
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    assert Tm1ServerContainer.library_version() == metadata.version(pyproject["project"]["name"])
 
 
 # Python's own: the image and mounts for each source, as Java's Tm1ServerContainer sets them
