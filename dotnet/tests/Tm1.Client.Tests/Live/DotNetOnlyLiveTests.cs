@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Skipcheck.Tm1.Client.Model;
@@ -17,10 +18,17 @@ public class DotNetOnlyLiveTests
     {
         await using var tm1 = Live.Client();
         var caps = await tm1.Session.CapabilitiesAsync();
-        if (caps.SchemaVersion == "11.8.35")
+        // The spec is generated from the committed snapshots, so a server has what it says when it has
+        // exactly what its own schema's snapshot defines (#508): not the spec's endpoints list, which is
+        // the generating snapshots' endpoints together, some only TM1 12 has
+        var own = ServerAssumptions.OwnSnapshot(caps);
+        if (own is null)
         {
-            Assert.True(caps.Endpoints.SetEquals(CoverageGateTests.Endpoints()));
+            return; // no snapshot is committed for its schema (xUnit 2 can't skip a test once it runs)
         }
+        var expected = Version.Tm1Capabilities.Parse(own).Endpoints;
+        Assert.Empty(expected.Except(caps.Endpoints).Order(StringComparer.Ordinal));
+        Assert.Empty(caps.Endpoints.Except(expected).Order(StringComparer.Ordinal));
     }
 
     [Tm1Fact]
