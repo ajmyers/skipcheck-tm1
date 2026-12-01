@@ -44,7 +44,7 @@ final class BatchQueue {
 	}
 
 	/** Queues a request, and returns its result, there once the batch has run. */
-	<T> Flux<T> add(Tm1Request<T> request) {
+	<T> Flux<T> add(Tm1Request<T> request, SupportPolicy support) {
 		if (request.response() == Tm1Request.Response.BYTES || request.body() instanceof Tm1Request.Bytes) {
 			return Flux.error(new IllegalArgumentException("Raw bytes can't go in a JSON batch: " + request));
 		}
@@ -68,7 +68,7 @@ final class BatchQueue {
 						"The batch has already run, so this call can't join it: a call whose request depends on "
 								+ "another's result can't be batched. " + request));
 			}
-			entries.add(new Entry(String.valueOf(entries.size() + 1), request, body, sink));
+			entries.add(new Entry(String.valueOf(entries.size() + 1), request, body, sink, support));
 		}
 		URI uri = connection.uri(request.relativeUri());
 		return sink.asMono().flatMapMany(item -> connection.decode(request, uri, item.status(), item.body()));
@@ -105,17 +105,18 @@ final class BatchQueue {
 	 * can't be found out), the entry's call fails and it isn't sent, as outside a batch.
 	 */
 	private Mono<Entry> supported(Entry entry) {
-		if (entry.request().requirement().isEmpty()) {
-			return Mono.just(entry);
-		}
 		// As outside a batch: the body may lose a parameter the server lacks whose
 		// value is what leaving it out means
 		// The copy queued, the one the batch sends, not the caller's object as it is now
 		Tm1Request<?> queued = entry.request().withBody(entry.body());
-		return connection.prepare(queued)
+		Mono<? extends Tm1Request<?>> prepared = entry.request().requirement().isEmpty() ? Mono.just(queued)
+				: connection.prepare(queued);
+		// Then its features, as outside a batch: a refusal fails this entry alone
+		return prepared.flatMap(ready -> connection.checkRequest(ready, entry.support()))
 			.map(ready -> ready == queued ? entry
 					: new Entry(entry.id(), ready,
-							ready.body() == null ? null : mapper.readTree(connection.json(ready.body())), entry.sink()))
+							ready.body() == null ? null : mapper.readTree(connection.json(ready.body())), entry.sink(),
+							entry.support()))
 			.onErrorResume(e -> {
 				entry.sink().tryEmitError(e);
 				return Mono.empty();
@@ -190,7 +191,8 @@ final class BatchQueue {
 		}
 	}
 
-	private record Entry(String id, Tm1Request<?> request, @Nullable JsonNode body, Sinks.One<Item> sink) {
+	private record Entry(String id, Tm1Request<?> request, @Nullable JsonNode body, Sinks.One<Item> sink,
+			SupportPolicy support) {
 	}
 
 	/**

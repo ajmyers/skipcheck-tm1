@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -30,6 +31,7 @@ import org.opentest4j.AssertionFailedError;
 import org.springframework.core.io.buffer.DataBuffer;
 
 import io.skipcheck.tm1.client.Tm1Client;
+import io.skipcheck.tm1.client.version.Tm1SupportWarning;
 import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -192,6 +194,9 @@ public final class Conformance implements BeforeEachCallback, AfterAllCallback, 
 	private Outcome invoke(String service, String method, @Nullable Object[] args) {
 		ConformanceTm1 fake = tm1();
 		fake.takeExchanges();
+		// Nor what was heard outside a recorded call, such as setup through the same
+		// client
+		fake.takeWarnings();
 		Object target;
 		try {
 			target = Tm1Client.class.getMethod(service).invoke(client());
@@ -305,6 +310,17 @@ public final class Conformance implements BeforeEachCallback, AfterAllCallback, 
 		}
 		ArrayNode exchanges = c.putArray("exchanges");
 		tm1().takeExchanges().forEach(exchanges::add);
+		// What the call warned about (#506): its features, as each client must hear them
+		List<Tm1SupportWarning> heard = tm1().takeWarnings();
+		if (!heard.isEmpty()) {
+			ArrayNode warnings = c.putArray("warnings");
+			for (Tm1SupportWarning warning : heard) {
+				warnings.addObject()
+					.put("feature", warning.feature())
+					.put("status", warning.status().name().toLowerCase(Locale.ROOT))
+					.put("certified", warning.certified());
+			}
+		}
 		if (error != null) {
 			c.set("error", ConformanceCodec.error(error));
 		}
