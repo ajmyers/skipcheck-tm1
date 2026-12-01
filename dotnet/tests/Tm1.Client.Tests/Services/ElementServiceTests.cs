@@ -90,6 +90,16 @@ public class ElementServiceTests
     }
 
     [Fact]
+    public async Task TheOverloadWithBeforeNeedsOne()
+    {
+        var error = await Assert.ThrowsAsync<ArgumentNullException>(() =>
+            _tm1.Client().Elements.SetComponentAsync("Region", "Region", "Total", "West", null!, 1.0)
+        );
+        Assert.Equal("before", error.ParamName);
+        Assert.Empty(_tm1.Requests);
+    }
+
+    [Fact]
     public async Task Operations()
     {
         _tm1.Respond = _ => null;

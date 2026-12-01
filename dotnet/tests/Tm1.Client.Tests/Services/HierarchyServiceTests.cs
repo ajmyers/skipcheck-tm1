@@ -117,4 +117,12 @@ public class HierarchyServiceTests
         Assert.Equal("Dimensions('Region')/Hierarchies('Region')/Elements('East')", _tm1.Last.Json.GetProperty("Before@odata.bind").GetString());
         Assert.Equal(2, _tm1.Requests.Count(r => r.Target.EndsWith("tm1.SetElement", StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public async Task TheOverloadWithBeforeNeedsOne()
+    {
+        var error = await Assert.ThrowsAsync<ArgumentNullException>(() => _tm1.Client().Hierarchies.SetElementAsync("Region", "Region", "West", null!));
+        Assert.Equal("element", error.ParamName);
+        Assert.Empty(_tm1.Requests);
+    }
 }

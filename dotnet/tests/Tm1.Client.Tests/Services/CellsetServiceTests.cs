@@ -177,7 +177,7 @@ public partial class CellsetServiceTests
     }
 
     [Fact]
-    public async Task AStreamThatFitsInOnePageMakesNoMoreRequests()
+    public async Task GivesTheHandlersResultAndDeletesTheCellsetAfter()
     {
         var tm1 = Cellset(4, [2, 2], 10);
         var (id, count) = (await tm1.Cellsets.StreamAsync("SELECT", Cells(), 10, Summarize).ToListAsync()).Single();
@@ -186,19 +186,29 @@ public partial class CellsetServiceTests
     }
 
     [Fact]
-    public async Task AStreamDeletesItsCellsetWhenAbandonedOrFailed()
+    public async Task DeletesTheCellsetWhenTheHandlerFails()
+    {
+        var tm1 = Cellset(4, [2, 2], 10);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await tm1.Cellsets.StreamAsync<int>("SELECT", Cells(), 10, (_, _) => throw new InvalidOperationException("handler")).ToListAsync()
+        );
+        Assert.Equal("DELETE Cellsets('c1')", Targets()[^1]);
+    }
+
+    [Fact]
+    public async Task DeletesTheCellsetWhenTheStreamIsCancelled()
     {
         var tm1 = Cellset(12, [3, 4], 3);
-        await foreach (var _ in tm1.Cellsets.StreamAsync("SELECT", Cells(), 3, (_, cells) => cells))
+        var taken = new List<long>();
+        await foreach (var cell in tm1.Cellsets.StreamAsync("SELECT", Cells(), 3, (_, cells) => cells))
         {
-            break;
+            taken.Add(cell.Ordinal!.Value);
+            if (taken.Count == 4)
+            {
+                break;
+            }
         }
-        Assert.Equal("DELETE Cellsets('c1')", Targets()[^1]);
-
-        _tm1.Requests.Clear();
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-            await tm1.Cellsets.StreamAsync<int>("SELECT", Cells(), 3, (_, _) => throw new InvalidOperationException("handler")).ToListAsync()
-        );
+        Assert.Equal([0L, 1L, 2L, 3L], taken);
         Assert.Equal("DELETE Cellsets('c1')", Targets()[^1]);
 
         _tm1.Requests.Clear();

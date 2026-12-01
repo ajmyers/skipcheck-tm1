@@ -45,7 +45,7 @@ public class SubsetServiceTests
     }
 
     [Fact]
-    public void AnUpdateWithElementsIsRefused()
+    public void RefusesAnUpdateWithElementsSendingNothing()
     {
         // Refused at compile time: SubsetPatch offers no Elements, as TM1 refuses them in a PATCH and
         // appends a binding (AddElementsAsync does that, by name)

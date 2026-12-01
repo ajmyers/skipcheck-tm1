@@ -208,9 +208,8 @@ public class ProcessDebugServiceTests
     }
 
     [Fact]
-    public async Task DebuggingFinishesTheRunWhenItsLeftEarlyAsACancelledFlux()
+    public async Task DebuggingFinishesTheRunWhenItsCancelled()
     {
-        // As the Java client's ProcessDebugServiceTest.debuggingFinishesTheRunWhenItsCancelled
         _tm1.Respond = r =>
             r.Target.EndsWith("/Breakpoints", StringComparison.Ordinal)
                 ? FakeTm1.Collection()

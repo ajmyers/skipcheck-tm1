@@ -47,7 +47,7 @@ public class UserServiceTests
     }
 
     [Fact]
-    public void UpdateRefusesGroups()
+    public void RefusesAnUpdateThatSetsGroups()
     {
         // Refused at compile time: UserPatch offers no Groups, as a PATCH with them replaces them;
         // SetGroupsAsync sets them (#361)
