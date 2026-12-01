@@ -96,6 +96,105 @@ def test_stops_at_a_step_that_misses_its_expectation_and_still_cleans_up(traffic
     assert [e["step"] for e in traffic.exchanges][-3:] == ["finally[0]", "finally[1]", "finally[2]"]
 
 
+def _settling(seconds: float) -> dict[str, Any]:
+    """A scenario whose one step reads the static configuration, which TM1 answers stale first."""
+    return {
+        "specVersion": 1,
+        "name": "settling",
+        "names": [],
+        "steps": [
+            {
+                "service": "server",
+                "method": "staticConfiguration",
+                "params": ["query"],
+                "args": [{"$query": {}}],
+                "settles": seconds,
+                "repeats": "^GET StaticConfiguration",
+                "expect": {"fields": {"ServerName": "tm1"}},
+            }
+        ],
+    }
+
+
+def _stale_first(stale: int) -> tuple[Tm1Client, live.Traffic, list[int]]:
+    """A client of a TM1 that answers the static configuration's first ``stale`` reads with the old name."""
+    reads = [0]
+    fake = FakeTm1()
+
+    def respond(request: httpx2.Request) -> Any:
+        reads[0] += 1
+        return {"ServerName": "old" if reads[0] <= stale else "tm1"}
+
+    fake.respond = respond
+    traffic = live.Traffic(BASE)
+    http = httpx2.Client(transport=httpx2.MockTransport(fake.handler), event_hooks={"response": [traffic.record]})
+    return Tm1Client(Tm1Session(BASE, auth.basic("admin", "apple"), client=http)), traffic, reads
+
+
+def test_reads_again_until_a_step_that_settles_meets_its_expectation() -> None:
+    scenario = _settling(5)
+    client, traffic, reads = _stale_first(2)
+    assert live.run(client, traffic, scenario, live.names_for(scenario)) == []
+    assert reads[0] == 3
+
+
+def test_fails_a_step_that_doesnt_settle_in_its_time() -> None:
+    scenario = _settling(0.2)
+    client, traffic, reads = _stale_first(100)
+    failures = live.run(client, traffic, scenario, live.names_for(scenario))
+    assert len(failures) == 1 and failures[0].startswith("step 0 server.staticConfiguration")
+    assert reads[0] == 1, "none after its time"
+
+
+def _astale_first(stale: int) -> tuple[AsyncTm1Client, live.Traffic, list[int], httpx2.AsyncClient]:
+    """As :func:`_stale_first`, for the asyncio runner."""
+    reads = [0]
+    fake = FakeTm1()
+
+    def respond(request: httpx2.Request) -> Any:
+        reads[0] += 1
+        return {"ServerName": "old" if reads[0] <= stale else "tm1"}
+
+    fake.respond = respond
+    traffic = live.Traffic(BASE)
+
+    async def record(response: httpx2.Response) -> None:
+        traffic.record(response)
+
+    http = httpx2.AsyncClient(transport=httpx2.MockTransport(fake.handler), event_hooks={"response": [record]})
+    return AsyncTm1Client(AsyncTm1Session(BASE, auth.basic("admin", "apple"), client=http)), traffic, reads, http
+
+
+def test_reads_again_until_a_step_that_settles_meets_its_expectation_async() -> None:
+    # Python's own: the asyncio runner settles with its own loop
+    scenario = _settling(5)
+    client, traffic, reads, http = _astale_first(2)
+
+    async def go() -> list[str]:
+        try:
+            return await live.arun(client, traffic, scenario, live.names_for(scenario))
+        finally:
+            await http.aclose()
+
+    assert asyncio.run(go()) == []
+    assert reads[0] == 3
+
+
+def test_fails_a_step_that_doesnt_settle_in_its_time_async() -> None:
+    scenario = _settling(0.2)
+    client, traffic, reads, http = _astale_first(100)
+
+    async def go() -> list[str]:
+        try:
+            return await live.arun(client, traffic, scenario, live.names_for(scenario))
+        finally:
+            await http.aclose()
+
+    failures = asyncio.run(go())
+    assert len(failures) == 1 and failures[0].startswith("step 0 server.staticConfiguration")
+    assert reads[0] == 1, "none after its time"
+
+
 def test_applies_what_the_server_has_and_is() -> None:
     scenario = {"requires": ["Action Cube/Reserve"], "tm1From": "11.8.03000", "tm1Before": "11.8.04000"}
     reserve = {"Action Cube/Reserve"}
