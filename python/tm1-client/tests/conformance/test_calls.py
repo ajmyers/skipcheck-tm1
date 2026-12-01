@@ -16,8 +16,9 @@ from typing import Any
 import httpx2
 import pytest
 
-from skipcheck_tm1 import Tm1Client, Tm1Session, auth
+from skipcheck_tm1 import Tm1Client, Tm1Session, Tm1SupportWarning, auth
 from skipcheck_tm1.aio import AsyncTm1Client, AsyncTm1Session
+from skipcheck_tm1.model import Tm1SupportFacts
 
 from ..conftest import BASE, CONFORMANCE, FakeTm1, snapshot
 from . import codec
@@ -75,6 +76,8 @@ class Replay:
         schema = case.get("schema") or session.get("schema")
         self.fake = FakeTm1(metadata=snapshot(schema).read_bytes() if schema else None)
         self.fake.product_version = case.get("productVersion") or session["productVersion"]
+        # The settings the support facts' conditions name: unset, as Java's ConformanceTm1 answers them
+        self.fake.active_configuration = {f.condition: None for f in Tm1SupportFacts.ALL if f.condition is not None}
         self.entries = [list(entry["unordered"]) if "unordered" in entry else [entry] for entry in case["exchanges"]]
         self.expected: list[dict[str, Any]] = []
         self.fake.respond = self._answer
@@ -165,9 +168,12 @@ def test_replays_the_java_call(session: dict[str, Any], case: dict[str, Any], fl
     if reason:
         pytest.skip(f"unsupported here: {reason}")
     replay = Replay(session, case)
+    heard: list[Tm1SupportWarning] = []
     outcome: dict[str, Any]
     if flavor == "sync":
-        client = Tm1Client(Tm1Session(BASE, auth.basic("admin", "apple"), client=httpx2.Client(transport=httpx2.MockTransport(replay.fake.handler))))
+        client = Tm1Client(
+            Tm1Session(BASE, auth.basic("admin", "apple"), client=httpx2.Client(transport=httpx2.MockTransport(replay.fake.handler)), on_warning=heard.append)
+        )
         service = getattr(client, snake(case["service"]))
         try:
             outcome = {"result": codec.result(_sync_drain(_call(service, case), case.get("take")))}
@@ -178,7 +184,7 @@ def test_replays_the_java_call(session: dict[str, Any], case: dict[str, Any], fl
     else:
         loop = asyncio.new_event_loop()
         http = httpx2.AsyncClient(transport=httpx2.MockTransport(replay.fake.handler))
-        client = AsyncTm1Client(AsyncTm1Session(BASE, auth.basic("admin", "apple"), client=http))
+        client = AsyncTm1Client(AsyncTm1Session(BASE, auth.basic("admin", "apple"), client=http, on_warning=heard.append))
         service = getattr(client, snake(case["service"]))
         try:
             outcome = {"result": codec.result(loop.run_until_complete(_drain(_call(service, case), case.get("take"))))}
@@ -206,3 +212,7 @@ def test_replays_the_java_call(session: dict[str, Any], case: dict[str, Any], fl
         assert codec.normal(outcome["result"], drop_nulls=True) == codec.normal(case["result"], drop_nulls=True), (
             f"result differs:\n  Java:   {case['result']}\n  Python: {outcome['result']}"
         )
+
+    # What the call warned about, as Java heard it (#506)
+    warned = [(w.feature, w.status.value.lower(), w.certified) for w in heard]
+    assert warned == [(w["feature"], w["status"], w["certified"]) for w in case.get("warnings", [])], f"warnings differ from Java's: {warned}"

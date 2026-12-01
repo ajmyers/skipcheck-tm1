@@ -10,7 +10,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from skipcheck_tm1 import ODataQuery, Tm1Client, Tm1NotFoundError, Tm1NotImplementedError, Tm1PreconditionFailedError, Tm1Request
+from skipcheck_tm1 import ODataQuery, Tm1Client, Tm1NotFoundError, Tm1NotImplementedError, Tm1PreconditionFailedError, Tm1Request, Tm1UnsupportedOperationError
 from skipcheck_tm1._generated.operations import Tm1Operations
 from skipcheck_tm1.model import (
     Cube,
@@ -90,7 +90,10 @@ def test_reorders_the_storage_order(tm1: Tm1Client, cube: tuple[str, str, str]) 
 def test_loads_unloads_locks_and_reserves(tm1: Tm1Client, cube: tuple[str, str, str]) -> None:
     name = cube[0]
     if is_v12(tm1):
-        with pytest.raises(Tm1NotImplementedError):
+        # TM1 v12 removed demand load/unload. On a version the fact was seen on, the client refuses the
+        # call before sending it (#506); on another, TM1 answers 501
+        certified = tm1.session.capabilities().status("Action Cube/Unload").certified
+        with pytest.raises(Tm1UnsupportedOperationError if certified else Tm1NotImplementedError):
             tm1.cubes.unload(name)
     else:
         tm1.cubes.unload(name)

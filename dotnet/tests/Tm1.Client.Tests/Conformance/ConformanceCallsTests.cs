@@ -72,7 +72,16 @@ public class ConformanceCallsTests
         }
         var (session, c) = All.Value[id];
         var schema = c["schema"]?.GetValue<string>() ?? session["schema"]?.GetValue<string>();
-        var fake = new FakeTm1 { ProductVersion = (c["productVersion"] ?? session["productVersion"])!.GetValue<string>() };
+        // The settings the support facts' conditions name: unset, as Java's ConformanceTm1 answers them
+        var fake = new FakeTm1
+        {
+            ProductVersion = (c["productVersion"] ?? session["productVersion"])!.GetValue<string>(),
+            ActiveConfiguration = Model
+                .Tm1SupportFacts.All.Where(f => f.Condition is not null)
+                .Select(f => f.Condition!)
+                .Distinct()
+                .ToDictionary(c => c, _ => (object?)null),
+        };
         if (schema is not null)
         {
             fake.Metadata = File.ReadAllBytes(Repo.SnapshotFor(schema));
@@ -106,7 +115,16 @@ public class ConformanceCallsTests
             answered.Add((sent, exchange["request"]!));
             return Answer(exchange["response"]!);
         }
-        var client = fake.Client();
+        var heard = new List<Version.Tm1SupportWarning>();
+        var client = fake.Client(b =>
+            b.OnWarning(w =>
+            {
+                lock (heard)
+                {
+                    heard.Add(w);
+                }
+            })
+        );
 
         var service = typeof(Tm1Client).GetProperty(ConformanceCodec.Pascal(c["service"]!.GetValue<string>()))?.GetValue(client)
             ?? throw new UnknownConformanceValueException("Tm1Client has no " + c["service"]);
@@ -135,6 +153,13 @@ public class ConformanceCallsTests
             Assert.Equal(ConformanceCodec.Comparable(expected), ConformanceCodec.Comparable(sent));
         }
         Assert.True(recorded == fake.Requests.Count, $"sent {fake.Requests.Count} requests, Java sent {recorded}; .NET gave {outcome.ToJsonString()}");
+
+        // What the call warned about, as Java heard it (#506)
+        var warned = heard.Select(w => $"{w.Feature} {w.Status.ToString().ToLowerInvariant()} {w.Certified.ToString().ToLowerInvariant()}").ToList();
+        var expectedWarnings = (c["warnings"] as JsonArray ?? [])
+            .Select(w => $"{w!["feature"]} {w["status"]} {w["certified"]!.GetValue<bool>().ToString().ToLowerInvariant()}")
+            .ToList();
+        Assert.Equal(expectedWarnings, warned);
 
         if (c["error"] is JsonObject error)
         {

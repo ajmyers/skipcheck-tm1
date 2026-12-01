@@ -128,12 +128,13 @@ public final class Tm1Session {
 					"Collection and byte requests are streamed: use stream() for " + request));
 		}
 		if (batch != null) {
-			return batch.add(inSandbox(request)).next();
+			return batch.add(inSandbox(request), support).next();
 		}
 		// What it needs, and the parameters the server has, checked first; the body
 		// may lose a parameter the server lacks whose value is what leaving it out
 		// means
 		return connection.prepare(request)
+			.flatMap(prepared -> connection.checkRequest(prepared, support))
 			.flatMap(ready -> async != null && ready.response() != Tm1Request.Response.BYTES
 					&& !(ready.body() instanceof Tm1Request.Bytes)
 							? connection.async(inSandbox(ready), async, asyncWait).next()
@@ -157,9 +158,10 @@ public final class Tm1Session {
 					"Only collection requests are streamed: use execute() for " + request));
 		}
 		if (batch != null) {
-			return batch.add(inSandbox(request));
+			return batch.add(inSandbox(request), support);
 		}
 		return connection.prepare(request)
+			.flatMap(prepared -> connection.checkRequest(prepared, support))
 			.flatMapMany(ready -> async != null && ready.response() == Tm1Request.Response.COLLECTION
 					? connection.async(inSandbox(ready), async, asyncWait) : connection.stream(inSandbox(ready)));
 	}

@@ -9,16 +9,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -36,7 +39,10 @@ import org.springframework.web.reactive.function.client.ExchangeStrategies;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import io.skipcheck.tm1.client.Tm1Client;
+import io.skipcheck.tm1.client.model.Tm1SupportFacts;
 import io.skipcheck.tm1.client.session.Tm1Session;
+import io.skipcheck.tm1.client.version.Tm1SupportFact;
+import io.skipcheck.tm1.client.version.Tm1SupportWarning;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.JsonNode;
@@ -87,6 +93,15 @@ public final class ConformanceTm1 implements ExchangeFunction {
 	private final List<Object> exchanges = new ArrayList<>();
 
 	private final List<Recorded> requests = new ArrayList<>();
+
+	/** The settings the support facts' conditional features depend on, as read paths. */
+	private static final Set<String> CONDITIONS = Tm1SupportFacts.ALL.stream()
+		.map(Tm1SupportFact::condition)
+		.filter(Objects::nonNull)
+		.map(condition -> "ActiveConfiguration/" + condition)
+		.collect(Collectors.toSet());
+
+	private final List<Tm1SupportWarning> warnings = Collections.synchronizedList(new ArrayList<>());
 
 	/** A scripted answer: status, headers and a body (JSON, text, bytes or none). */
 	@SuppressWarnings("ArrayRecordComponent")
@@ -146,7 +161,22 @@ public final class ConformanceTm1 implements ExchangeFunction {
 			.baseUrl(ROOT)
 			.basicAuth("admin", "apple")
 			.webClient(WebClient.builder().exchangeFunction(this))
+			.onWarning(warnings::add)
 			.build();
+	}
+
+	/**
+	 * The support warnings the calls since the last take heard, in order, and forgets
+	 * them.
+	 */
+	List<Tm1SupportWarning> takeWarnings() {
+		// Under the list's own lock, which the listener adds under, so none is lost
+		// between
+		synchronized (warnings) {
+			List<Tm1SupportWarning> taken = List.copyOf(warnings);
+			warnings.clear();
+			return taken;
+		}
 	}
 
 	public Tm1Client client() {
@@ -309,7 +339,12 @@ public final class ConformanceTm1 implements ExchangeFunction {
 				.header(HttpHeaders.CONTENT_TYPE, "application/xml")
 				.body(new String(snapshot(schema), StandardCharsets.UTF_8))
 				.build());
-			default -> body(request).map(body -> answer(request, target, body));
+			default -> "GET".equals(request.method().name()) && CONDITIONS.contains(target)
+					// A setting a conditional feature depends on (#506): unset, as on a
+					// server
+					// nobody has configured, and not recorded, as the version isn't
+					? Mono.just(ClientResponse.create(HttpStatus.NO_CONTENT).build())
+					: body(request).map(body -> answer(request, target, body));
 		};
 	}
 

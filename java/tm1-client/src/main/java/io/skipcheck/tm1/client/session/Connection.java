@@ -351,8 +351,8 @@ final class Connection {
 	 * policy's mode says: fails with the {@link Tm1UnsupportedOperationException} of the
 	 * first feature it refuses, or gives the warnings for the call, which the listener
 	 * has heard, each once, and the log, once per feature per session. A conditional
-	 * feature's setting is read the first time it's needed. Nothing calls this before a
-	 * request yet: requests don't carry their features (#494).
+	 * feature's setting is read the first time it's needed. A request's own features are
+	 * checked by {@link #checkRequest}, against the facts alone.
 	 * @param features the features the call uses
 	 * @param policy the view's mode and listener
 	 * @return the warnings, or the refusal
@@ -362,7 +362,7 @@ final class Connection {
 			return Mono.just(List.of());
 		}
 		return capabilities().flatMap(c -> {
-			noteUncertified(c);
+			c.productVersion().ifPresent(v -> noteUncertified(v, c.facts()));
 			return Flux.fromIterable(features).concatMap(feature -> {
 				Tm1Support support = c.status(feature);
 				@Nullable Tm1SupportFact fact = support.fact();
@@ -370,21 +370,97 @@ final class Connection {
 				Mono<Optional<Boolean>> setting = support.status() == Tm1SupportStatus.CONDITIONAL && condition != null
 						&& policy.mode() != Tm1SupportMode.OFF ? setting(condition) : Mono.just(Optional.empty());
 				return setting.map(on -> new Checked(support, policy.mode().outcome(support, on.orElse(null))));
-			}).collectList().flatMap(checked -> {
-				@Nullable Tm1Version version = c.productVersion().orElse(null);
-				for (Checked check : checked) {
-					if (check.outcome() == Tm1SupportOutcome.REFUSE) {
-						return Mono.error(Tm1SupportWarning.of(check.support(), version).refusal());
-					}
-				}
-				List<Tm1SupportWarning> warnings = checked.stream()
-					.filter(check -> check.outcome() == Tm1SupportOutcome.WARN)
-					.map(check -> Tm1SupportWarning.of(check.support(), version))
-					.toList();
-				warnings.forEach(warning -> warn(warning, policy.listener()));
-				return Mono.just(warnings);
-			});
+			}).collectList().flatMap(checked -> decided(checked, c.productVersion().orElse(null), policy));
 		});
+	}
+
+	/**
+	 * Checks a request's features before it's sent, as the policy's mode says: the
+	 * request, or the refusal. The features are derived from the request
+	 * ({@link RequestFeatures}) and checked against the support facts only, never
+	 * {@code $metadata}, whose checks {@link #prepare} has made. Nothing is read unless a
+	 * derived feature could be a fact's; then the version, and {@code $metadata} for a
+	 * write's type. {@link Tm1SupportMode#OFF} checks nothing.
+	 * @param request the request, as {@link #prepare} left it
+	 * @param policy the view's mode and listener
+	 * @return the request, or the refusal
+	 */
+	<T> Mono<Tm1Request<T>> checkRequest(Tm1Request<T> request, SupportPolicy policy) {
+		if (policy.mode() == Tm1SupportMode.OFF) {
+			return Mono.just(request);
+		}
+		// The body is read only for a write whose properties could matter: most requests
+		// skip it
+		RequestFeatures derived = RequestFeatures.of(request, this::tree);
+		if (!derived.couldMatch(Tm1SupportFacts.ALL)) {
+			return Mono.just(request);
+		}
+		Mono<List<String>> features = derived.writeCouldMatch(Tm1SupportFacts.ALL)
+				? capabilities().map(c -> derived.features(c.metadata())) : Mono.just(derived.features(null));
+		return Mono.zip(features, version())
+			// What the check needs couldn't be read (a transient error, a reply without a
+			// version): the request goes out unchecked, as it did before the check, and
+			// fails on its own if the server is really gone
+			.map(Optional::of)
+			.onErrorResume(e -> {
+				log.debug("Couldn't read what checking {} needs, so it's sent unchecked", request, e);
+				return Mono.just(Optional.empty());
+			})
+			.flatMap(both -> both.isEmpty() ? Mono.just(List.<Tm1SupportWarning>of())
+					: checkFacts(both.get().getT1(), both.get().getT2(), policy))
+			.thenReturn(request);
+	}
+
+	/** A body as it's written, or {@code null} if it isn't JSON or isn't a body. */
+	private @Nullable JsonNode tree(@Nullable Object body) {
+		if (body == null || body instanceof byte[] || body instanceof Tm1Request.Bytes) {
+			return null;
+		}
+		try {
+			return mapper.readTree(json(body));
+		}
+		catch (JacksonException | IllegalArgumentException e) {
+			// Not JSON: there are no properties to check, and sending fails as it would
+			return null;
+		}
+	}
+
+	/** Checks features against the support facts alone, for {@link #checkRequest}. */
+	private Mono<List<Tm1SupportWarning>> checkFacts(List<String> features, Tm1Version version, SupportPolicy policy) {
+		noteUncertified(version, Tm1SupportFacts.ALL);
+		List<Tm1Support> supports = new ArrayList<>();
+		for (String feature : new LinkedHashSet<>(features)) {
+			try {
+				supports.add(Tm1Support.of(feature, version, Tm1SupportFacts.ALL));
+			}
+			catch (IllegalArgumentException e) {
+				// Not a feature, such as a property name outside the grammar: nothing to
+				// check
+			}
+		}
+		return Flux.fromIterable(supports).concatMap(support -> {
+			@Nullable Tm1SupportFact fact = support.fact();
+			@Nullable String condition = fact == null ? null : fact.condition();
+			Mono<Optional<Boolean>> setting = support.status() == Tm1SupportStatus.CONDITIONAL && condition != null
+					? setting(condition) : Mono.just(Optional.empty());
+			return setting.map(on -> new Checked(support, policy.mode().outcome(support, on.orElse(null))));
+		}).collectList().flatMap(checked -> decided(checked, version, policy));
+	}
+
+	/** The refusal of the first refused feature, or the warnings, which are heard. */
+	private Mono<List<Tm1SupportWarning>> decided(List<Checked> checked, @Nullable Tm1Version version,
+			SupportPolicy policy) {
+		for (Checked check : checked) {
+			if (check.outcome() == Tm1SupportOutcome.REFUSE) {
+				return Mono.error(Tm1SupportWarning.of(check.support(), version).refusal());
+			}
+		}
+		List<Tm1SupportWarning> warnings = checked.stream()
+			.filter(check -> check.outcome() == Tm1SupportOutcome.WARN)
+			.map(check -> Tm1SupportWarning.of(check.support(), version))
+			.toList();
+		warnings.forEach(warning -> warn(warning, policy.listener()));
+		return Mono.just(warnings);
 	}
 
 	private record Checked(Tm1Support support, Tm1SupportOutcome outcome) {
@@ -407,13 +483,11 @@ final class Connection {
 	}
 
 	/** Logs once if the server's version is newer than every one a fact was seen on. */
-	private void noteUncertified(Tm1Capabilities capabilities) {
-		@Nullable Tm1Version version = capabilities.productVersion().orElse(null);
-		if (version == null || loggedUncertified.get()) {
+	private void noteUncertified(Tm1Version version, List<Tm1SupportFact> facts) {
+		if (loggedUncertified.get()) {
 			return;
 		}
-		capabilities.facts()
-			.stream()
+		facts.stream()
 			.flatMap(fact -> fact.observed().stream())
 			.max(Tm1Version::compareTo)
 			.filter(newest -> newest.isBefore(version) && loggedUncertified.compareAndSet(false, true))

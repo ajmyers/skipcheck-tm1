@@ -18,6 +18,7 @@ import {
   Tm1NotImplementedException,
   Tm1PreconditionFailedException,
   type Tm1Stream,
+  Tm1UnsupportedOperationException,
 } from "../../src/index.js";
 import { Tm1Operations } from "../../src/generated/index.js";
 import { Live, liveReason, tm1Test } from "./live.js";
@@ -112,7 +113,12 @@ describe("CubeService on TM1" + liveReason, () => {
 
   tm1Test("loads, unloads, locks and reserves", async (context) => {
     if (await isV12(tm1)) {
-      await expect(tm1.cubes.unload(cube), "TM1 v12 removed demand load/unload").rejects.toBeInstanceOf(Tm1NotImplementedException);
+      // On a version the fact was seen on, the client refuses the call before sending it (#506); on
+      // another, TM1 answers 501
+      const certified = (await tm1.session.capabilities()).status("Action Cube/Unload").certified;
+      await expect(tm1.cubes.unload(cube), "TM1 v12 removed demand load/unload").rejects.toBeInstanceOf(
+        certified ? Tm1UnsupportedOperationException : Tm1NotImplementedException,
+      );
     } else {
       await tm1.cubes.unload(cube);
       await tm1.cubes.load(cube);

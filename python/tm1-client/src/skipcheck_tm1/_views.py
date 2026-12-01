@@ -78,8 +78,11 @@ class Queue:
         self.paged: list[p.Deferred[Any]] = []
         """The results of calls for a whole collection: a page, until the batch has read the rest."""
         self.ran = False
+        self.support: dict[int, Any] = {}
+        """Each call's (mode, listener), by its result's id: the view that queued it holds its
+        features, as Java's batch entries carry theirs (#506)."""
 
-    def add(self, call: p.Call, context: p.Context, paged: bool = False) -> p.Deferred[Any]:
+    def add(self, call: p.Call, context: p.Context, paged: bool = False, support: Any = None) -> p.Deferred[Any]:
         if self.ran:
             raise RuntimeError(
                 "The batch has already run, so this call can't join it: a call whose request depends on "
@@ -96,6 +99,8 @@ class Queue:
                 raise ValueError(f"The request body isn't JSON, so it can't go in a batch: {call.method} {call.path}") from e
         deferred: p.Deferred[Any] = p.Deferred(call)
         self.entries.append((call, context, deferred))
+        if support is not None:
+            self.support[id(deferred)] = support
         if paged:
             self.paged.append(deferred)
         return deferred

@@ -82,8 +82,11 @@ public sealed class CubeServiceLiveTests : IAsyncLifetime
     {
         if (await ServerAssumptions.IsV12Async(_tm1))
         {
-            // TM1 v12 removed demand load/unload
-            await Assert.ThrowsAsync<Tm1NotImplementedException>(() => Cubes.UnloadAsync(_cube));
+            // TM1 v12 removed demand load/unload. On a version the fact was seen on, the client refuses the
+            // call before sending it (#506); on another, TM1 answers 501
+            var certified = (await _tm1.Session.CapabilitiesAsync()).Status("Action Cube/Unload").Certified;
+            var error = await Assert.ThrowsAnyAsync<Exception>(() => Cubes.UnloadAsync(_cube));
+            Assert.IsType(certified ? typeof(Tm1UnsupportedOperationException) : typeof(Tm1NotImplementedException), error);
         }
         else
         {

@@ -23,6 +23,7 @@ import io.skipcheck.tm1.client.Tm1Client;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
 import io.skipcheck.tm1.client.error.Tm1NotImplementedException;
 import io.skipcheck.tm1.client.error.Tm1PreconditionFailedException;
+import io.skipcheck.tm1.client.error.Tm1UnsupportedOperationException;
 import io.skipcheck.tm1.client.model.Cube;
 import io.skipcheck.tm1.client.model.CubeCreate;
 import io.skipcheck.tm1.client.model.CubePatch;
@@ -139,8 +140,12 @@ class CubeServiceTm1Test {
 	@Test
 	void loadsUnloadsLocksAndReserves() {
 		if (ServerAssumptions.isV12(tm1)) {
+			// TM1 v12 removed demand load/unload. On a version the fact was seen on, the
+			// client
+			// refuses the call before sending it (#506); on another, TM1 answers 501
+			boolean certified = tm1.session().capabilities().block(WAIT).status("Action Cube/Unload").certified();
 			assertThatThrownBy(() -> cubes.unload(cube).block(WAIT)).as("TM1 v12 removed demand load/unload")
-				.isInstanceOf(Tm1NotImplementedException.class);
+				.isInstanceOf(certified ? Tm1UnsupportedOperationException.class : Tm1NotImplementedException.class);
 		}
 		else {
 			cubes.unload(cube).then(cubes.load(cube)).block(WAIT);

@@ -52,6 +52,11 @@ class FakeTm1:
         self.login_requests: list[httpx2.Request] = []
         self.on_login: Callable[[httpx2.Request], Any] | None = None
         """Answers logins instead of the default (``ID`` n, cookie ``s<n>``), when set."""
+        self.active_configuration: dict[str, Any] | None = None
+        """When set, answers reads of the settings it holds, in ``ActiveConfiguration``, without
+        recording them, as the version and ``$metadata`` aren't: None is unset (204). The
+        conformance replays' reads of the support facts' conditions (#506); any other read is
+        recorded and answered as usual."""
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.raw_path.decode()
@@ -65,6 +70,10 @@ class FakeTm1:
             return httpx2.Response(200, json={"ID": self.logins}, headers={"Set-Cookie": f"TM1SessionId=s{self.logins}; Path=/api/; HttpOnly"})
         if path == "/api/v1/Server?$select=ProductVersion":
             return httpx2.Response(200, json={"ProductVersion": self.product_version})
+        setting = path.removeprefix("/api/v1/ActiveConfiguration/")
+        if self.active_configuration is not None and request.method == "GET" and path != setting and setting in self.active_configuration:
+            value = self.active_configuration[setting]
+            return httpx2.Response(204) if value is None else httpx2.Response(200, json={"value": value})
         if path == "/api/v1/$metadata":
             self.metadata_reads += 1
             return httpx2.Response(200, content=self.metadata, headers={"Content-Type": "application/xml"})

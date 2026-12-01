@@ -247,6 +247,7 @@ export class Tm1Session implements AsyncDisposable {
     // requires is checked when the batch runs.
     if (this.queue) return (await this.queue.add(this, request, (r) => this.read(request, r))) as T;
     const ready = await this.prepare(request, options);
+    await this.checkRequest(ready, options?.signal);
     const reply = await this.send(ready, this.target(ready.relativeUri()), options?.signal);
     return this.read(ready, reply);
   }
@@ -270,6 +271,7 @@ export class Tm1Session implements AsyncDisposable {
     }
     return Tm1Stream.from(async function* () {
       const ready = await self.prepare(request, options);
+      await self.checkRequest(ready, signal);
       const reply = await self.send(ready, self.target(ready.relativeUri()), signal);
       yield* self.items(ready, readPage(ready, reply), signal);
     });
@@ -294,6 +296,19 @@ export class Tm1Session implements AsyncDisposable {
     } finally {
       release();
     }
+  }
+
+  /** Checks the request's features before it's sent, as this view's mode says (#506): the refusal,
+   * or warnings its listener hears. Once per call: a collection's next pages aren't checked. */
+  private checkRequest<T>(request: Tm1Request<T>, signal: AbortSignal | undefined): Promise<void> {
+    const body = (): unknown =>
+      request.body === undefined || request.body === null || request.body instanceof Uint8Array ? undefined : writtenJson(request.body);
+    return this.connection.checkRequest(request.method, request.path.toString(), request.operation(), body, this.support, signal);
+  }
+
+  /** @internal How this view holds its calls' features, for the batch it queues them in. */
+  supportPolicy(): SupportPolicy {
+    return this.support;
   }
 
   /** @internal Fails if the server doesn't define what a request requires, unless the session was
@@ -531,6 +546,10 @@ interface Entry {
   /** The operation whose parameters are checked when the batch runs, and their defaults. */
   operation: Tm1Operation | undefined;
   parameterDefaults: Readonly<Record<string, unknown>>;
+  /** The request's path, relative to the service root, for its features. */
+  path: string;
+  /** How the view that queued it holds its features. */
+  support: SupportPolicy;
   read: (reply: Reply) => unknown;
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
@@ -579,6 +598,8 @@ export class BatchQueue {
       requirement: request.requirement(),
       operation: request.operation(),
       parameterDefaults: request.parameterDefaults(),
+      path: request.path.toString(),
+      support: view.supportPolicy(),
       read,
       resolve,
       reject,
@@ -606,6 +627,8 @@ export class BatchQueue {
         } else if (capabilities && e.operation?.kind === "Action" && isPlainObject(e.body)) {
           e.body = checkParameters(capabilities, e.requirement!, e.operation, e.parameterDefaults, e.body, this.sender.connection.root);
         }
+        // Then its features, as outside a batch: a refusal fails this call alone
+        await connection.checkRequest(e.method, e.path, e.operation, () => e.body, e.support, signal);
         all.push(e);
       } catch (error) {
         e.reject(error);
@@ -848,6 +871,12 @@ export class Tm1SessionBuilder {
     );
     return new Tm1Session(connection, undefined, undefined, undefined, undefined, undefined, this.support);
   }
+}
+
+/** A body as it's written: whatever it was built as, parsed back from its JSON. */
+function writtenJson(body: unknown): unknown {
+  const text = writeJson(body) as string | undefined;
+  return text === undefined ? undefined : parseJson(text);
 }
 
 /** @internal */
