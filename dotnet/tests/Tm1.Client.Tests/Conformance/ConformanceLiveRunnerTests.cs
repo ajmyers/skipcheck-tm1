@@ -301,8 +301,28 @@ public class ConformanceLiveRunnerTests
         Assert.Contains("finally[0]", steps);
     }
 
+    private static void AddBreakpointType(JsonObject node)
+    {
+        if (node.ContainsKey("@odata.type"))
+        {
+            return;
+        }
+        if (node.ContainsKey("LineNumber"))
+        {
+            node["@odata.type"] = "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint";
+        }
+        else if (node.ContainsKey("VariableName"))
+        {
+            node["@odata.type"] = "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint";
+        }
+        else if (node.ContainsKey("ObjectName"))
+        {
+            node["@odata.type"] = "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint";
+        }
+    }
+
     /// <summary>What a step expects, as TM1's answer to its one request.</summary>
-    private static System.Net.Http.HttpResponseMessage Expected(JsonObject expect)
+    private static System.Net.Http.HttpResponseMessage Expected(JsonNode step, JsonObject expect)
     {
         static System.Net.Http.HttpResponseMessage Reply(HttpStatusCode status, JsonNode body) =>
             new(status) { Content = new System.Net.Http.StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json") };
@@ -337,7 +357,9 @@ public class ConformanceLiveRunnerTests
         }
         if (expect["fields"] is JsonObject fields)
         {
-            return Reply(HttpStatusCode.OK, fields.DeepClone());
+            var body = fields.DeepClone().AsObject();
+            AddBreakpointType(body);
+            return Reply(HttpStatusCode.OK, body);
         }
         if (expect.ContainsKey("count") || expect.ContainsKey("items"))
         {
@@ -358,7 +380,15 @@ public class ConformanceLiveRunnerTests
                     value[i]![field] = list[i]?.DeepClone();
                 }
             }
+            foreach (var item in value)
+            {
+                AddBreakpointType(item!.AsObject());
+            }
             return Reply(HttpStatusCode.OK, new JsonObject { ["value"] = value });
+        }
+        if (step["method"]?.GetValue<string>() == "completeMultipartUpload")
+        {
+            return Reply(HttpStatusCode.OK, new JsonObject { ["value"] = "completed" });
         }
         return new System.Net.Http.HttpResponseMessage(HttpStatusCode.NoContent);
     }
@@ -366,7 +396,7 @@ public class ConformanceLiveRunnerTests
     /// <summary>Whether a step sends a request: all but those refused before one (an argument error).</summary>
     private static bool Sends(JsonNode? step) => step!["expect"]?["error"] is not JsonObject error || error["category"]?.GetValue<string>() == "api";
 
-    /// <summary>The expectation with the fields the step saves, as <c>saved_&lt;name&gt;</c>, if it lacks them.</summary>
+    /// <summary>The expectation with the fields the step saves, as <c>saved_&lt;name&gt;</c> (or a valid enum for <c>Level</c>), if it lacks them.</summary>
     private static JsonObject Saving(JsonNode step, JsonObject expect)
     {
         if (step["save"] is not JsonObject save)
@@ -377,40 +407,95 @@ public class ConformanceLiveRunnerTests
         expect["fields"] = fields;
         foreach (var (name, field) in save)
         {
-            fields.TryAdd(field!.GetValue<string>(), "saved_" + name);
+            var key = field!.GetValue<string>();
+            fields.TryAdd(key, key == "Level" ? "Info" : "saved_" + name);
         }
         return expect;
     }
 
-    /// <summary>Answers each step's one request with what the step expects (with what it saves, as
-    /// <c>saved_&lt;name&gt;</c>, when it doesn't expect it), and a finally step's with 204.</summary>
-    private static FakeTm1 AnsweringAsExpected(JsonObject scenario, System.Collections.Generic.IReadOnlyDictionary<string, string> names)
+    private static bool IsDebugFinish(JsonNode? step) =>
+        step?["service"]?.GetValue<string>() == "processDebugging" && step?["method"]?.GetValue<string>() == "finish";
+
+    private static int ExpectedRequests(JsonObject scenario) =>
+        scenario["steps"]!.AsArray().Where(Sends).Sum(s => IsDebugFinish(s) ? 2 : 1)
+        + (scenario["finally"]?.AsArray() ?? []).Sum(s => IsDebugFinish(s) ? 2 : 1);
+
+    private static System.Net.Http.HttpResponseMessage JsonReply(string json) =>
+        new(HttpStatusCode.OK) { Content = new System.Net.Http.StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+
+    /// <summary>Answers each step's requests with what the step expects (two for
+    /// <c>processDebugging.finish</c>: empty breakpoints then <c>Status: Complete</c>), and a
+    /// finally step's with 204.</summary>
+    private static FakeTm1 AnsweringAsExpected(
+        JsonObject scenario,
+        System.Collections.Generic.IReadOnlyDictionary<string, string> names,
+        string? schema = null,
+        string? productVersion = null
+    )
     {
-        var answers = new System.Collections.Generic.Queue<System.Net.Http.HttpResponseMessage>(
-            scenario["steps"]!
-                .AsArray()
-                .Where(Sends)
-                .Select(s => Expected(Saving(s!, ConformanceLive.Substitute(s!["expect"], names)!.AsObject())))
-                .Concat((scenario["finally"]?.AsArray() ?? []).Select(_ => new System.Net.Http.HttpResponseMessage(HttpStatusCode.NoContent)))
-        );
-        return new FakeTm1 { Respond = _ => answers.Count > 0 ? answers.Dequeue() : new System.Net.Http.HttpResponseMessage((HttpStatusCode)599) };
+        var answers = new System.Collections.Generic.Queue<System.Net.Http.HttpResponseMessage>();
+        foreach (var s in scenario["steps"]!.AsArray().Where(Sends))
+        {
+            if (IsDebugFinish(s))
+            {
+                answers.Enqueue(JsonReply("{\"value\":[]}"));
+            }
+            answers.Enqueue(Expected(s!, Saving(s!, ConformanceLive.Substitute(s!["expect"], names)!.AsObject())));
+        }
+        foreach (var s in scenario["finally"]?.AsArray() ?? [])
+        {
+            if (IsDebugFinish(s))
+            {
+                answers.Enqueue(JsonReply("{\"value\":[]}"));
+                answers.Enqueue(JsonReply("{\"Status\":\"Complete\"}"));
+            }
+            else
+            {
+                answers.Enqueue(new System.Net.Http.HttpResponseMessage(HttpStatusCode.NoContent));
+            }
+        }
+        var fake = new FakeTm1 { Respond = _ => answers.Count > 0 ? answers.Dequeue() : new System.Net.Http.HttpResponseMessage((HttpStatusCode)599) };
+        if (schema is not null)
+        {
+            fake.Metadata = File.ReadAllBytes(Repo.SnapshotFor(schema));
+        }
+        if (productVersion is not null)
+        {
+            fake.ProductVersion = productVersion;
+        }
+        return fake;
     }
 
+    private static readonly string[] OneRequestV11 =
+    [
+        "subsets",
+        "members",
+        "edges",
+        "member-sets",
+        "content",
+        "encryption",
+        "encryption-validated",
+        "git",
+        "users",
+        "sessions",
+        "attributes",
+        "annotations",
+        "processes",
+        "chores",
+        "round-trips",
+        "settings",
+        "writes",
+        "writes-debug",
+    ];
+
+    private static readonly string[] OneRequestV12 = ["content-multipart", "content-v12", "jobs", "round-trips-v12", "v12-operations", "writes-v12"];
+
+    public static System.Collections.Generic.IEnumerable<object[]> OneRequestV11Data() => OneRequestV11.Select(name => new object[] { name });
+
+    public static System.Collections.Generic.IEnumerable<object[]> OneRequestV12Data() => OneRequestV12.Select(name => new object[] { name });
+
     [Theory]
-    [InlineData("subsets")]
-    [InlineData("members")]
-    [InlineData("edges")]
-    [InlineData("member-sets")]
-    [InlineData("content")]
-    [InlineData("encryption")]
-    [InlineData("git")]
-    [InlineData("users")]
-    [InlineData("sessions")]
-    [InlineData("attributes")]
-    [InlineData("annotations")]
-    [InlineData("processes")]
-    [InlineData("chores")]
-    [InlineData("round-trips")]
+    [MemberData(nameof(OneRequestV11Data))]
     public async Task RunsAScenarioSendingOneRequestPerStep(string name)
     {
         var scenario = ConformanceLive.Load(name);
@@ -418,7 +503,33 @@ public class ConformanceLiveRunnerTests
         var fake = AnsweringAsExpected(scenario, names);
         var traffic = new ConformanceLive.Traffic(fake, FakeTm1.Base);
         Assert.Empty(await ConformanceLive.Run(fake.Client(b => b.HttpHandler(traffic)), traffic, scenario, names));
-        Assert.Equal(scenario["steps"]!.AsArray().Count(Sends) + (scenario["finally"]?.AsArray().Count ?? 0), traffic.Exchanges.Count);
+        Assert.Equal(ExpectedRequests(scenario), traffic.Exchanges.Count);
+        Assert.DoesNotContain(traffic.Exchanges, e => e["status"]!.GetValue<int>() == 599);
+    }
+
+    [Theory]
+    [MemberData(nameof(OneRequestV12Data))]
+    public async Task RunsV12ScenarioSendingOneRequestPerStep(string name)
+    {
+        var scenario = ConformanceLive.Load(name);
+        var names = ConformanceLive.NamesFor(scenario);
+        var fake = AnsweringAsExpected(scenario, names, "12.6.0", "12.6.7");
+        var traffic = new ConformanceLive.Traffic(fake, FakeTm1.Base);
+        Assert.Empty(await ConformanceLive.Run(fake.Client(b => b.HttpHandler(traffic)), traffic, scenario, names));
+        Assert.Equal(ExpectedRequests(scenario), traffic.Exchanges.Count);
+        Assert.DoesNotContain(traffic.Exchanges, e => e["status"]!.GetValue<int>() == 599);
+    }
+
+    [Fact]
+    public void CoversEveryLiveScenarioOffline()
+    {
+        var covered = new[] { "cubes", "dimensions", "hierarchies", "elements", "levels", "server", "cellsets", "views", "sandboxes" }
+            .Concat(OneRequestV11)
+            .Concat(OneRequestV12)
+            .Order()
+            .ToArray();
+        var actual = ConformanceLive.Names().Order().ToArray();
+        Assert.Equal(actual, covered);
     }
 
     [Fact]
