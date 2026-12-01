@@ -2,6 +2,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { lines } from "./coverage-gate.test.js";
 import { Repo } from "./support/repo.js";
@@ -28,9 +29,52 @@ function javaFiles(dir: string): string[] {
   return out;
 }
 
-/** The test methods of a Java test class: those under `@Test` or `@ParameterizedTest`. */
+/** Java source with its comments replaced by spaces and its string/char literals emptied, so
+ * `@Test` or `void` inside a comment or literal never reads as a test method. */
+export function withoutJavaComments(source: string): string {
+  let out = "";
+  let i = 0;
+  const literal = (quote: string, oneLine: boolean): void => {
+    i += quote.length;
+    while (i < source.length && !source.startsWith(quote, i) && !(oneLine && source[i] === "\n")) i += source[i] === "\\" ? 2 : 1;
+    i = Math.min(source.length, source.startsWith(quote, i) ? i + quote.length : i);
+    out += quote === "'" ? "' '" : '""';
+  };
+  while (i < source.length) {
+    if (source.startsWith('"""', i)) literal('"""', false);
+    else if (source[i] === '"' || source[i] === "'") literal(source[i]!, true);
+    else if (source.startsWith("//", i)) {
+      while (i < source.length && source[i] !== "\n") i++;
+      out += " ";
+    } else if (source.startsWith("/*", i)) {
+      const end = source.indexOf("*/", i + 2);
+      i = end < 0 ? source.length : end + 2;
+      out += " ";
+    } else out += source[i++];
+  }
+  return out;
+}
+
+const JAVA_TEST = /@(?:Test|ParameterizedTest|RepeatedTest|TestTemplate)\b[\s\S]*?\bvoid\s+(\w+)\s*\(/g;
+
+/** The test methods of a Java test class: those under `@Test`, `@ParameterizedTest`, `@RepeatedTest`
+ * or `@TestTemplate`, comments and literals apart. */
 export function javaTests(source: string): string[] {
-  return [...source.matchAll(/@(?:Test|ParameterizedTest)\b[\s\S]*?\bvoid\s+(\w+)\s*\(/g)].map((m) => m[1]!);
+  return [...withoutJavaComments(source).matchAll(JAVA_TEST)].map((m) => m[1]!);
+}
+
+/** The `@Disabled` test methods of a Java test class (before or after `@Test`, or on the class). */
+export function javaDisabledTests(source: string): Set<string> {
+  const cleaned = withoutJavaComments(source);
+  const cls = /\bclass\s+\w+/.exec(cleaned);
+  if (cls && /@Disabled\b/.test(cleaned.slice(0, cls.index))) return new Set(javaTests(source));
+  const disabled = new Set<string>();
+  for (const m of cleaned.matchAll(JAVA_TEST)) {
+    const start = m.index ?? 0;
+    const prev = Math.max(cleaned.lastIndexOf("{", start), cleaned.lastIndexOf("}", start), cleaned.lastIndexOf(";", start));
+    if (/@Disabled\b/.test(cleaned.slice(prev + 1, start + m[0].length))) disabled.add(m[1]!);
+  }
+  return disabled;
 }
 
 /** The file a Java live test class is ported to: `XTm1Test` is `X.live.test.ts`, `XBehaviorTest` is
@@ -39,20 +83,61 @@ export function portFile(javaClass: string): string {
   return javaClass.replace(/Tm1Test$/, "").replace(/Test$/, "") + SUFFIX;
 }
 
-/** A live test file's top-level describes and its tests' titles, read from the source: the calls of
- * `it`, `test` and the files' own `…Test` (`tm1Test`, `cognosTest`). A title's
- * placeholders for a parameter (`%s` and `$name` in an `.each` or `.for` title, `${name}` in a template)
- * don't count: Java's parameterized test is one method. A `$` in any other title is the title's
- * own (`$metadata`). */
-export function portTests(source: string): { describes: number; titles: string[] } {
-  const title = /\b(?:it|test|[a-z]\w*Test)(?:\.(?!(?:each|for)\b)\w+)*(\.(?:each|for)\([\s\S]*?\))?\(\s*(["'`])((?:\\.|(?!\2)[^\\])*)\2/g;
-  return {
-    describes: [...source.matchAll(/^describe(?:\.\w+)*\(/gm)].length,
-    titles: [...source.matchAll(title)].map((m) => {
-      const text = m[3]!.replace(/\$\{[^}]*\}/g, "");
-      return m[1] ? text.replace(/%[a-zA-Z%]|\$\w+/g, "") : text;
-    }),
+function declaredWith(callee: ts.Expression): { base: string; modifiers: string[] } | undefined {
+  const modifiers: string[] = [];
+  for (let e = callee; ;) {
+    if (ts.isIdentifier(e)) return { base: e.text, modifiers };
+    if (ts.isPropertyAccessExpression(e)) {
+      modifiers.push(e.name.text);
+      e = e.expression;
+    } else if (ts.isCallExpression(e) || ts.isParenthesizedExpression(e)) e = e.expression;
+    else if (ts.isTaggedTemplateExpression(e)) e = e.tag;
+    else return undefined;
+  }
+}
+
+/** A test file's top-level describes and its tests' titles, read from the TypeScript AST (so not
+ * from comments or strings): the calls of `it`, `test` and the files' own `…Test` (`tm1Test`,
+ * `cognosTest`). Calls with `.skip` or `.todo` — or inside a `describe.skip`/`describe.todo` block —
+ * land in `skipped` rather than `titles`. A title's placeholders for a parameter (`%s` and `$name`
+ * in an `.each` or `.for` title, `${name}` in a template) don't count: Java's parameterized test is
+ * one method. A `$` in any other title is the title's own (`$metadata`). */
+export function portTests(source: string): { describes: number; titles: string[]; skipped: string[] } {
+  const sf = ts.createSourceFile("tests.ts", source, ts.ScriptTarget.Latest, true);
+  let describes = 0;
+  for (const stmt of sf.statements) {
+    if (ts.isExpressionStatement(stmt) && ts.isCallExpression(stmt.expression)) {
+      const how = declaredWith(stmt.expression.expression);
+      if (how?.base === "describe" && !how.modifiers.includes("skip") && !how.modifiers.includes("todo")) describes++;
+    }
+  }
+  const titles: string[] = [];
+  const skipped: string[] = [];
+  const visit = (node: ts.Node, inSkipped: boolean): void => {
+    let nextSkipped = inSkipped;
+    if (ts.isCallExpression(node) && !(ts.isCallExpression(node.parent) && node.parent.expression === node)) {
+      const how = declaredWith(node.expression);
+      if (how && (how.base === "describe" || how.base === "suite") && (how.modifiers.includes("skip") || how.modifiers.includes("todo"))) {
+        nextSkipped = true;
+      } else if (how && /^(?:it|test|[a-z]\w*Test)$/.test(how.base)) {
+        const title = node.arguments[0];
+        if (title) {
+          let text: string | undefined;
+          if (ts.isStringLiteralLike(title)) text = title.text;
+          else if (ts.isTemplateExpression(title)) text = title.head.text + title.templateSpans.map((s) => s.literal.text).join("");
+          if (text !== undefined) {
+            const parameterized = how.modifiers.includes("each") || how.modifiers.includes("for");
+            const cleaned = parameterized ? text.replace(/%[a-zA-Z%]|\$\w+/g, "") : text;
+            if (inSkipped || how.modifiers.includes("skip") || how.modifiers.includes("todo")) skipped.push(cleaned);
+            else titles.push(cleaned);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, nextSkipped));
   };
+  visit(sf, false);
+  return { describes, titles, skipped };
 }
 
 export interface Exclusions {
@@ -75,8 +160,14 @@ export function exclusions(all: string[]): Exclusions {
 }
 
 /** What's wrong between Java's live tests (class name to test methods) and the live test files here
- * (file name to source), given the exclusions. */
-export function problems(java: Map<string, string[]>, files: Map<string, string>, excluded: Exclusions): string[] {
+ * (file name to source), given the exclusions. Unconditionally skipped tests (`.skip`/`.todo`) are
+ * accepted only where Java marks the test `@Disabled`. */
+export function problems(
+  java: Map<string, string[]>,
+  files: Map<string, string>,
+  excluded: Exclusions,
+  disabled: Map<string, Set<string>> = new Map(),
+): string[] {
   const out = excluded.malformed.map((l) => `live-excluded.txt: '${l}' isn't 'Class#method: reason' or 'Class: reason', or is there twice`);
   for (const name of excluded.classes.keys()) if (!java.has(name)) out.push(`live-excluded.txt: Java has no live test class ${name}`);
   for (const name of excluded.methods.keys()) {
@@ -97,16 +188,27 @@ export function problems(java: Map<string, string[]>, files: Map<string, string>
       out.push(`${cls} has no ${file}`);
       continue;
     }
-    const { describes, titles } = portTests(source);
+    const { describes, titles, skipped } = portTests(source);
     if (describes !== 1) out.push(`${file} has ${describes} top-level describes, not one`);
     const have = new Set(titles.map(key));
+    const skippedKeys = new Set(skipped.map(key));
+    const clsDisabled = disabled.get(cls) ?? new Set<string>();
     for (const method of methods) {
       const isExcluded = excluded.methods.has(`${cls}#${method}`);
-      if (isExcluded && have.has(key(method))) out.push(`${cls}#${method} is excluded but ${file} has it: take it off live-excluded.txt`);
-      if (!isExcluded && !have.has(key(method))) out.push(`${file} has no test for ${cls}#${method}`);
+      const anyPort = have.has(key(method)) || skippedKeys.has(key(method));
+      const present = have.has(key(method)) || (clsDisabled.has(method) && skippedKeys.has(key(method)));
+      if (isExcluded && anyPort) out.push(`${cls}#${method} is excluded but ${file} has it: take it off live-excluded.txt`);
+      if (!isExcluded && !present) {
+        out.push(
+          skippedKeys.has(key(method))
+            ? `${file} skips ${cls}#${method} unconditionally, but it is not @Disabled in Java`
+            : `${file} has no test for ${cls}#${method}`,
+        );
+      }
     }
     const wanted = new Set(methods.map(key));
-    for (const t of titles) if (!wanted.has(key(t))) out.push(`${file} has "${t}", which ${cls} doesn't: rename it, or move it to a file that isn't a port`);
+    for (const t of [...titles, ...skipped])
+      if (!wanted.has(key(t))) out.push(`${file} has "${t}", which ${cls} doesn't: rename it, or move it to a file that isn't a port`);
   }
   for (const file of files.keys()) {
     if (!ports.has(file) && !PORT_ONLY.has(file)) out.push(`${file} ports no Java live test class: name it after one, or list it as this client's own`);
@@ -117,6 +219,15 @@ export function problems(java: Map<string, string[]>, files: Map<string, string>
 function javaLiveTests(): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const file of javaFiles(Repo.javaTests).sort()) out.set(basename(file, ".java"), javaTests(readFileSync(file, "utf8")));
+  return out;
+}
+
+function javaLiveDisabledTests(): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const file of javaFiles(Repo.javaTests).sort()) {
+    const disabled = javaDisabledTests(readFileSync(file, "utf8"));
+    if (disabled.size > 0) out.set(basename(file, ".java"), disabled);
+  }
   return out;
 }
 
@@ -142,7 +253,7 @@ describe("Java live test parity", () => {
   });
 
   it("has every Java live test, by its name, in its class's file", () => {
-    expect(problems(java, liveFiles(), exclusions(lines("live-excluded.txt")))).toEqual([]);
+    expect(problems(java, liveFiles(), exclusions(lines("live-excluded.txt")), javaLiveDisabledTests())).toEqual([]);
   });
 
   describe("the check itself", () => {
@@ -160,9 +271,56 @@ describe("Java live test parity", () => {
     it("reads parameterized and multi-line tests", () => {
       const source =
         'describe("x", () => {\n  tm1Test.each(scenarios())("creates a cube: $name", f);\n  tm1Test(\n    "lists cubes",\n    f,\n  );\n  it.each(["a"])("lists cubes: %s", f);\n});\n';
-      expect(portTests(source)).toEqual({ describes: 1, titles: ["creates a cube: ", "lists cubes", "lists cubes: "] });
+      expect(portTests(source)).toEqual({ describes: 1, titles: ["creates a cube: ", "lists cubes", "lists cubes: "], skipped: [] });
       // .for, as .each: the context it hands the test is how a test skips itself
       expect(portTests('describe("x", () => {\n  tm1Test.for(scenarios())("runs the scenario: $name", f);\n});\n').titles).toEqual(["runs the scenario: "]);
+    });
+
+    it("ignores commented-out tests and rejects unconditional skips unless disabled in Java", () => {
+      const source = [
+        'describe("x", () => {',
+        '  // tm1Test("commented out", f);',
+        "  const s = 'it(\"in a string\", f)';",
+        '  tm1Test("creates a cube", f);',
+        '  tm1Test.skip("lists cubes", f);',
+        '  it.todo("not done");',
+        '  describe.skip("nested skipped", () => { tm1Test("inside skipped describe", f); });',
+        "});",
+      ].join("\n");
+      expect(portTests(source)).toEqual({
+        describes: 1,
+        titles: ["creates a cube"],
+        skipped: ["lists cubes", "not done", "inside skipped describe"],
+      });
+      expect(portTests('describe.skip("whole", () => { tm1Test("creates a cube", f); });')).toEqual({
+        describes: 0,
+        titles: [],
+        skipped: ["creates a cube"],
+      });
+      const withSkip = new Map([
+        ["CubeService.live.test.ts", 'describe("x", () => {\n  tm1Test("creates a cube", f);\n  tm1Test.skip("lists cubes", f);\n});\n'],
+      ]);
+      expect(problems(one, withSkip, none)).toEqual([
+        "CubeService.live.test.ts skips CubeServiceTm1Test#listsCubes unconditionally, but it is not @Disabled in Java",
+      ]);
+      expect(problems(one, withSkip, none, new Map([["CubeServiceTm1Test", new Set(["listsCubes"])]]))).toEqual([]);
+      expect(problems(one, withSkip, exclusions(["CubeServiceTm1Test#listsCubes: why"]))).toHaveLength(1);
+    });
+
+    it("strips Java comments and literals and detects @Disabled in any position", () => {
+      const javaSource = [
+        "class SampleTm1Test {",
+        "  /* @Test void inBlock() {} */",
+        "  // @Test void inLine() {}",
+        '  String s = "@Test void inString() {}";',
+        '  @Disabled("why") @Test void before() {}',
+        "  @Test @Disabled void after() {}",
+        "  @RepeatedTest(2) void repeated() {}",
+        "}",
+      ].join("\n");
+      expect(javaTests(javaSource)).toEqual(["before", "after", "repeated"]);
+      expect([...javaDisabledTests(javaSource)].sort()).toEqual(["after", "before"]);
+      expect([...javaDisabledTests("@Disabled class WholeTest { @Test void a() {} @Test void b() {} }")].sort()).toEqual(["a", "b"]);
     });
 
     it("fails on a missing file, a missing test, a test Java doesn't have, and a second describe", () => {

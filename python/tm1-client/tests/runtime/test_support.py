@@ -59,9 +59,13 @@ def test_is_observed_on_the_versions_it_lists_compared_as_versions() -> None:
 
 def test_compares_by_value() -> None:
     assert Tm1Support.of("EntitySet Threads", "12.6.7", [_THREADS]) == Tm1Support("EntitySet Threads", Tm1SupportStatus.INERT, _THREADS, True)
-    assert _fact("12.0", None) == _fact("12.0", None)
-    assert hash(_fact("12.0", None)) == hash(_fact("12.0", None))
-    assert _fact("12.0", None) != _fact("12.1", None)
+
+
+class TestTm1SupportFact:
+    def test_compares_by_value(self) -> None:
+        assert _fact("12.0", None) == _fact("12.0", None)
+        assert hash(_fact("12.0", None)) == hash(_fact("12.0", None))
+        assert _fact("12.0", None) != _fact("12.1", None)
 
 
 def test_an_open_end_reaches_every_version_that_way() -> None:

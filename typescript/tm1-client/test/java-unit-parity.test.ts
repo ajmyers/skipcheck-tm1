@@ -41,34 +41,62 @@ function javaUnitTests(): Map<string, string[]> {
   return out;
 }
 
-/** The title of every test in test/, outside test/live, by its key. */
-function unitTestsHere(): Set<string> {
-  const out = new Set<string>();
+/** The runnable titles of every test in test/, outside test/live, counted by key. */
+function unitTestsHere(): Map<string, number> {
+  const out = new Map<string, number>();
   for (const file of files(TESTS, ".test.ts")) {
     if (relative(TESTS, file).split(sep)[0] === "live") continue;
-    for (const title of portTests(readFileSync(file, "utf8")).titles) out.add(key(title));
+    for (const title of portTests(readFileSync(file, "utf8")).titles) {
+      const k = key(title);
+      out.set(k, (out.get(k) ?? 0) + 1);
+    }
   }
   return out;
 }
 
 /** What keeps the unit tests here from being Java's: `java` is Java's unit test classes and their
- * methods, `here` the key of every unit test of this client. */
-export function problems(java: Map<string, string[]>, here: Set<string>, excluded: Exclusions): string[] {
+ * methods, `here` the count of every runnable unit test of this client by key. */
+export function problems(java: Map<string, string[]>, here: Map<string, number>, excluded: Exclusions): string[] {
+  // Keyed by normalized key(method) so acronym casing differences (readsUrl vs readsURL) share one bucket
+  const wanting = new Map<string, string[]>();
+  for (const [cls, methods] of java) {
+    for (const method of methods) {
+      if (!excluded.classes.has(cls) && !excluded.methods.has(`${cls}#${method}`)) {
+        const k = key(method);
+        const list = wanting.get(k) ?? [];
+        list.push(`${cls}#${method}`);
+        wanting.set(k, list);
+      }
+    }
+  }
+  const spare = (method: string): boolean => {
+    const k = key(method);
+    return (here.get(k) ?? 0) > (wanting.get(k)?.length ?? 0);
+  };
+
   const out = excluded.malformed.map((l) => `${EXCLUDED}: '${l}' isn't 'Class#method: reason' or 'Class: reason', or is there twice`);
-  for (const name of excluded.classes.keys()) if (!java.has(name)) out.push(`${EXCLUDED}: Java has no unit test class ${name}`);
+  for (const name of excluded.classes.keys()) {
+    if (!java.has(name)) out.push(`${EXCLUDED}: Java has no unit test class ${name}`);
+    else if (java.get(name)!.length > 0 && java.get(name)!.every(spare))
+      out.push(`${EXCLUDED} excludes ${name}, but every test of ${name} is here: take the line off`);
+  }
   for (const name of excluded.methods.keys()) {
     const [cls, method] = name.split("#") as [string, string];
     if (!java.has(cls)) out.push(`${EXCLUDED}: Java has no unit test class ${cls}`);
     else if (!java.get(cls)!.includes(method)) out.push(`${EXCLUDED}: ${cls} has no test ${method}`);
-    else if (here.has(key(method))) out.push(`${EXCLUDED} excludes ${name}, but it is here: take the line off`);
     else if (excluded.classes.has(cls)) out.push(`${EXCLUDED} excludes ${name} and the whole of ${cls}`);
+    else if (spare(method)) out.push(`${EXCLUDED} excludes ${name}, but it is here: take the line off`);
   }
-  for (const [cls, methods] of java) {
-    if (excluded.classes.has(cls)) continue;
-    for (const method of methods) {
-      if (!here.has(key(method)) && !excluded.methods.has(`${cls}#${method}`)) {
-        out.push(`${cls}#${method} has no test here: port it (and what it tests), or say why not in ${EXCLUDED}`);
-      }
+  for (const [k, owners] of wanting) {
+    const count = here.get(k) ?? 0;
+    if (count >= owners.length) continue;
+    if (owners.length === 1) {
+      out.push(`${owners[0]} has no test here: port it (and what it tests), or say why not in ${EXCLUDED}`);
+    } else {
+      out.push(
+        `${owners.join(", ")} each share a test name, so ${owners.length} tests for it belong here, ` +
+          `and ${count} ${count === 1 ? "is" : "are"} here: port the missing ones (and what they test), or say why not in ${EXCLUDED}`,
+      );
     }
   }
   return out;
@@ -108,18 +136,23 @@ describe("Java unit test parity", () => {
       ["Tm1SessionBatchTest", ["splitsABigQueue", "refusesCallsAfterItRan"]],
       ["MetadataSnapshotTest", ["readsTheSnapshot"]],
     ]);
-    const complete = new Set(["splitsabigqueue", "refusescallsafteritran", "readsthesnapshot"]);
-    const check = (here: Set<string>, ...excluded: string[]): string[] => problems(java, here, exclusions(excluded));
-    const without = (k: string): Set<string> => new Set([...complete].filter((c) => c !== k));
+    const counts = (names: Iterable<string>): Map<string, number> => {
+      const m = new Map<string, number>();
+      for (const n of names) m.set(n, (m.get(n) ?? 0) + 1);
+      return m;
+    };
+    const complete = ["splitsabigqueue", "refusescallsafteritran", "readsthesnapshot"];
+    const check = (here: Iterable<string>, ...excluded: string[]): string[] => problems(java, counts(here), exclusions(excluded));
+    const without = (k: string): string[] => complete.filter((c) => c !== k);
 
     it("passes when every test is here, whatever its file", () => {
       expect(check(complete)).toEqual([]);
-      expect(check(new Set([...complete, "onlytypescripthasthis"]))).toEqual([]);
+      expect(check([...complete, "onlytypescripthasthis"])).toEqual([]);
     });
 
     it("reads a test's title as Java's name", () => {
       const titles = portTests('it("splits a big queue", f);\ntest.each([1])("refuses calls after it ran: %s", f);\n').titles;
-      expect(check(new Set([...titles.map(key), "readsthesnapshot"]))).toEqual([]);
+      expect(check([...titles.map(key), "readsthesnapshot"])).toEqual([]);
     });
 
     it("leaves out a parameter's placeholder, but not a $ of the title's own", () => {
@@ -133,10 +166,21 @@ describe("Java unit test parity", () => {
       ]);
     });
 
+    it("counts duplicate test names across Java classes", () => {
+      const dup = new Map([
+        ["Tm1RequestTest", ["isImmutable"]],
+        ["ODataQueryTest", ["isImmutable"]],
+      ]);
+      expect(problems(dup, counts(["isimmutable"]), exclusions([]))).toEqual([
+        `Tm1RequestTest#isImmutable, ODataQueryTest#isImmutable each share a test name, so 2 tests for it belong here, and 1 is here: port the missing ones (and what they test), or say why not in ${EXCLUDED}`,
+      ]);
+      expect(problems(dup, counts(["isimmutable", "isimmutable"]), exclusions([]))).toEqual([]);
+    });
+
     it("accepts an exclusion with a reason, for a test or a class", () => {
       expect(
         check(
-          new Set(["refusescallsafteritran"]),
+          ["refusescallsafteritran"],
           "Tm1SessionBatchTest#splitsABigQueue: this client sends a batch whole",
           "MetadataSnapshotTest: tests Java's snapshot",
         ),
@@ -152,10 +196,13 @@ describe("Java unit test parity", () => {
       expect(check(complete, "Tm1SessionBatchTest#splitsABigQueue: no counterpart")).toEqual([
         `${EXCLUDED} excludes Tm1SessionBatchTest#splitsABigQueue, but it is here: take the line off`,
       ]);
+      expect(check(complete, "MetadataSnapshotTest: tests Java's snapshot")).toEqual([
+        `${EXCLUDED} excludes MetadataSnapshotTest, but every test of MetadataSnapshotTest is here: take the line off`,
+      ]);
       expect(check(without("readsthesnapshot"), "MetadataSnapshotTest: tests Java's snapshot", "MetadataSnapshotTest#readsTheSnapshot: and again")).toEqual([
         `${EXCLUDED} excludes MetadataSnapshotTest#readsTheSnapshot and the whole of MetadataSnapshotTest`,
       ]);
-      expect(check(complete, "MetadataSnapshotTest: a", "MetadataSnapshotTest: b"), "twice").toHaveLength(1);
+      expect(check(without("readsthesnapshot"), "MetadataSnapshotTest: a", "MetadataSnapshotTest: b"), "twice").toHaveLength(1);
     });
   });
 });

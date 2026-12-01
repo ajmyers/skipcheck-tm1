@@ -107,6 +107,29 @@ public partial class JavaParityRuntimeTests
     }
 
     [Fact]
+    public void ReadsRecordComponentsAsMembers()
+    {
+        var timeouts = JavaMembers(Path.Combine(Java, "session/Tm1Timeouts.java"), null).Select(m => m.Name).ToHashSet();
+        Assert.Contains("connect", timeouts);
+        Assert.Contains("refusedLogin", timeouts);
+        var stats = JavaMembers(Path.Combine(Java, "session/Tm1SessionPool.java"), "Stats").Select(m => m.Name).ToHashSet();
+        Assert.Contains("held", stats);
+        Assert.Contains("evictedIdle", stats);
+        var generic = RecordComponents(
+            """
+            // record Fake(int ignored)
+            public record Envelope<T>(
+                @Nullable Map<String, List<T>> headers,
+                @SuppressWarnings("unchecked") int count
+            ) {}
+            """,
+            "Envelope",
+            topLevel: true
+        );
+        Assert.Equal(["headers", "count"], generic);
+    }
+
+    [Fact]
     public void ListsOnlyJavaMembersThatExist()
     {
         foreach (var key in JavaOnly.Keys)
@@ -118,13 +141,86 @@ public partial class JavaParityRuntimeTests
         }
     }
 
-    /// <summary>The public methods of a Java class, or of its nested class <paramref name="nested"/>,
-    /// with whether each returns a <c>Mono</c> or <c>Flux</c>. An interface's members count as public.</summary>
+    /// <summary>Extracts Java record component names, handling comments, generic type parameters,
+    /// commas inside <c>Map&lt;K, V&gt;</c>, and annotations with parenthesized arguments.</summary>
+    internal static List<string> RecordComponents(string source, string owner, bool topLevel)
+    {
+        var cleaned = LiveTestParityTests.WithoutComments(source);
+        var pattern = topLevel ? $@"\bpublic\s+record\s+{Regex.Escape(owner)}(?:\s*<[^>]*>)?\s*\(" : $@"\brecord\s+{Regex.Escape(owner)}(?:\s*<[^>]*>)?\s*\(";
+        var match = Regex.Match(cleaned, pattern);
+        if (!match.Success)
+        {
+            return [];
+        }
+        var openEnd = match.Index + match.Length;
+        var depth = 1;
+        var i = openEnd;
+        while (i < cleaned.Length && depth > 0)
+        {
+            if (cleaned[i] == '(')
+            {
+                depth++;
+            }
+            else if (cleaned[i] == ')')
+            {
+                depth--;
+            }
+            i++;
+        }
+        var header = cleaned[openEnd..(i - 1)];
+        var parts = new List<string>();
+        int start = 0,
+            angle = 0,
+            paren = 0;
+        for (var idx = 0; idx < header.Length; idx++)
+        {
+            switch (header[idx])
+            {
+                case '<':
+                    angle++;
+                    break;
+                case '>':
+                    angle = Math.Max(0, angle - 1);
+                    break;
+                case '(':
+                    paren++;
+                    break;
+                case ')':
+                    paren = Math.Max(0, paren - 1);
+                    break;
+                case ',' when angle == 0 && paren == 0:
+                    parts.Add(header[start..idx]);
+                    start = idx + 1;
+                    break;
+            }
+        }
+        parts.Add(header[start..]);
+        var names = new List<string>();
+        foreach (var part in parts)
+        {
+            var m = Regex.Match(part.Trim(), @"\b(\w+)\s*$");
+            if (m.Success)
+            {
+                names.Add(m.Groups[1].Value);
+            }
+        }
+        return names;
+    }
+
+    /// <summary>The public methods (and record components) of a Java class, or of its nested class
+    /// <paramref name="nested"/>, with whether each returns a <c>Mono</c> or <c>Flux</c>. An
+    /// interface's members count as public.</summary>
     public static List<(string Name, bool Reactive)> JavaMembers(string file, string? nested)
     {
-        var lines = File.ReadAllLines(file);
+        var source = File.ReadAllText(file);
+        var lines = source.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         var isInterface = lines.Any(l => InterfacePattern().IsMatch(l));
         var result = new List<(string, bool)>();
+        var owner = nested ?? Path.GetFileNameWithoutExtension(file);
+        foreach (var component in RecordComponents(source, owner, topLevel: nested is null))
+        {
+            result.Add((component, false));
+        }
         string? current = null;
         foreach (var line in lines)
         {
