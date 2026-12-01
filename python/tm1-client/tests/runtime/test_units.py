@@ -772,12 +772,13 @@ def test_describes_other_kinds() -> None:
     assert Tm1Request.delete(ODataPath.of("Cubes").key("x")).is_idempotent()
 
 
-def test_a_request_is_immutable() -> None:
-    delete = Tm1Request.delete(ODataPath.of("Cubes").key("x"))
-    guarded = delete.if_match('W/"1"').with_query(ODataQuery.none().option("!sandbox", "s"))
-    assert dict(delete.headers) == {}
-    assert guarded.headers["If-Match"] == 'W/"1"'
-    assert guarded.relative_uri() == "Cubes('x')?!sandbox=s"
+class TestTm1Request:
+    def test_is_immutable(self) -> None:
+        delete = Tm1Request.delete(ODataPath.of("Cubes").key("x"))
+        guarded = delete.if_match('W/"1"').with_query(ODataQuery.none().option("!sandbox", "s"))
+        assert dict(delete.headers) == {}
+        assert guarded.headers["If-Match"] == 'W/"1"'
+        assert guarded.relative_uri() == "Cubes('x')?!sandbox=s"
 
 
 def test_carries_its_own_timeout_through_copies() -> None:

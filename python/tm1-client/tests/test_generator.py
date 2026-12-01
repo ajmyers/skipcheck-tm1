@@ -120,3 +120,42 @@ def test_value_types_are_shared_by_both_flavors() -> None:
 
     for name in ("ContentPath", "ContentScope", "ViewScope", "SubsetScope", "Tuples", "AttributeOwner", "AttributeSet", "GitCredentials", "GitCommitDetails"):
         assert getattr(services, name) is getattr(aio_services, name), name
+
+
+def test_sync_flavor_is_up_to_date(tmp_path: Path) -> None:
+    """_sync/ matches unasync.generate(aio/), so editing aio/ without rebuilding can't go unnoticed."""
+    sys.path.insert(0, str(ROOT / "codegen"))
+    try:
+        from tm1_pygen import unasync
+
+        package = ROOT / "src" / "skipcheck_tm1"
+        fresh_dir = tmp_path / "_sync"
+        unasync.generate(package / "aio", fresh_dir)
+    finally:
+        sys.path.pop(0)
+    built_dir = ROOT / "src" / "skipcheck_tm1" / "_sync"
+    expected = {p.relative_to(fresh_dir).as_posix(): p.read_text(encoding="utf-8") for p in sorted(fresh_dir.rglob("*.py"))}
+    actual = {p.relative_to(built_dir).as_posix(): p.read_text(encoding="utf-8") for p in sorted(built_dir.rglob("*.py"))}
+    assert actual.keys() == expected.keys(), f"_sync files differ: {actual.keys() ^ expected.keys()}"
+    for rel, text in expected.items():
+        assert actual[rel] == text, f"_sync/{rel} is stale: reinstall or run tm1_pygen.unasync"
+
+
+def test_sync_services_match_the_asyncio_ones() -> None:
+    """Every hand-written service class in aio.services has its matching sync class and methods."""
+    from skipcheck_tm1 import services
+    from skipcheck_tm1.aio import services as aio_services
+
+    aio_classes = {name: obj for name, obj in vars(aio_services).items() if inspect.isclass(obj) and name.endswith("Service")}
+    sync_classes = {name: obj for name, obj in vars(services).items() if inspect.isclass(obj) and name.endswith("Service")}
+    assert aio_classes and sync_classes.keys() == aio_classes.keys()
+    for name, aio_cls in aio_classes.items():
+        sync_cls = sync_classes[name]
+        aio_members = {k for k in vars(aio_cls) if not k.startswith("_")}
+        sync_members = {k for k in vars(sync_cls) if not k.startswith("_")}
+        assert sync_members == aio_members, name
+        for member in aio_members:
+            a, s = vars(aio_cls)[member], vars(sync_cls)[member]
+            if inspect.isfunction(a):
+                assert inspect.isfunction(s), f"{name}.{member}"
+                assert inspect.signature(a).parameters.keys() == inspect.signature(s).parameters.keys(), f"{name}.{member}"
