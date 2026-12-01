@@ -42,6 +42,7 @@ generated from it (``tm1_pygen.unasync``).
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -100,6 +101,7 @@ class AsyncTm1SessionPool:
         self._close_grace = builder._close_grace
         self.sweep_interval = builder._sweep_interval
         self._clock = builder._clock
+        self._lock = threading.Lock()
         self._entries: OrderedDict[Tm1Identity, _Entry] = OrderedDict()
         self._closing: list[tuple[AsyncTm1Session, float]] = []
         self._closed = False
@@ -119,48 +121,50 @@ class AsyncTm1SessionPool:
         """The session for ``identity`` (the service account if none): the pool's, or a new one
         if it has none, or the one it had has expired. Sends nothing."""
         identity = Tm1Identity.service_account() if identity is None else identity
-        now = self._clock()
-        if self._closed:
-            raise Tm1SessionClosedError(self._service_root())
-        entry = self._entries.get(identity)
-        if entry is not None:
-            reason = self._expiry(entry, now)
-            if reason is not None:
-                self._evict(identity, entry, reason, now)
-                entry = None
-        if entry is None:
-            settings = identity.apply_to(self._sessions.settings())
-            settings["clock"] = self._clock
-            entry = _Entry(AsyncTm1Session(**settings), now)
-            self._entries[identity] = entry
-            self._created += 1
-            log.debug("Opened a TM1 session at %s for %s", self._service_root(), identity)
-            self._evict_over_size(identity, now)
-        entry.last_used = now
-        self._entries.move_to_end(identity)
-        return entry.session
+        with self._lock:
+            now = self._clock()
+            if self._closed:
+                raise Tm1SessionClosedError(self._service_root())
+            entry = self._entries.get(identity)
+            if entry is not None:
+                reason = self._expiry(entry, now)
+                if reason is not None:
+                    self._evict(identity, entry, reason, now)
+                    entry = None
+            if entry is None:
+                settings = identity.apply_to(self._sessions.settings())
+                settings["clock"] = self._clock
+                entry = _Entry(AsyncTm1Session(**settings), now)
+                self._entries[identity] = entry
+                self._created += 1
+                log.debug("Opened a TM1 session at %s for %s", self._service_root(), identity)
+                self._evict_over_size(identity, now)
+            entry.last_used = now
+            self._entries.move_to_end(identity)
+            return entry.session
 
     async def evict_expired(self) -> None:
         """Evicts every session that has been idle too long or is too old, and closes the
         evicted ones whose grace period is over and that have no request running."""
-        now = self._clock()
-        for identity, entry in list(self._entries.items()):
-            reason = self._expiry(entry, now)
-            if reason is not None:
-                self._evict(identity, entry, reason, now)
-        due, waiting = [], []
-        for session, at in self._closing:
-            # One with a request still running is looked at again next time: closing it now would
-            # end that request on TM1
-            (due if at <= now and not session._is_busy() else waiting).append((session, at))
-        self._closing = waiting
+        with self._lock:
+            now = self._clock()
+            for identity, entry in list(self._entries.items()):
+                reason = self._expiry(entry, now)
+                if reason is not None:
+                    self._evict(identity, entry, reason, now)
+            due, waiting = [], []
+            for session, at in self._closing:
+                # One with a request still running is looked at again next time: closing it now would
+                # end that request on TM1
+                (due if at <= now and not session._is_busy() else waiting).append((session, at))
+            self._closing = waiting
         for session, _ in due:
             await self._close_session(session)
 
     async def sweep_forever(self) -> None:
         """Evicts expired sessions every ``sweep_interval`` until the pool is closed (run it
         alongside, as a task or a thread); a failure is logged and the sweep goes on."""
-        while not self._closed:
+        while not self.is_closed:
             await runtime.sleep(self.sweep_interval)
             try:
                 await self.evict_expired()
@@ -169,30 +173,33 @@ class AsyncTm1SessionPool:
 
     def stats(self) -> Tm1PoolStats:
         """What the pool holds and has done so far, for metrics."""
-        return Tm1PoolStats(
-            len(self._entries),
-            len(self._closing),
-            self._created,
-            self._evicted["idle"],
-            self._evicted["age"],
-            self._evicted["size"],
-            self._closed_sessions,
-        )
+        with self._lock:
+            return Tm1PoolStats(
+                len(self._entries),
+                len(self._closing),
+                self._created,
+                self._evicted["idle"],
+                self._evicted["age"],
+                self._evicted["size"],
+                self._closed_sessions,
+            )
 
     @property
     def is_closed(self) -> bool:
         """Whether :meth:`close` has been called."""
-        return self._closed
+        with self._lock:
+            return self._closed
 
     async def close(self) -> None:
         """Closes every session, including evicted ones still in their grace period, and
         refuses new ones."""
-        if self._closed:
-            return
-        self._closed = True
-        sessions = [e.session for e in self._entries.values()] + [s for s, _ in self._closing]
-        self._entries.clear()
-        self._closing.clear()
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            sessions = [e.session for e in self._entries.values()] + [s for s, _ in self._closing]
+            self._entries.clear()
+            self._closing.clear()
         log.info("Closing %s TM1 session(s) at %s", len(sessions), self._service_root())
         for session in sessions:
             await self._close_session(session)
@@ -204,14 +211,17 @@ class AsyncTm1SessionPool:
         await self.close()
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}[{self._service_root()}, {len(self._entries)} sessions]"
+        with self._lock:
+            count = len(self._entries)
+        return f"{type(self).__name__}[{self._service_root()}, {count} sessions]"
 
     # Internals
 
     async def _close_session(self, session: AsyncTm1Session) -> None:
         try:
             await session.close()
-            self._closed_sessions += 1
+            with self._lock:
+                self._closed_sessions += 1
         except Exception as e:  # noqa: BLE001 (logged, not lost)
             log.warning("Couldn't close an evicted TM1 session at %s: %s", self._service_root(), e)
 

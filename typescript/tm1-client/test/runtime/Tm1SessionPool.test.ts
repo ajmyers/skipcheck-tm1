@@ -53,6 +53,34 @@ describe("Tm1SessionPool", () => {
     expect(tm1.requests(), "getting a session sends nothing").toHaveLength(0);
   });
 
+  it("keeps one session per identity under concurrent access", async () => {
+    const workers = 16;
+    const sessions = await Promise.all(Array.from({ length: workers }, () => Promise.resolve().then(() => pool.session(Tm1Identity.impersonating("alice")))));
+    for (const s of sessions) expect(s).toBe(sessions[0]);
+    expect(pool.stats().created).toBe(1);
+    expect(pool.stats().held).toBe(1);
+
+    const bounded = build((b) => b.maxSize(4).closeGrace(0));
+    try {
+      await Promise.all(
+        Array.from({ length: workers }, (_, i) =>
+          Promise.resolve().then(() => {
+            bounded.session(Tm1Identity.impersonating(`user-${i}`));
+            bounded.evictExpired();
+            bounded.stats();
+          }),
+        ),
+      );
+      const beforeClose = bounded.stats();
+      expect(beforeClose.held).toBeLessThanOrEqual(4);
+      expect(beforeClose.held + beforeClose.evictedSize).toBe(beforeClose.created);
+      await bounded.close();
+      expect(bounded.stats().closed).toBe(bounded.stats().created);
+    } finally {
+      await bounded.close();
+    }
+  });
+
   it("logs each identity in as itself", async () => {
     await pool.session(Tm1Identity.impersonating("alice")).execute(SERVER);
     await pool.session().execute(SERVER);

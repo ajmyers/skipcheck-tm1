@@ -3,6 +3,7 @@
 using System;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Skipcheck.Tm1.Client.Auth;
 using Skipcheck.Tm1.Client.OData;
@@ -37,6 +38,64 @@ public sealed class Tm1SessionPoolTest : IAsyncLifetime
         Assert.NotSame(alice, _pool.Session());
         Assert.Equal(3, _pool.Stats().Held);
         Assert.Empty(_tm1.Requests()); // getting a session sends nothing
+    }
+
+    [Fact]
+    public async Task KeepsOneSessionPerIdentityUnderConcurrentAccess()
+    {
+        const int workers = 16;
+        using var ready = new CountdownEvent(workers);
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sameUser = Enumerable
+            .Range(0, workers)
+            .Select(_ =>
+                Task.Run(async () =>
+                {
+                    ready.Signal();
+                    await go.Task;
+                    return _pool.Session(Tm1Identity.Impersonating("alice"));
+                })
+            )
+            .ToArray();
+        Assert.True(ready.Wait(TimeSpan.FromSeconds(5)));
+        go.SetResult();
+        var sessions = await Task.WhenAll(sameUser).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.All(sessions, s => Assert.Same(sessions[0], s));
+        Assert.Equal(1, _pool.Stats().Created);
+        Assert.Equal(1, _pool.Stats().Held);
+
+        var bounded = Pool(b => b.MaxSize(4).CloseGrace(TimeSpan.Zero));
+        try
+        {
+            using var evictReady = new CountdownEvent(workers);
+            var evictGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tasks = Enumerable
+                .Range(0, workers)
+                .Select(i =>
+                    Task.Run(async () =>
+                    {
+                        evictReady.Signal();
+                        await evictGo.Task;
+                        bounded.Session(Tm1Identity.Impersonating($"user-{i}"));
+                        bounded.EvictExpired();
+                        bounded.Stats();
+                    })
+                )
+                .ToArray();
+            Assert.True(evictReady.Wait(TimeSpan.FromSeconds(5)));
+            evictGo.SetResult();
+            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(5));
+
+            var beforeClose = bounded.Stats();
+            Assert.True(beforeClose.Held <= 4);
+            Assert.Equal(beforeClose.Created, beforeClose.Held + beforeClose.EvictedSize);
+            await bounded.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(bounded.Stats().Created, bounded.Stats().Closed);
+        }
+        finally
+        {
+            await bounded.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]

@@ -105,6 +105,85 @@ def test_keeps_one_session_per_identity_matching_names_as_tm1_does(rt: Runtime, 
     assert rt.fake.requests == [] and rt.fake.login_requests == [], "getting a session sends nothing"
 
 
+def test_keeps_one_session_per_identity_under_concurrent_access(rt: Runtime, clock: Clock) -> None:
+    workers = 16
+    p = pool(rt, clock)
+    try:
+        if rt.flavor == "sync":
+            barrier = threading.Barrier(workers)
+            got: list[Any] = [None] * workers
+            errors: list[BaseException] = []
+
+            def grab(slot: int) -> None:
+                try:
+                    barrier.wait(5)
+                    got[slot] = p.session(Tm1Identity.impersonating("alice"))
+                except BaseException as e:  # noqa: BLE001
+                    errors.append(e)
+
+            threads = [threading.Thread(target=grab, args=(i,), daemon=True) for i in range(workers)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+                assert not t.is_alive()
+            assert not errors, errors
+        else:
+
+            async def grab_async() -> list[Any]:
+                return await asyncio.gather(*(asyncio.sleep(0, result=p.session(Tm1Identity.impersonating("alice"))) for _ in range(workers)))
+
+            got = rt.run(grab_async())
+
+        assert all(s is got[0] for s in got)
+        assert p.stats().created == 1
+        assert p.stats().held == 1
+    finally:
+        rt.run(p.close())
+
+    bounded = pool(rt, clock, max_size=4, close_grace=0)
+    try:
+        if rt.flavor == "sync":
+            barrier = threading.Barrier(workers)
+            errors = []
+
+            def churn(index: int) -> None:
+                try:
+                    barrier.wait(5)
+                    bounded.session(Tm1Identity.impersonating(f"user-{index}"))
+                    bounded.evict_expired()
+                    bounded.stats()
+                except BaseException as e:  # noqa: BLE001
+                    errors.append(e)
+
+            threads = [threading.Thread(target=churn, args=(i,), daemon=True) for i in range(workers)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+                assert not t.is_alive()
+            assert not errors, errors
+        else:
+
+            async def churn_async(index: int) -> None:
+                bounded.session(Tm1Identity.impersonating(f"user-{index}"))
+                await bounded.evict_expired()
+                bounded.stats()
+
+            async def run_all() -> None:
+                await asyncio.gather(*(churn_async(i) for i in range(workers)))
+
+            rt.run(run_all())
+
+        before_close = bounded.stats()
+        assert before_close.held <= 4
+        assert before_close.held + before_close.evicted_size == before_close.created
+        rt.run(bounded.close())
+        assert bounded.stats().closed == bounded.stats().created
+    finally:
+        rt.run(bounded.close())
+
+
 def test_logs_each_identity_in_as_itself(rt: Runtime, clock: Clock) -> None:
     p = pool(rt, clock)
     rt.run(p.session(Tm1Identity.impersonating("alice")).execute(SERVER))
