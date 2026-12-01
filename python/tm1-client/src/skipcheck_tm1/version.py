@@ -537,7 +537,11 @@ class Tm1Capabilities:
         parameters: dict[tuple[str | None, str], list[set[str]]] | None = None,
         references: frozenset[str] = frozenset(),
         facts: Iterable[Tm1SupportFact] = (),
+        container_types: dict[tuple[str, str], str] | None = None,
     ):
+        self._container_types = container_types or {}
+        """Each entity set's and singleton's type, unqualified, by (kind, name): what a write to it
+        sets the properties of (#506)."""
         self._facts = tuple(facts)
         """What TM1 versions do beyond their ``$metadata``, for :meth:`status`."""
         self._parameters = parameters or {}
@@ -585,6 +589,7 @@ class Tm1Capabilities:
         imports: dict[str, str] = {}
         container: dict[str, set[str]] = {"EntitySet": set(), "Singleton": set(), "Import": set()}
         aliases: dict[str, str] = {}
+        container_types: dict[tuple[str, str], str] = {}
         version = None
         schemas = list(root.iter(f"{_EDM}Schema"))
         if not schemas:
@@ -642,6 +647,9 @@ class Tm1Capabilities:
                     for item in c.findall(f"{_EDM}{tag}"):
                         endpoints.add(f"{kind} {item.get('Name')}")
                         container["Import" if "Import" in kind else kind].add(item.get("Name", ""))
+                        typed = item.get("EntityType") or item.get("Type")
+                        if typed and "Import" not in kind:
+                            container_types[(kind, item.get("Name", ""))] = _simple(typed)
                         imported = item.get("Action") or item.get("Function")
                         if imported:
                             imports[item.get("Name", "")] = qualify(imported)
@@ -654,7 +662,19 @@ class Tm1Capabilities:
             for inc in ref.findall(f"{_EDMX}Include"):
                 if inc.get("Namespace"):
                     references.add(inc.get("Namespace", ""))
-        return Tm1Capabilities(version, product_version, frozenset(endpoints), types, bound, container, aliases, operation_parameters, frozenset(references))
+        return Tm1Capabilities(
+            version,
+            product_version,
+            frozenset(endpoints),
+            types,
+            bound,
+            container,
+            aliases,
+            operation_parameters,
+            frozenset(references),
+            (),
+            container_types,
+        )
 
     def with_product_version(self, product_version: Tm1Version | None) -> Tm1Capabilities:
         """A copy with the server's product version, which ``$metadata`` doesn't say, for messages
@@ -670,6 +690,7 @@ class Tm1Capabilities:
             self._parameters,
             self._references,
             self._facts,
+            self._container_types,
         )
 
     def with_facts(self, facts: Iterable[Tm1SupportFact]) -> Tm1Capabilities:
@@ -685,7 +706,17 @@ class Tm1Capabilities:
             self._parameters,
             self._references,
             facts,
+            self._container_types,
         )
+
+    def _target_type(self, target: str, verb: str, keyed: bool) -> str | None:
+        """The type a write sets the properties of: ``Create`` into an entity set, ``Patch`` of one
+        of its entities (``keyed``) or of a singleton; None for anything else."""
+        if (verb == "Create") != keyed and ("EntitySet", target) in self._container_types:
+            return self._container_types[("EntitySet", target)]
+        if verb == "Patch" and not keyed:
+            return self._container_types.get(("Singleton", target))
+        return None
 
     @property
     def facts(self) -> tuple[Tm1SupportFact, ...]:

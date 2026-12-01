@@ -42,6 +42,7 @@ import httpx2
 from .. import _protocol as p
 from .._compat import AsyncIO as runtime
 from .._compat import Expired
+from .._features import RequestFeatures, operation_endpoint
 from .._generated.support import Tm1SupportFacts
 from .._views import CAPABILITIES, Queue, as_call, async_wait_seconds, capability_of, poll_interval, settle
 from ..auth import Authenticator, basic
@@ -490,8 +491,8 @@ class _AsyncConnection:
         refuses, or gives the warnings for the call, which the listener has heard, each once, and
         the log, once per feature per session. A conditional feature's setting is read the first
         time it's needed. A session that doesn't check capabilities doesn't read ``$metadata`` for
-        this either: the facts alone answer. Nothing calls this before a request yet: requests
-        don't carry their features (#494)."""
+        this either: the facts alone answer. A request's own features are checked by
+        :meth:`check_request`, against the facts alone."""
         if not features:
             return []
         # A session that doesn't check $metadata doesn't read it for this either: the facts alone answer
@@ -506,6 +507,54 @@ class _AsyncConnection:
             if support.status is Tm1SupportStatus.CONDITIONAL and condition is not None and mode is not Tm1SupportMode.OFF:
                 setting = await self.setting(condition)
             checked.append((support, mode.outcome(support, setting)))
+        return self._decided(checked, version, listener)
+
+    async def check_request(self, call: p.Call, mode: Tm1SupportMode, listener: Callable[[Tm1SupportWarning], None] | None) -> None:
+        """Checks a request's features before it's sent, as ``mode`` says, as the Java client's
+        ``Connection.checkRequest``: raises the refusal, or warns. The features are derived from
+        the request (``RequestFeatures``) and checked against the support facts only, never
+        ``$metadata``, whose checks ``_prepare`` has made. Nothing is read unless a derived feature
+        could be a fact's; then the version, and ``$metadata`` for a write's type (unless the
+        session doesn't check capabilities: then a write isn't checked). ``OFF`` checks nothing, and
+        neither is a link TM1 sent, such as a collection's next page."""
+        if mode is Tm1SupportMode.OFF or not call.contextual:
+            return
+        # From the operation itself when the call has one, as the other clients derive it: a
+        # collection-bound one as Action Collection(T)/Op
+        operation = operation_endpoint(call.checked_operation) if call.checked_operation is not None else call.operation
+        body = call.json_body if call.method.upper() in ("PATCH", "POST") and not call.raw else None
+        derived = RequestFeatures.of(call.method, call.path, operation, body)
+        if not derived.could_match(Tm1SupportFacts.ALL):
+            return
+        try:
+            capabilities = await self.capabilities() if self.check_capabilities and derived.write_could_match(Tm1SupportFacts.ALL) else None
+            version = await self.product_version()
+        except Exception:  # noqa: BLE001
+            # What the check needs couldn't be read (a transient error, a reply without a version):
+            # the request goes out unchecked, as it did before the check, and fails on its own if the
+            # server is really gone
+            log.debug("Couldn't read what checking %s %s needs, so it's sent unchecked", call.method, call.path, exc_info=True)
+            return
+        self._note_uncertified(version)
+        checked: list[tuple[Tm1Support, Tm1SupportOutcome]] = []
+        for feature in dict.fromkeys(derived.features(capabilities)):
+            try:
+                support = Tm1Support.of(feature, version, Tm1SupportFacts.ALL)
+            except ValueError:
+                # Not a feature, such as a property name outside the grammar: nothing to check
+                continue
+            condition = None if support.fact is None else support.fact.condition
+            setting = await self.setting(condition) if support.status is Tm1SupportStatus.CONDITIONAL and condition is not None else None
+            checked.append((support, mode.outcome(support, setting)))
+        self._decided(checked, version, listener)
+
+    def _decided(
+        self,
+        checked: list[tuple[Tm1Support, Tm1SupportOutcome]],
+        version: Tm1Version | None,
+        listener: Callable[[Tm1SupportWarning], None] | None,
+    ) -> list[Tm1SupportWarning]:
+        """The refusal of the first refused feature, raised, or the warnings, which are heard."""
         for support, outcome in checked:
             if outcome is Tm1SupportOutcome.REFUSE:
                 raise Tm1SupportWarning.of(support, version).refusal()
@@ -942,10 +991,11 @@ class AsyncTm1Session:
         if self._queue is not None:
             # What the call requires is checked when the batch runs: the check may read the
             # server's $metadata, and queueing sends nothing
-            return self._queue.add(call, self._context)
+            return self._queue.add(call, self._context, support=(self._support_mode, self._on_warning))
         # Running for the whole of it, so an async request counts while it's polled
         with self._connection.busy():
             call = await self._prepare(call)
+            await self._connection.check_request(call, self._support_mode, self._on_warning)
             url = self._connection.url(p.target(call, self._context))
             content, headers = call.body()
             if self._async_every is not None and not call.raw:
@@ -970,7 +1020,7 @@ class AsyncTm1Session:
         the batch runs. TM1 (11.8) doesn't page, so that is untested against a server."""
         call = as_call(request)
         if self._queue is not None:
-            return self._queue.add(call, self._context, paged=True)
+            return self._queue.add(call, self._context, paged=True, support=(self._support_mode, self._on_warning))
         return [item async for item in self.iterate(call)]
 
     async def iterate(self, call: p.Call) -> AsyncIterator[Any]:
@@ -1170,7 +1220,12 @@ class AsyncTm1SessionBatch:
         """The call as it can be sent, if the server defines what it requires. If it doesn't (or
         that can't be found out), the call fails and isn't sent, as outside a batch."""
         try:
-            return await self._sender._prepare(call)
+            ready = await self._sender._prepare(call)
+            # Then its features, as outside a batch: a refusal fails this call alone
+            # With the mode and listener of the view that queued it, as Java's batch entries carry theirs
+            mode, listener = self._queue.support.get(id(deferred), (self._session._support_mode, self._session._on_warning))
+            await self._sender._connection.check_request(ready, mode, listener)
+            return ready
         except Exception as e:  # noqa: BLE001
             deferred._fail(e)
             return None
