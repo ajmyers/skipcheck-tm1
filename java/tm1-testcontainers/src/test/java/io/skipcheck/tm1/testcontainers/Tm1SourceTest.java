@@ -100,8 +100,11 @@ class Tm1SourceTest {
 	void findsItsOwnVersion() {
 		// The version this build gives the library (Gradle's project.version), not a
 		// fallback: it picks the default image's tag
-		assertThat(Tm1ServerContainer.libraryVersion()).isEqualTo(System.getProperty("tm1.libraryVersion"))
+		String expected = System.getProperty("tm1.libraryVersion");
+		assertThat(expected)
+			.as("the system property tm1.libraryVersion, which Gradle's test task sets: run this test with Gradle")
 			.isNotBlank();
+		assertThat(Tm1ServerContainer.libraryVersion()).isEqualTo(expected);
 	}
 
 	private Path fakeInstall() throws IOException {

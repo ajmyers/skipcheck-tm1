@@ -109,6 +109,7 @@ describe("Tm1Source", () => {
     // The version package.json gives the package, not the fallback: it picks the default image's tag
     const pkg = JSON.parse(readFileSync(join(Repo.root, "typescript", "tm1-testcontainers", "package.json"), "utf8")) as { version: string };
     expect(Settings.libraryVersion()).toBe(pkg.version);
+    expect(Settings.libraryVersion()).not.toBe("0.0.0-dev");
   });
 
   it("uses the edge tm1-server image unless TM1_SERVER_IMAGE says otherwise", () => {

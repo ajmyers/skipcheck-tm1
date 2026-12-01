@@ -117,6 +117,7 @@ public class Tm1SourceTests : TempDir
         // image's tag
         var project = XDocument.Load(Path.Combine(Repo.Root, "dotnet", "src", "Tm1.Testcontainers", "Tm1.Testcontainers.csproj"));
         Assert.Equal(project.Descendants("Version").Single().Value, Testcontainers.Settings.LibraryVersion());
+        Assert.NotEqual("0.0.0-SNAPSHOT", Testcontainers.Settings.LibraryVersion());
     }
 
     [Fact]
