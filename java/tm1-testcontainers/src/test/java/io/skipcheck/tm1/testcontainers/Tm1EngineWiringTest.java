@@ -625,6 +625,23 @@ class Tm1EngineWiringTest {
 		cognos.stop();
 		assertThat(own.closed).isOne();
 
+		// With an Admin Server of the server's on it too (withAdminServer after
+		// withPassThrough), whichever stops last
+		var admin = new CreatedAdmin();
+		server = new Created(TM1);
+		engine = new Tm1EngineContainer(SOURCE);
+		own = ownNetwork(engine, new Recording(false));
+		engine.withPassThrough(server);
+		server.withAdminServer(admin);
+		assertThat(admin.getNetwork()).isSameAs(own);
+		server.created = true;
+		admin.created = true;
+		engine.stop();
+		server.stop();
+		assertThat(own.closed).isZero();
+		admin.stop();
+		assertThat(own.closed).isOne();
+
 		// An engine started again on it keeps it, and removes it at its own stop
 		server = new Created(TM1);
 		var again = new Restarted(SOURCE);
@@ -819,6 +836,28 @@ class Tm1EngineWiringTest {
 		CreatedCognos() {
 			super(new CognosSource.PrivateImage("cognos-server:test"));
 			withUser("admin", "adminpw", "Admins");
+		}
+
+		@Override
+		public String getContainerId() {
+			return created ? "created" : null;
+		}
+
+		@Override
+		public void stop() {
+			created = false;
+			super.stop();
+		}
+
+	}
+
+	/** As {@link Created}, for an Admin Server. */
+	static final class CreatedAdmin extends Tm1AdminServerContainer {
+
+		boolean created;
+
+		CreatedAdmin() {
+			super(TM1);
 		}
 
 		@Override

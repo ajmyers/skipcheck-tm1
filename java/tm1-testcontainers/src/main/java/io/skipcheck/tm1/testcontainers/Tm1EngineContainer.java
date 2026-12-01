@@ -1001,9 +1001,9 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 	}
 
 	/**
-	 * The containers the engine depends on, and theirs (a TM1 server's Cognos), that are
-	 * the caller's to stop and still there on a network. Not the datastore, which the
-	 * engine stops.
+	 * The containers the engine depends on, and theirs (a TM1 server's Cognos or Admin
+	 * Server), that are the caller's to stop and still there on a network. Not the
+	 * datastore, which the engine stops.
 	 */
 	private List<GenericContainer<?>> stillOn(Network network) {
 		List<GenericContainer<?>> found = new ArrayList<>();
@@ -1049,6 +1049,9 @@ public class Tm1EngineContainer extends GenericContainer<Tm1EngineContainer> {
 		}
 		if (container instanceof CognosContainer cognos) {
 			return cognos.afterStop;
+		}
+		if (container instanceof Tm1AdminServerContainer admin) {
+			return admin.afterStop;
 		}
 		// Someone else's: the network stays until Testcontainers removes it after the run
 		return null;
