@@ -1,7 +1,7 @@
 {
 	"specVersion" : 1,
 	"name" : "annotations",
-	"description" : "Comments on cells of a fresh cube: create as Workspace does and by hand, list, find by cube and cellset cell, read dimensional/application context, attachments, facets and facet values, update, delete with 404 verification, and an invalid ID.",
+	"description" : "Comments on cells of a fresh cube: create as Workspace does and by hand, list, find by cube and cellset cell, read dimensional/application context, attachments, facets and facet values, update, delete with NOT_FOUND verification, and an invalid ID.",
 	"names" : [ "region", "month", "cube", "cellset", "missing", "note", "built" ],
 	"steps" : [
 		{
@@ -73,8 +73,8 @@
 			"service" : "annotations",
 			"method" : "list",
 			"params" : [ "query" ],
-			"args" : [ { "$query" : { "select" : [ "ID" ], "top" : 1 } } ],
-			"expect" : { "count" : 1 }
+			"args" : [ { "$query" : { "select" : [ "ID" ], "filter" : "ID eq '${built}'" } } ],
+			"expect" : { "items" : { "ID" : [ "${built}" ] } }
 		},
 		{
 			"service" : "cellsets",
@@ -123,15 +123,15 @@
 			"service" : "annotations",
 			"method" : "facets",
 			"params" : [ "query" ],
-			"args" : [ { "$query" : { "select" : [ "Name" ], "top" : 1 } } ],
-			"expect" : { "count" : 1 }
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '}Cubes'" } } ],
+			"expect" : { "items" : { "Name" : [ "}Cubes" ] } }
 		},
 		{
 			"service" : "annotations",
 			"method" : "facetValues",
 			"params" : [ "facet", "query" ],
-			"args" : [ "}Cubes", { "$query" : { "select" : [ "Value" ], "top" : 1 } } ],
-			"expect" : { "count" : 1 }
+			"args" : [ "}Cubes", { "$query" : { "select" : [ "Value" ], "filter" : "Value eq '${cube}'" } } ],
+			"expect" : { "items" : { "Value" : [ "${cube}" ] } }
 		},
 		{
 			"service" : "annotations",

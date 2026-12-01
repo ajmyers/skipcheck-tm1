@@ -30,7 +30,7 @@
 			"service" : "processes",
 			"method" : "update",
 			"params" : [ "name", "patch", "etag" ],
-			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "sDone = 'yes';\n" } }, "${processEtag}" ],
+			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "sDone = 'yes';\r\n" } }, "${processEtag}" ],
 			"expect" : { "none" : true }
 		},
 		{
@@ -42,10 +42,24 @@
 		},
 		{
 			"service" : "processes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${process}", { "$query" : { "select" : [ "EpilogProcedure" ] } } ],
+			"expect" : { "fields" : { "EpilogProcedure" : "sDone = 'yes';\r\n" } }
+		},
+		{
+			"service" : "processes",
 			"method" : "update",
 			"params" : [ "name", "patch" ],
-			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "sDone = 'updated';\n" } } ],
+			"args" : [ "${process}", { "$patch" : "ProcessPatch", "json" : { "EpilogProcedure" : "sDone = 'updated';\r\n" } } ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "processes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${process}", { "$query" : { "select" : [ "EpilogProcedure" ] } } ],
+			"expect" : { "fields" : { "EpilogProcedure" : "sDone = 'updated';\r\n" } }
 		},
 		{
 			"service" : "processes",
@@ -59,7 +73,7 @@
 			"method" : "compile",
 			"params" : [ "definition" ],
 			"args" : [ { "$patch" : "ProcessCreate", "json" : { "Name" : "${adhoc}", "PrologProcedure" : "nX = ;\n" } } ],
-			"expect" : { "count" : 1 }
+			"expect" : { "items" : { "Procedure" : [ "Prolog" ], "LineNumber" : [ 1 ] } }
 		},
 		{
 			"service" : "processes",
@@ -153,6 +167,13 @@
 			"params" : [ "name" ],
 			"args" : [ "${process}" ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "processes",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${process}", { "$query" : { } } ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
 		}
 	],
 	"finally" : [

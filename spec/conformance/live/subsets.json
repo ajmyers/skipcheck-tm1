@@ -98,6 +98,13 @@
 		},
 		{
 			"service" : "subsets",
+			"method" : "elements",
+			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}", { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "A" ] } }
+		},
+		{
+			"service" : "subsets",
 			"method" : "update",
 			"params" : [ "dimension", "hierarchy", "scope", "subset", "patch" ],
 			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${dynamic}", { "$patch" : "SubsetPatch", "json" : { "Expression" : "{[${dim}].[${dim}].[C]}" } } ],
@@ -207,7 +214,7 @@
 			"service" : "subsets",
 			"method" : "addElements",
 			"params" : [ "dimension", "hierarchy", "scope", "subset", "elements" ],
-			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", [ "A", "B" ] ],
+			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", [ "C", "B" ] ],
 			"expect" : { "none" : true }
 		},
 		{
@@ -215,7 +222,7 @@
 			"method" : "elements",
 			"params" : [ "dimension", "hierarchy", "scope", "subset", "query" ],
 			"args" : [ "${dim}", "${dim}", { "$enum" : "SubsetScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${static}", { "$query" : { "select" : [ "Name" ] } } ],
-			"expect" : { "items" : { "Name" : [ "A", "B" ] } }
+			"expect" : { "items" : { "Name" : [ "C", "B" ] } }
 		},
 		{
 			"service" : "subsets",

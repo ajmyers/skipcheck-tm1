@@ -43,8 +43,8 @@
 			"service" : "cubes",
 			"method" : "controlCubes",
 			"params" : [ "query" ],
-			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '${cube}'" } } ],
-			"expect" : { "count" : 0 }
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '}ClientGroups'" } } ],
+			"expect" : { "items" : { "Name" : [ "}ClientGroups" ] } }
 		},
 		{
 			"service" : "cubes",
@@ -155,28 +155,28 @@
 			"method" : "traceCellCalculation",
 			"params" : [ "name", "tuple", "query" ],
 			"args" : [ "${cube}", { "$map" : { "${region}" : "North", "${measure}" : "Double" } }, { "$query" : { "expand" : { "Cube" : { "select" : [ "Name" ] }, "Tuple" : { "select" : [ "Name" ] }, "Components/Cube" : { "select" : [ "Name" ] }, "Components/Tuple" : { "select" : [ "Name" ] } } } } ],
-			"expect" : { "fields" : { "Type" : "Rule" } }
+			"expect" : { "fields" : { "Type" : "Rule", "Status" : "Data", "Value" : 10, "Statements" : [ "['Double'] = N: ['Amount'] * 2;" ] } }
 		},
 		{
 			"service" : "cubes",
 			"method" : "traceCellCalculation",
 			"params" : [ "name", "tuple", "query" ],
 			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('North')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Double')" } ], { "$query" : { "expand" : { "Cube" : { "select" : [ "Name" ] }, "Tuple" : { "select" : [ "Name" ] }, "Components/Cube" : { "select" : [ "Name" ] }, "Components/Tuple" : { "select" : [ "Name" ] } } } } ],
-			"expect" : { "fields" : { "Type" : "Rule" } }
+			"expect" : { "fields" : { "Type" : "Rule", "Status" : "Data", "Value" : 10, "Statements" : [ "['Double'] = N: ['Amount'] * 2;" ] } }
 		},
 		{
 			"service" : "cubes",
 			"method" : "traceFeeders",
 			"params" : [ "name", "tuple", "query" ],
 			"args" : [ "${cube}", { "$map" : { "${region}" : "North", "${measure}" : "Amount" } }, { "$query" : { "expand" : { "FedCells/Tuple" : { "select" : [ "Name" ] } } } } ],
-			"expect" : { "fields" : { } }
+			"expect" : { "fields" : { "Statements" : [ "['Amount'] => ['Double'];" ] } }
 		},
 		{
 			"service" : "cubes",
 			"method" : "traceFeeders",
 			"params" : [ "name", "tuple", "query" ],
 			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('North')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Amount')" } ], { "$query" : { "expand" : { "FedCells/Tuple" : { "select" : [ "Name" ] } } } } ],
-			"expect" : { "fields" : { } }
+			"expect" : { "fields" : { "Statements" : [ "['Amount'] => ['Double'];" ] } }
 		},
 		{
 			"tm1From" : "11.8.03200",
@@ -216,11 +216,20 @@
 			"expect" : { "none" : true }
 		},
 		{
+			"tm1From" : "11.8.03200",
 			"service" : "cubes",
 			"method" : "checkFeeders",
 			"params" : [ "name", "tuple", "selection", "query" ],
 			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('Total')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Double')" } ], { "$enum" : "CheckFeedersSelection", "name" : "UNFED", "json" : "Unfed" }, { "$query" : { "expand" : { "Tuple" : { "select" : [ "Name" ] } } } } ],
 			"expect" : { "items" : { "Fed" : [ false ] } }
+		},
+		{
+			"tm1Before" : "11.8.03200",
+			"service" : "cubes",
+			"method" : "checkFeeders",
+			"params" : [ "name", "tuple", "selection", "query" ],
+			"args" : [ "${cube}", [ { "$path" : "Dimensions('${region}')/Hierarchies('${region}')/Elements('Total')" }, { "$path" : "Dimensions('${measure}')/Hierarchies('${measure}')/Elements('Double')" } ], { "$enum" : "CheckFeedersSelection", "name" : "UNFED", "json" : "Unfed" }, { "$query" : { "expand" : { "Tuple" : { "select" : [ "Name" ] } } } } ],
+			"expect" : { "count" : 1 }
 		}
 	],
 	"finally" : [

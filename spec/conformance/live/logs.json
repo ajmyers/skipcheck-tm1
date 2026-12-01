@@ -69,23 +69,23 @@
 			"service" : "logs",
 			"method" : "transactionLogEntries",
 			"params" : [ "query" ],
-			"args" : [ { "$query" : { "top" : 1 } } ],
-			"expect" : { "count" : 1 }
+			"args" : [ { "$query" : { "select" : [ "Cube", "NewValue" ], "filter" : "Cube eq '${cube}'" } } ],
+			"expect" : { "items" : { "Cube" : [ "${cube}" ], "NewValue" : [ 42 ] } }
 		},
 		{
 			"tm1Before" : "12.0",
 			"service" : "logs",
 			"method" : "transactionLog",
 			"params" : [ "reverse", "ignoreStatusMessages", "query" ],
-			"args" : [ true, true, { "$query" : { "top" : 1 } } ],
-			"expect" : { "count" : 1 }
+			"args" : [ true, true, { "$query" : { "select" : [ "Cube", "NewValue" ], "filter" : "Cube eq '${cube}'" } } ],
+			"expect" : { "items" : { "Cube" : [ "${cube}" ], "NewValue" : [ 42 ] } }
 		},
 		{
 			"tm1Before" : "12.0",
 			"service" : "logs",
 			"method" : "auditLogEntries",
 			"params" : [ "query" ],
-			"args" : [ { "$query" : { "expand" : { "AuditDetails" : { } }, "top" : 5 } } ],
+			"args" : [ { "$query" : { "expand" : { "AuditDetails" : { } }, "filter" : "UserName eq '${missing}'", "top" : 5 } } ],
 			"expect" : { "count" : 0 }
 		}
 	],

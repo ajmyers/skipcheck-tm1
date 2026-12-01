@@ -15,7 +15,7 @@
 			"service" : "dimensions",
 			"method" : "create",
 			"params" : [ "dimension" ],
-			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${measure}", "Hierarchies" : [ { "Name" : "${measure}", "Elements" : [ { "Name" : "Amount", "Type" : "Numeric" }, { "Name" : "Note", "Type" : "String" } ] } ] } } ],
+			"args" : [ { "$patch" : "DimensionCreate", "json" : { "Name" : "${measure}", "Hierarchies" : [ { "Name" : "${measure}", "Elements" : [ { "Name" : "Amount", "Type" : "Numeric" } ] } ] } } ],
 			"expect" : { "fields" : { "Name" : "${measure}" } }
 		},
 		{
