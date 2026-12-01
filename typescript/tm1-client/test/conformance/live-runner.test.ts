@@ -316,9 +316,14 @@ describe("the live conformance runner", () => {
   function answeringAsExpected(s: live.Scenario, names: Record<string, string>, schema?: string, productVersion?: string): FakeTm1 {
     const json = { "content-type": "application/json" };
     const answers: unknown[] = [];
+    const effective = { ...names };
     for (const step of s.steps.filter(sends)) {
       if (isDebugFinish(step)) answers.push(FakeTm1.reply(200, { value: [] }, json));
-      answers.push(expected(step, saving(step, live.substitute(step.expect, names))));
+      const saved = saving(step, live.substitute(step.expect, effective));
+      answers.push(expected(step, saved));
+      if (step.save) {
+        for (const [name, field] of Object.entries(step.save)) effective[name] = String(saved.fields[field]);
+      }
     }
     for (const step of s.finally ?? []) {
       if (isDebugFinish(step)) {

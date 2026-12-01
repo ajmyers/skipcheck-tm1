@@ -157,12 +157,19 @@ class ConformanceScenariosTest {
 			String productVersion) {
 		ConformanceTm1 plumbing = new ConformanceTm1().schema(schema).productVersion(productVersion);
 		Deque<ClientResponse> answers = new ArrayDeque<>();
+		Map<String, String> effective = new HashMap<>(names);
 		for (JsonNode step : scenario.get("steps")) {
 			if (sends(step)) {
 				if (isDebugFinish(step)) {
 					answers.add(json(200, "{\"value\":[]}"));
 				}
-				answers.add(answer(step, saving(step, ConformanceScenarios.substitute(step.get("expect"), names))));
+				JsonNode saved = saving(step, ConformanceScenarios.substitute(step.get("expect"), effective));
+				answers.add(answer(step, saved));
+				if (step.has("save")) {
+					for (var s : step.get("save").properties()) {
+						effective.put(s.getKey(), saved.get("fields").get(s.getValue().asString()).asString());
+					}
+				}
 			}
 		}
 		scenario.path("finally").forEach(step -> {

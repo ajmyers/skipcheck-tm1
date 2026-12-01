@@ -322,11 +322,15 @@ def _answering_as_expected(scenario: dict[str, Any], names: dict[str, str], *, s
     """Answers each step's requests with what the step expects (two for processDebugging.finish:
     empty breakpoints then Status: Complete), and a finally step's with 204."""
     answers: list[httpx2.Response] = []
+    effective = dict(names)
     for step in scenario["steps"]:
         if _sends(step):
             if _is_debug_finish(step):
                 answers.append(httpx2.Response(200, json={"value": []}))
-            answers.append(_expected(step, _saving(step, live.substitute(step["expect"], names))))
+            saved = _saving(step, live.substitute(step["expect"], effective))
+            answers.append(_expected(step, saved))
+            for name, field in step.get("save", {}).items():
+                effective[name] = str(saved["fields"][field])
     for step in scenario.get("finally", []):
         if _is_debug_finish(step):
             answers.append(httpx2.Response(200, json={"value": []}))

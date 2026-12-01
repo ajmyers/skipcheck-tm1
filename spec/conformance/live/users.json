@@ -19,11 +19,25 @@
 			"expect" : { "fields" : { "Name" : "${g2}" } }
 		},
 		{
+			"service" : "groups",
+			"method" : "list",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '${g1}'" } } ],
+			"expect" : { "items" : { "Name" : [ "${g1}" ] } }
+		},
+		{
 			"service" : "users",
 			"method" : "create",
 			"params" : [ "user" ],
 			"args" : [ { "$patch" : "UserCreate", "json" : { "Name" : "${user}", "Password" : "pw", "Groups@odata.bind" : [ "Groups('${g1}')" ] } } ],
 			"expect" : { "fields" : { "Name" : "${user}" } }
+		},
+		{
+			"service" : "users",
+			"method" : "list",
+			"params" : [ "query" ],
+			"args" : [ { "$query" : { "select" : [ "Name" ], "filter" : "Name eq '${user}'" } } ],
+			"expect" : { "items" : { "Name" : [ "${user}" ] } }
 		},
 		{
 			"service" : "users",
@@ -64,8 +78,8 @@
 			"service" : "users",
 			"method" : "groups",
 			"params" : [ "name", "query" ],
-			"args" : [ "${user}", { "$query" : { "select" : [ "Name" ] } } ],
-			"expect" : { "count" : 2 }
+			"args" : [ "${user}", { "$query" : { "select" : [ "Name" ], "orderBy" : [ "Name" ] } } ],
+			"expect" : { "items" : { "Name" : [ "${g1}", "${g2}" ] } }
 		},
 		{
 			"service" : "users",
@@ -150,6 +164,13 @@
 			"params" : [ "name" ],
 			"args" : [ "${g1}" ],
 			"expect" : { "none" : true }
+		},
+		{
+			"service" : "groups",
+			"method" : "get",
+			"params" : [ "name", "query" ],
+			"args" : [ "${g1}", { "$query" : {  } } ],
+			"expect" : { "error" : { "category" : "api", "kind" : "NOT_FOUND", "status" : 404 } }
 		}
 	],
 	"finally" : [

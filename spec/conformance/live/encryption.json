@@ -31,6 +31,60 @@
 		},
 		{
 			"service": "encryption",
+			"method": "validate",
+			"requires": [
+				"FunctionImport ValidateEncryptionAtRestSettings"
+			],
+			"params": [
+				"settings"
+			],
+			"args": [
+				{
+					"$patch": "KeyProtectSettingsPatch",
+					"json": {
+						"@odata.type": "#ibm.tm1.api.v1.KeyProtectSettings",
+						"KeyRef": "test-key",
+						"ServiceEndpoint": "https://127.0.0.1:1",
+						"InstanceID": "test-instance",
+						"AuthRef": "test-apikey",
+						"AuthEndpoint": "https://127.0.0.1:1/identity/token"
+					}
+				}
+			],
+			"expect": {
+				"fields": {
+					"IsValid": false
+				}
+			}
+		},
+		{
+			"service": "encryption",
+			"method": "validate",
+			"requires": [
+				"FunctionImport ValidateEncryptionAtRestSettings"
+			],
+			"params": [
+				"settings"
+			],
+			"args": [
+				{
+					"$patch": "VaultSettingsPatch",
+					"json": {
+						"@odata.type": "#ibm.tm1.api.v1.VaultSettings",
+						"KeyRef": "transit/keys/tm1",
+						"ServiceEndpoint": "https://127.0.0.1:1",
+						"AuthRef": "s.test"
+					}
+				}
+			],
+			"expect": {
+				"fields": {
+					"IsValid": false
+				}
+			}
+		},
+		{
+			"service": "encryption",
 			"method": "configure",
 			"requires": [
 				"ActionImport ConfigureEncryptionAtRest"

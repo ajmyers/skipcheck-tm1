@@ -434,13 +434,22 @@ public class ConformanceLiveRunnerTests
     )
     {
         var answers = new System.Collections.Generic.Queue<System.Net.Http.HttpResponseMessage>();
+        var effective = new System.Collections.Generic.Dictionary<string, string>(names);
         foreach (var s in scenario["steps"]!.AsArray().Where(Sends))
         {
             if (IsDebugFinish(s))
             {
                 answers.Enqueue(JsonReply("{\"value\":[]}"));
             }
-            answers.Enqueue(Expected(s!, Saving(s!, ConformanceLive.Substitute(s!["expect"], names)!.AsObject())));
+            var saved = Saving(s!, ConformanceLive.Substitute(s!["expect"], effective)!.AsObject());
+            answers.Enqueue(Expected(s!, saved));
+            if (s!["save"] is JsonObject save)
+            {
+                foreach (var (name, field) in save)
+                {
+                    effective[name] = saved["fields"]![field!.GetValue<string>()]!.ToString();
+                }
+            }
         }
         foreach (var s in scenario["finally"]?.AsArray() ?? [])
         {

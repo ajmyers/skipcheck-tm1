@@ -2,35 +2,36 @@
 	"specVersion" : 1,
 	"name" : "server",
 	"description" : "The server, its configurations and loggers, its logs and ODBC data sources, read only: what each gives, and missing ones.",
-	"names" : [ "missing" ],
+	"names" : [ "missing", "serverName", "productVersion" ],
 	"steps" : [
 		{
 			"service" : "server",
 			"method" : "server",
 			"params" : [ "query" ],
 			"args" : [ { "$query" : { "select" : [ "Name", "ProductVersion" ] } } ],
-			"expect" : { "fields" : { } }
+			"expect" : { "fields" : { } },
+			"save" : { "serverName" : "Name", "productVersion" : "ProductVersion" }
 		},
 		{
 			"service" : "server",
 			"method" : "staticConfiguration",
 			"params" : [ "query" ],
 			"args" : [ { "$query" : { "select" : [ "ServerName" ] } } ],
-			"expect" : { "fields" : { } }
+			"expect" : { "fields" : { "ServerName" : "${serverName}" } }
 		},
 		{
 			"service" : "server",
 			"method" : "activeConfiguration",
 			"params" : [ "query" ],
 			"args" : [ { "$query" : { "select" : [ "ServerName" ] } } ],
-			"expect" : { "fields" : { } }
+			"expect" : { "fields" : { "ServerName" : "${serverName}" } }
 		},
 		{
 			"service" : "server",
 			"method" : "configuration",
 			"params" : [ "query" ],
 			"args" : [ { "$query" : { "select" : [ "ServerName" ] } } ],
-			"expect" : { "fields" : { } }
+			"expect" : { "fields" : { "ServerName" : "${serverName}" } }
 		},
 		{
 			"service" : "server",
