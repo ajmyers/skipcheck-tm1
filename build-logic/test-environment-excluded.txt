@@ -1,0 +1,43 @@
+# Environment variable names in the Java sources of tm1-client, tm1-testcontainers and tools/tm1-probe
+# that the Test tasks don't track (tm1.java-conventions.gradle.kts, #515), and why. A name the test JVM
+# reads from the host has to be tracked there instead: otherwise a run reuses the configuration cache,
+# and the JVM gets the variable's value from the run that stored it.
+# scripts/tests/test_test_environment.py fails on a name in those sources that is in neither, and on a
+# line here that names something the sources no longer have, or that is tracked after all.
+#
+#   NAME: reason
+
+COGNOS_HOST: set on a container (withEnv), not read from the host
+COGNOS_KEYCLOAK_URL: set on a container (withEnv), not read from the host
+COGNOS_MAX_MEMORY: set on a container (withEnv), not read from the host
+COGNOS_USERS: set on a container (withEnv), not read from the host
+PAW_: a prefix: PawContainer accepts only PAW_ settings for the container
+PAW_AUTH_MODE: set on a container (withEnv), not read from the host
+PAW_CAM_GATEWAY: set on a container (withEnv), not read from the host
+PAW_CAM_NAMESPACE: set on a container (withEnv), not read from the host
+PAW_CAM_SERVLET: set on a container (withEnv), not read from the host
+PAW_HOME: set on a container (withEnv), not read from the host
+PAW_HTTP_PORT: set on a container (withEnv), not read from the host
+PAW_HTTPS_PORT: set on a container (withEnv), not read from the host
+PAW_NETWORK: set on a container (withEnv), not read from the host
+PAW_TM1_ADMIN_URL: set on a container (withEnv), not read from the host
+PAW_TM1_LOGIN_URL: set on a container (withEnv), not read from the host
+PAW_WAIT: set on a container (withEnv), not read from the host
+TM1_ADMIN_HOST: set on a container (withEnv), not read from the host
+TM1_CAM_ADMINS: set on a container (withEnv), not read from the host
+TM1_CAM_GROUPS: set on a container (withEnv), not read from the host
+TM1_CAM_NAMESPACE: set on a container (withEnv), not read from the host
+TM1_CAM_NAMESPACE_TYPE: set on a container (withEnv), not read from the host
+TM1_CAM_URI: set on a container (withEnv), not read from the host
+TM1_CFG_: a prefix of the tm1s.cfg settings set on a container
+TM1_DATABASES: set on a container (withEnv), not read from the host
+TM1_DATASTORE_URL: set on a container (withEnv), not read from the host
+TM1_OAUTH2_AUDIENCE: set on a container (withEnv), not read from the host
+TM1_OAUTH2_ID_CLAIMS: set on a container (withEnv), not read from the host
+TM1_OAUTH2_ISSUER_URL: set on a container (withEnv), not read from the host
+TM1_PASSTHROUGH_: a prefix of the pass-through settings set on a container
+TM1_PASSTHROUGH_URL: set on a container (withEnv), not read from the host
+TM1_SEED: set on a container (withEnv), not read from the host
+TM1_SERVER_NAME: set on a container (withEnv), not read from the host
+TM1_USERS: set on a container (withEnv), not read from the host
+TM1_WEB_HEAP: set on a container (withEnv), not read from the host
