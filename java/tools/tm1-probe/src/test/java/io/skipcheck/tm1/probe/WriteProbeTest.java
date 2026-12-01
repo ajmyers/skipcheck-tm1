@@ -392,20 +392,23 @@ class WriteProbeTest {
 	@Test
 	void sendsWhatTheCasesPatchWithCarriesInEveryPatch() throws Exception {
 		// A server that refuses a PATCH without a ticket, as TM1 refuses a task PATCH
-		// without
-		// its process's parameters
+		// without its process's parameters
 		List<String> tickets = new ArrayList<>();
 		JsonNode thing = ticketed("""
-				, "patchWith": {"Ticket": "{name}"}""", tickets);
+				, "patchWith": {"Ticket": "{name}"}, "values": {"Items": [{"Name": "a"}]}""", tickets);
 		assertThat(outcome(thing.path("patch").path("Kept"))).isEqualTo("applied");
 		assertThat(outcome(thing.path("patch").path("Dropped"))).isEqualTo("ignored");
 		assertThat(outcome(thing.path("patch").path("Normalised"))).isEqualTo("transformed");
 		assertThat(outcome(thing.path("patchNull").path("Kept"))).isEqualTo("accepted");
+		// A nested field's PATCH carries it too
+		assertThat(outcome(thing.path("patch").path("Items/Name"))).isEqualTo("applied");
 		// Each PATCH carried it, with the name of the object it was sent to
 		assertThat(tickets).isNotEmpty().allSatisfy(t -> assertThat(t).matches("Things\\('(PW\\d+)'\\) \\1"));
 		// Without it, the server refuses each
-		JsonNode refused = ticketed("", new ArrayList<>());
+		JsonNode refused = ticketed("""
+				, "values": {"Items": [{"Name": "a"}]}""", new ArrayList<>());
 		assertThat(outcome(refused.path("patch").path("Kept"))).isEqualTo("rejected");
+		assertThat(outcome(refused.path("patch").path("Items/Name"))).isEqualTo("rejected");
 	}
 
 	private static JsonNode ticketed(String more, List<String> tickets) throws Exception {
@@ -437,13 +440,14 @@ class WriteProbeTest {
 		// A server that takes a nested friend only naming the pal it's nested in, and
 		// with
 		// a club in the same body, as TM1 takes an element's edge only from its parent,
-		// and
-		// a hierarchy's with its elements
+		// and a hierarchy's with its elements
 		CsdlDocument metadata = CsdlParser.parse(PAL_METADATA);
 		String cases = """
 				{"targets": {"Pal": "Pals('{p}Target')"},
 				 "cases": [{"id": "Pal", "type": "Pal", "collection": "Pals", "source": "Pals('{p}Source')", "base": {},
-				  "nest": {"Friends": {"body": {"Name": "{name}", "Holder": "{holder}"}, "with": {"Club": "{p}Club"}}}}]}""";
+				  "nest": {"Friends": {"body": {"Name": "{name}", "Holder": "{holder}"}, "with": {"Club": "{p}Club"}}},
+				  "patchWith": {"Ticket": "{name}"}}]}""";
+		List<String> patched = new ArrayList<>();
 		List<String> sent = new ArrayList<>();
 		Pals pals = new Pals();
 		JsonNode navigations;
@@ -456,12 +460,25 @@ class WriteProbeTest {
 					return FakeTm1.Reply.refused();
 				}
 			}
+			if (method.equals("PATCH") && body != null) {
+				String pal = target.replaceAll("^Pals\\('([^']*)'\\).*", "$1");
+				JsonNode friend = body.path("Friends").path(0);
+				patched.add(pal + " " + body.path("Ticket").asString() + " "
+						+ (body.has("Friends") ? friend.path("Holder").asString() + " " + body.path("Club").asString()
+								: body.has("Friends@odata.bind") ? "bound" : "other"));
+			}
 			return pals.handle(method, target, body);
 		})) {
 			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
 			navigations = new WriteProbe(client, metadata, Map.of(), ProbeClient.JSON.readTree(cases), "P", s -> {
 			}).run().writes().get("Pal").path("navigations");
 		}
+		// Every PATCH, bound or nested, carries the case's patchWith; a nested one names
+		// its
+		// holder and carries what goes with it
+		assertThat(patched).anySatisfy(p -> assertThat(p).matches("(PW\\d+) \\1 bound"))
+			.anySatisfy(p -> assertThat(p).matches("(PW\\d+) \\1 \\1 PClub"))
+			.allSatisfy(p -> assertThat(p).matches("(PW\\d+) \\1 .*"));
 		assertThat(outcome(navigations.path("Friends").path("post").path("nested"))).isEqualTo("applied");
 		assertThat(outcome(navigations.path("Friends").path("patch").path("nested"))).isEqualTo("rejected");
 		// Another navigation still nests what the cases' nest or a case makes

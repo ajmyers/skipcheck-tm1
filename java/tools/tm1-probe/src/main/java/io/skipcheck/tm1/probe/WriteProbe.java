@@ -594,7 +594,7 @@ public final class WriteProbe {
 			String before = shape.fresh();
 			String after = shape.fresh();
 			Made m = shape.post(before);
-			ObjectNode rename = NODES.objectNode();
+			ObjectNode rename = shape.patchBody(before);
 			rename.put("Name", after);
 			ProbeClient.Answer renamed = client.send("PATCH", path(shape.collection, before), rename);
 			boolean oldThere = client.get(path(shape.collection, before)).ok();
