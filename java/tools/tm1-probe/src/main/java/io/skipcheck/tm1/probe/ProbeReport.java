@@ -37,15 +37,58 @@ import tools.jackson.databind.node.ObjectNode;
  * @param writes per write case, what TM1 does with each property in a POST and a PATCH
  * ({@link WriteProbe})
  * @param collections per collection case, what a PATCH of the collection does
+ * @param targets per entity type, the undeclared properties that are navigations and
+ * whose target the probe read by following them: a subset of {@code undeclared}'s
+ * {@code navigation} ones
  */
 public record ProbeReport(String productVersion, String schemaVersion, String binarySha256, int candidates,
 		NavigableMap<String, NavigableMap<String, String>> undeclared,
 		NavigableMap<String, NavigableSet<String>> declaredRefused, NavigableSet<String> unverifiable,
 		NavigableSet<String> unreached, NavigableMap<String, JsonNode> writes,
-		NavigableMap<String, JsonNode> collections) {
+		NavigableMap<String, JsonNode> collections, NavigableMap<String, NavigableMap<String, Navigation>> targets) {
 
-	/** The format's version; a reader refuses one it doesn't know. */
-	public static final int PROBE_VERSION = 2;
+	/**
+	 * The format's version; a reader refuses one it doesn't know. Version 3 added an
+	 * undeclared navigation's target ({@link Navigation}).
+	 */
+	public static final int PROBE_VERSION = 3;
+
+	/**
+	 * The oldest version {@link #fromJson} reads: version 2 had no navigation targets.
+	 */
+	static final int OLDEST_READ = 2;
+
+	/**
+	 * Where an undeclared navigation leads, read by following it.
+	 *
+	 * @param type the target entity type's simple name, such as {@code Dimension}
+	 * @param collection whether it leads to a collection
+	 * @param expands whether TM1 answers a {@code $expand} of it with its value
+	 */
+	public record Navigation(String type, boolean collection, boolean expands) {
+	}
+
+	/**
+	 * A report without navigation targets.
+	 * @param productVersion the server's {@code ProductVersion}
+	 * @param schemaVersion its {@code $metadata}'s {@code Core.SchemaVersion}
+	 * @param binarySha256 the SHA-256 of the binary the candidates came from
+	 * @param candidates how many candidate names were tried
+	 * @param undeclared per entity type, the undeclared properties and their kinds
+	 * @param declaredRefused per entity type, declared properties TM1 refused
+	 * @param unverifiable entity types TM1 doesn't check names for
+	 * @param unreached entity types the probe found no path to
+	 * @param writes per write case, its outcomes
+	 * @param collections per collection case, what a PATCH of it does
+	 */
+	public ProbeReport(String productVersion, String schemaVersion, String binarySha256, int candidates,
+			NavigableMap<String, NavigableMap<String, String>> undeclared,
+			NavigableMap<String, NavigableSet<String>> declaredRefused, NavigableSet<String> unverifiable,
+			NavigableSet<String> unreached, NavigableMap<String, JsonNode> writes,
+			NavigableMap<String, JsonNode> collections) {
+		this(productVersion, schemaVersion, binarySha256, candidates, undeclared, declaredRefused, unverifiable,
+				unreached, writes, collections, new TreeMap<>());
+	}
 
 	private static final JsonMapper JSON = JsonMapper.builder().enable(SerializationFeature.INDENT_OUTPUT).build();
 
@@ -61,6 +104,9 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 		unreached = Collections.unmodifiableNavigableSet(new TreeSet<>(unreached));
 		writes = Collections.unmodifiableNavigableMap(new TreeMap<>(writes));
 		collections = Collections.unmodifiableNavigableMap(new TreeMap<>(collections));
+		NavigableMap<String, NavigableMap<String, Navigation>> n = new TreeMap<>();
+		targets.forEach((t, p) -> n.put(t, Collections.unmodifiableNavigableMap(new TreeMap<>(p))));
+		targets = Collections.unmodifiableNavigableMap(n);
 	}
 
 	/**
@@ -91,7 +137,14 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 		ObjectNode u = root.putObject("undeclared");
 		undeclared.forEach((type, properties) -> {
 			ObjectNode t = u.putObject(type);
-			properties.forEach((name, kind) -> t.putObject(name).put("json", kind));
+			NavigableMap<String, Navigation> led = targets.getOrDefault(type, Collections.emptyNavigableMap());
+			properties.forEach((name, kind) -> {
+				ObjectNode p = t.putObject(name).put("json", kind);
+				Navigation target = led.get(name);
+				if (target != null) {
+					p.put("type", target.type()).put("collection", target.collection()).put("expand", target.expands());
+				}
+			});
 		});
 		ObjectNode r = root.putObject("declaredRefused");
 		declaredRefused.forEach((type, names) -> names.forEach(r.putArray(type)::add));
@@ -109,19 +162,33 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	 * ({@link Tm1Probe#runWrites}).
 	 * @param json a report file's content
 	 * @return the report
-	 * @throws IllegalArgumentException if the file's {@code probeVersion} isn't this one
+	 * @throws IllegalArgumentException if the file's {@code probeVersion} isn't one it
+	 * reads ({@value #OLDEST_READ} to {@value #PROBE_VERSION})
 	 */
 	public static ProbeReport fromJson(String json) {
 		JsonNode root = JSON.readTree(json);
 		int version = root.path("probeVersion").asInt();
-		if (version != PROBE_VERSION) {
-			throw new IllegalArgumentException("Can't read probeVersion " + version + "; this reads " + PROBE_VERSION);
+		if (version < OLDEST_READ || version > PROBE_VERSION) {
+			throw new IllegalArgumentException(
+					"Can't read probeVersion " + version + "; this reads " + OLDEST_READ + " to " + PROBE_VERSION);
 		}
 		NavigableMap<String, NavigableMap<String, String>> undeclared = new TreeMap<>();
+		NavigableMap<String, NavigableMap<String, Navigation>> targets = new TreeMap<>();
 		for (Map.Entry<String, JsonNode> type : root.path("undeclared").properties()) {
 			NavigableMap<String, String> properties = new TreeMap<>();
-			type.getValue().properties().forEach(p -> properties.put(p.getKey(), p.getValue().path("json").asString()));
+			NavigableMap<String, Navigation> led = new TreeMap<>();
+			type.getValue().properties().forEach(p -> {
+				JsonNode found = p.getValue();
+				properties.put(p.getKey(), found.path("json").asString());
+				if (found.path("type").isString()) {
+					led.put(p.getKey(), new Navigation(found.path("type").asString(),
+							found.path("collection").asBoolean(), found.path("expand").asBoolean()));
+				}
+			});
 			undeclared.put(type.getKey(), properties);
+			if (!led.isEmpty()) {
+				targets.put(type.getKey(), led);
+			}
 		}
 		NavigableMap<String, NavigableSet<String>> refused = new TreeMap<>();
 		for (Map.Entry<String, JsonNode> type : root.path("declaredRefused").properties()) {
@@ -141,7 +208,7 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 		JsonNode binary = root.path("binary");
 		return new ProbeReport(server.path("productVersion").asString(), server.path("schemaVersion").asString(),
 				binary.path("sha256").asString(), binary.path("candidates").asInt(), undeclared, refused, unverifiable,
-				unreached, writes, collections);
+				unreached, writes, collections, targets);
 	}
 
 	/**
@@ -151,7 +218,7 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	 */
 	public ProbeReport withWrites(WriteProbe.Result result) {
 		return new ProbeReport(productVersion, schemaVersion, binarySha256, candidates, undeclared, declaredRefused,
-				unverifiable, unreached, result.writes(), result.collections());
+				unverifiable, unreached, result.writes(), result.collections(), targets);
 	}
 
 	/**
@@ -164,7 +231,8 @@ public record ProbeReport(String productVersion, String schemaVersion, String bi
 	public static NavigableSet<String> undeclaredNames(String json) {
 		JsonNode root = JSON.readTree(json);
 		int version = root.path("probeVersion").asInt();
-		// Version 1 had no writes; its undeclared properties read the same
+		// Version 1 had no writes, and versions before 3 no navigation targets; their
+		// undeclared properties read the same
 		if (version < 1 || version > PROBE_VERSION) {
 			throw new IllegalArgumentException(
 					"Unknown probeVersion " + version + "; this reads 1 to " + PROBE_VERSION);

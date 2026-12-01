@@ -74,7 +74,14 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
    thousand to a `$batch`. What TM1 accepts that the type doesn't declare is undeclared. A path
    counts only if TM1 accepts a declared name there and refuses one no type has.
 5. **Values.** Each undeclared property is read from an entity, for the kind of JSON value it
-   holds.
+   holds. One that's a navigation (TM1 sends its `@odata.navigationLink`), and one it sent
+   nothing for, is followed from the entity: a `$select` of a name no type has at its path makes
+   TM1 name the type it leads to (`"SkipcheckProbeNoSuchProperty" is not a valid property of type
+   "ibm.tm1.api.v1.Dimension"`), even where the navigation holds nothing. If that's an entity
+   type, it's a navigation: read once more, for whether it's a collection (`value`) or a single
+   entity (or 204, nothing), and `$expand`ed, for whether TM1 sends its value that way. So
+   `Hierarchy/ViewPrivateSubsets`, which TM1 accepts in a `$select` without sending a link, is
+   found to be a collection of subsets.
 6. **Writes**, on the first server, as [`write-cases.json`](src/main/resources/io/skipcheck/tm1/probe/write-cases.json)
    describes them: per case, where to create the type, the least a create needs (`base`), a
    fixture to read every property from (declared and undeclared, selected by name), and values for
@@ -88,6 +95,8 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
 
    The value sent is the case's, else the fixture's where it differs from the default, else one
    made up from the property's type (another enum member, a flipped boolean, a number plus one).
+   An undeclared navigation that was followed is written as a declared one is, to the type it
+   leads to (see `navigations` below).
    Collection cases create an object with some members, PATCH the collection, and read it back. A
    collection case's `teardown` requests (with `{name}`) run before the create and after the
    delete, whatever happens between, for what the PATCH made beside the object (a group's nested
@@ -137,11 +146,11 @@ A case in [`write-cases.json`](src/main/resources/io/skipcheck/tm1/probe/write-c
 |---|---|
 | `server` | `productVersion` and `schemaVersion` |
 | `binary` | the binary's SHA-256, and how many candidates were tried |
-| `undeclared` | per entity type, the properties TM1 accepts that `$metadata` doesn't declare, each with the kind of value read (`string`, `number`, `boolean`, `array`, `object`, `null`, `navigation`, or `unread`). `null` says only that the fixture's value was null. |
+| `undeclared` | per entity type, the properties TM1 accepts that `$metadata` doesn't declare, each with the kind of value read (`string`, `number`, `boolean`, `array`, `object`, `null`, `navigation`, or `unread`). `null` says only that the fixture's value was null. A navigation the probe followed also has the entity type it leads to (`type`, a simple name), whether that's a `collection`, and whether TM1 sends its value in a `$expand` (`expand`). Since `probeVersion` 3. |
 | `declaredRefused` | per entity type, declared properties TM1 refused: `$metadata` declares more than the server has |
 | `unverifiable` | types TM1 doesn't check names for, such as `View` (any type with subtypes, in any form, casts included) and `Annotation`: undeclared properties there are invisible to this probe |
 | `writes` | per case: `postRead`, `minimal`, `required`, and per property `post`, `patch` and `patchNull`, then `rename`. An outcome is `applied` (read back as sent), `ignored` (2xx, read back as the default), `transformed` (2xx, read back as neither: `UniqueName` follows the name, line ends are normalised), `rejected` (with `status` and TM1's error `code`), `accepted` (2xx, nothing to read back), or `untested` (no value to send). A case's `secrets` (`"Password": ["one", "two"]`) are properties TM1 never reads back: a create with the first and a PATCH to the second are `applied`, `verifiedBy` `signIn`, when the user then signs in with it and not with the other. A `transformed` write is logged with what was sent and what was read back, and a refused one with what was sent and TM1's message, for a person to judge: whether TM1 refused the write or the probe sent a value it shouldn't have. The file keeps outcomes, statuses and codes only |
-| `writes` → `navigations` | per case, every navigation of its type in a create (`post`) and a PATCH (`patch`), each `bind` (to the fixture `write-cases.json`'s `targets` names for the navigation's type, added to what the case's base binds) and `nested` (an entity made from its type's case, under a fresh name, or the case `nest` names; deleted after). Read back with `GET …/Navigation`: `applied`, `appends`, `replaces`, `ignored`, `transformed`, `mixed`, `rejected`, `unread` (TM1 took it but won't list the navigation), or `untested` (no target or case to send). |
+| `writes` → `navigations` | per case, every navigation of its type (declared, and undeclared ones followed) in a create (`post`) and a PATCH (`patch`), each `bind` (to the fixture `write-cases.json`'s `targets` names for the navigation's type, added to what the case's base binds) and `nested` (an entity made from its type's case, under a fresh name, or the case `nest` names; deleted after). Read back with `GET …/Navigation`: `applied`, `appends`, `replaces`, `ignored`, `transformed`, `mixed`, `rejected`, `unread` (TM1 took it but won't list the navigation), or `untested` (no target or case to send). |
 | `collections` | per collection case, what a PATCH of it does: `replaces`, `appends`, `reorders`, `ignored`, `rejected` or `mixed`; `untested` when it names `{user}` and `ActiveUser` gives no name |
 | `unreached` | types the walk found no path to. It follows declared navigation types, so a subtype (`NativeView`, `ProcessReference`) is reached only as its base type and is listed here. So are types nothing on the server holds (`GitPlan` without Git). |
 

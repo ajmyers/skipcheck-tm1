@@ -389,6 +389,42 @@ class WriteProbeTest {
 		assertThat(pals.friends.keySet()).containsExactlyInAnyOrder("PSource", "PTarget");
 	}
 
+	@Test
+	void probesAnUndeclaredNavigationTheNameProbeFollowedAsADeclaredOne() throws Exception {
+		// Best isn't declared: the name probe found it, and where it leads
+		CsdlDocument metadata = CsdlParser
+			.parse(PAL_METADATA.replace("<NavigationProperty Name=\"Best\" Type=\"tm1.Pal\"/>", ""));
+		String cases = """
+				{"targets": {"Pal": "Pals('{p}Target')"},
+				 "cases": [{"id": "Pal", "type": "Pal", "collection": "Pals", "source": "Pals('{p}Source')", "base": {}}]}""";
+		List<String> sent = new ArrayList<>();
+		Pals pals = new Pals();
+		JsonNode navigations;
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (body != null && body.has("Best@odata.bind")) {
+				sent.add(method + " " + body.path("Best@odata.bind").asString());
+			}
+			return pals.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			navigations = new WriteProbe(client, metadata, Map.of("Pal", Map.of("Best", "navigation")),
+					Map.of("Pal", Map.of("Best", new ProbeReport.Navigation("Pal", false, true))),
+					ProbeClient.JSON.readTree(cases), "P", s -> {
+					})
+				.run()
+				.writes()
+				.get("Pal")
+				.path("navigations");
+		}
+		assertThat(navigations.propertyNames()).containsExactly("Best", "Friends", "Rivals");
+		for (String method : List.of("post", "patch")) {
+			assertThat(outcome(navigations.path("Best").path(method).path("bind"))).as(method).isEqualTo("ignored");
+			assertThat(outcome(navigations.path("Best").path(method).path("nested"))).as(method).isEqualTo("ignored");
+		}
+		// Bound to the cases' target for its type, in a create and in a PATCH
+		assertThat(sent).containsExactly("POST Pals('PTarget')", "PATCH Pals('PTarget')");
+	}
+
 	private static final String TASK_METADATA = """
 			<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0">
 			 <edmx:DataServices>

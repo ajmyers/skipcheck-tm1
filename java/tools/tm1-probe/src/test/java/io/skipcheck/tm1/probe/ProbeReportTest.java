@@ -25,6 +25,43 @@ class ProbeReportTest {
 				new TreeMap<>(), new TreeMap<>());
 	}
 
+	private static ProbeReport withNavigations() {
+		return new ProbeReport("11.8.03500.6", "11.8.35", "ab12", 3,
+				new TreeMap<>(Map.of("Cube",
+						new TreeMap<>(Map.of("MeasuresDimension", "navigation", "Hidden", "navigation")))),
+				new TreeMap<>(), new TreeSet<>(), new TreeSet<>(), new TreeMap<>(), new TreeMap<>(),
+				new TreeMap<>(Map.of("Cube", new TreeMap<>(
+						Map.of("MeasuresDimension", new ProbeReport.Navigation("Dimension", false, true))))));
+	}
+
+	@Test
+	void writesWhereAFollowedNavigationLeadsBesideItsKind() {
+		String json = withNavigations().toJson();
+		JsonNode cube = ProbeClient.JSON.readTree(json).path("undeclared").path("Cube");
+		JsonNode measures = cube.path("MeasuresDimension");
+		assertThat(measures.path("json").asString()).isEqualTo("navigation");
+		assertThat(measures.path("type").asString()).isEqualTo("Dimension");
+		assertThat(measures.path("collection").asBoolean(true)).isFalse();
+		assertThat(measures.path("expand").asBoolean()).isTrue();
+		// One the probe couldn't follow keeps its kind alone
+		assertThat(cube.path("Hidden").propertyNames()).containsExactly("json");
+		ProbeReport read = ProbeReport.fromJson(json);
+		assertThat(read.targets()).isEqualTo(withNavigations().targets());
+		assertThat(read.toJson()).isEqualTo(json);
+		assertThat(read.withWrites(new WriteProbe.Result(new TreeMap<>(), new TreeMap<>())).targets())
+			.isEqualTo(withNavigations().targets());
+	}
+
+	@Test
+	void readsAVersion2ReportWhichHasNoNavigationTargets() {
+		String v2 = report().toJson()
+			.replace("\"probeVersion\" : " + ProbeReport.PROBE_VERSION, "\"probeVersion\" : 2");
+		assertThat(v2).contains("\"probeVersion\" : 2");
+		ProbeReport read = ProbeReport.fromJson(v2);
+		assertThat(read.undeclared()).isEqualTo(report().undeclared());
+		assertThat(read.targets()).isEmpty();
+	}
+
 	@Test
 	void writesSortedJsonThatDependsOnlyOnWhatWasFound() {
 		String json = report().toJson();
