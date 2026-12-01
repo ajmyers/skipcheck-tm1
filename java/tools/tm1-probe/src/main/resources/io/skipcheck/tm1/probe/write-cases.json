@@ -1108,7 +1108,7 @@
 			},
 			"patch": {
 				"Users@odata.bind": [
-					"Users('admin')"
+					"Users('{user}')"
 				]
 			},
 			"read": "Users",
@@ -1126,7 +1126,7 @@
 			"patch": {
 				"Users": [
 					{
-						"Name": "{name}Member"
+						"Name": "{p}Member"
 					}
 				]
 			},
@@ -1135,7 +1135,7 @@
 			"teardown": [
 				{
 					"method": "DELETE",
-					"path": "Users('{name}Member')"
+					"path": "Users('{p}Member')"
 				}
 			]
 		},

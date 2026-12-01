@@ -578,8 +578,8 @@ class WriteProbeTest {
 		String cases = """
 				{"collections": [{"id": "Thing/Items", "collection": "Things",
 				   "create": {"Name": "{name}", "Items": [{"Name": "a"}]},
-				   "patch": {"Items": [{"Name": "{name}Made"}]}, "read": "Items", "key": "Name",
-				   "teardown": [{"method": "DELETE", "path": "Things('{name}Made')"}]}]}""";
+				   "patch": {"Items": [{"Name": "{p}Made"}]}, "read": "Items", "key": "Name",
+				   "teardown": [{"method": "DELETE", "path": "Things('{p}Made')"}]}]}""";
 		Things things = new Things();
 		List<String> sent = new ArrayList<>();
 		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
@@ -591,10 +591,43 @@ class WriteProbeTest {
 			}).run();
 		}
 		// Before the create, for what an earlier run left, and after the object's delete
-		List<String> made = sent.stream().filter(s -> s.matches("DELETE Things\\('PW\\d+Made'\\)")).toList();
-		assertThat(made).hasSize(2);
-		assertThat(sent.indexOf(made.get(0))).isLessThan(sent.indexOf("POST Things"));
-		assertThat(sent.get(sent.size() - 1)).isEqualTo(made.get(1));
+		int firstTeardown = sent.indexOf("DELETE Things('PMade')");
+		int lastTeardown = sent.lastIndexOf("DELETE Things('PMade')");
+		int lastDelete = -1;
+		for (int i = 0; i < sent.size(); i++) {
+			if (sent.get(i).matches("DELETE Things\\('PW\\d+'\\)")) {
+				lastDelete = i;
+			}
+		}
+		assertThat(firstTeardown).isNotEqualTo(lastTeardown);
+		assertThat(firstTeardown).isLessThan(sent.indexOf("POST Things"));
+		assertThat(lastDelete).isGreaterThan(sent.indexOf("POST Things"));
+		assertThat(lastTeardown).isGreaterThan(lastDelete);
+	}
+
+	@Test
+	void bindsTheUserTheProbeSignsInAs() throws Exception {
+		String cases = """
+				{"collections": [{"id": "Thing/Items", "collection": "Things",
+				   "create": {"Name": "{name}", "Items": [{"Name": "a"}]},
+				   "patch": {"Items": [{"Name": "Users('{user}')"}]}, "read": "Items", "key": "Name"}]}""";
+		Things things = new Things();
+		List<String> patches = new ArrayList<>();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			if (method.equals("GET") && target.equals("ActiveUser?$select=Name")) {
+				return new FakeTm1.Reply(200, ProbeClient.JSON.readTree("{\"Name\": \"O'Me\"}"));
+			}
+			if (method.equals("PATCH")) {
+				patches.add(String.valueOf(body));
+			}
+			return things.handle(method, target, body);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			new WriteProbe(client, CsdlParser.parse(METADATA), Map.of(), ProbeClient.JSON.readTree(cases), "P", s -> {
+			}).run();
+		}
+		// Quoted for a key in a path
+		assertThat(patches).singleElement().asString().contains("Users('O''Me')");
 	}
 
 	@Test

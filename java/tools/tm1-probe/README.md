@@ -90,7 +90,10 @@ One file per schema version, as the `$metadata` snapshots are. For a new TM1 ver
    made up from the property's type (another enum member, a flipped boolean, a number plus one).
    Collection cases create an object with some members, PATCH the collection, and read it back. A
    collection case's `teardown` requests (with `{name}`) run before the create and after the
-   delete, for what the PATCH made beside the object (a group's nested user).
+   delete, whatever happens between, for what the PATCH made beside the object (a group's nested
+   user, named by the case, `{p}Member`, so a later run finds it whichever cases ran before). In
+   a collection case, `{user}` is the user the probe signs in as (`Users('{user}')`), a member
+   every server has, whoever runs it.
 
 With several servers, each one creates the same fixtures and finds its own paths, then takes
 every Nth type in name order. Identical servers give identical answers, so the file doesn't
@@ -139,7 +142,7 @@ A case in [`write-cases.json`](src/main/resources/io/skipcheck/tm1/probe/write-c
 | `unverifiable` | types TM1 doesn't check names for, such as `View` (any type with subtypes, in any form, casts included) and `Annotation`: undeclared properties there are invisible to this probe |
 | `writes` | per case: `postRead`, `minimal`, `required`, and per property `post`, `patch` and `patchNull`, then `rename`. An outcome is `applied` (read back as sent), `ignored` (2xx, read back as the default), `transformed` (2xx, read back as neither: `UniqueName` follows the name, line ends are normalised), `rejected` (with `status` and TM1's error `code`), `accepted` (2xx, nothing to read back), or `untested` (no value to send). A case's `secrets` (`"Password": ["one", "two"]`) are properties TM1 never reads back: a create with the first and a PATCH to the second are `applied`, `verifiedBy` `signIn`, when the user then signs in with it and not with the other. A `transformed` write is logged with what was sent and what was read back, and a refused one with what was sent and TM1's message, for a person to judge: whether TM1 refused the write or the probe sent a value it shouldn't have. The file keeps outcomes, statuses and codes only |
 | `writes` → `navigations` | per case, every navigation of its type in a create (`post`) and a PATCH (`patch`), each `bind` (to the fixture `write-cases.json`'s `targets` names for the navigation's type, added to what the case's base binds) and `nested` (an entity made from its type's case, under a fresh name, or the case `nest` names; deleted after). Read back with `GET …/Navigation`: `applied`, `appends`, `replaces`, `ignored`, `transformed`, `mixed`, `rejected`, `unread` (TM1 took it but won't list the navigation), or `untested` (no target or case to send). |
-| `collections` | per collection case, what a PATCH of it does: `replaces`, `appends`, `reorders`, `ignored`, `rejected` or `mixed` |
+| `collections` | per collection case, what a PATCH of it does: `replaces`, `appends`, `reorders`, `ignored`, `rejected` or `mixed`; `untested` when it names `{user}` and `ActiveUser` gives no name |
 | `unreached` | types the walk found no path to. It follows declared navigation types, so a subtype (`NativeView`, `ProcessReference`) is reached only as its base type and is listed here. So are types nothing on the server holds (`GitPlan` without Git). |
 
 Everything is sorted and nothing depends on when or where it ran: probing the same server twice
