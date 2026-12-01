@@ -260,8 +260,8 @@ public sealed class Tm1Session : IAsyncDisposable
 
     /// <summary>The items of a collection, fetching pages as they're needed (Java's <c>stream</c>).
     /// In a batch, the items come once the batch has run. If TM1 pages (<c>@odata.nextLink</c>), the
-    /// pages after the first are fetched with ordinary GET requests, with no body on this session, also through an
-    /// async view or a batch: they aren't part of the async result or the batch.</summary>
+    /// pages after the first are fetched with ordinary GET requests, with no body, on this session,
+    /// also through an async view or a batch: they aren't part of the async result or the batch.</summary>
     public async IAsyncEnumerable<T> StreamAsync<T>(Tm1Request<T> request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -312,12 +312,26 @@ public sealed class Tm1Session : IAsyncDisposable
         }
     }
 
-    /// <summary>What follows a page's next link: a GET with no body, with the request's headers and
-    /// timeout.</summary>
+    /// <summary>The headers of a request that a collection's next page leaves off: those about a body,
+    /// which the page's GET doesn't have, and the conditions on the first request's resource (RFC 9110
+    /// §13.1), which aren't about the page. Every client leaves off the same ones.</summary>
+    private static readonly HashSet<string> NotOnANextPage = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Content-Type",
+        "Content-Length",
+        "If-Match",
+        "If-None-Match",
+        "If-Modified-Since",
+        "If-Unmodified-Since",
+        "If-Range",
+    };
+
+    /// <summary>What follows a page's next link: a GET with no body, with the request's timeout and its
+    /// headers but those in <see cref="NotOnANextPage"/>.</summary>
     private static Tm1Request<T> NextPage<T>(Tm1Request<T> request) =>
         Tm1Request.List<T>(request.Path) with
         {
-            Headers = request.Headers,
+            Headers = request.Headers.Where(h => !NotOnANextPage.Contains(h.Key)).ToDictionary(h => h.Key, h => h.Value),
             Timeout = request.Timeout,
         };
 
