@@ -415,9 +415,10 @@ class ConformanceScenariosTest {
 				|| (post && target.startsWith("ExecuteRelationalDrillthrough"))) {
 			return json(404, "{\"error\":{\"code\":\"278\",\"message\":\"no\"}}");
 		}
-		if (post && target.matches("Dimensions|Cubes|Sandboxes|Cubes\\('[^']*'\\)/(Private)?Views")) {
-			if (json.has("MDX")) {
-				mdxViews.put(json.get("Name").asString(), json.get("MDX").asString());
+		Matcher create = match("Dimensions|Cubes|Sandboxes|Cubes\\('[^']*'\\)/((?:Private)?Views)", target);
+		if (post && create != null) {
+			if (json.has("MDX") && create.group(1) != null) {
+				mdxViews.put(create.group(1) + ":" + json.get("Name").asString(), json.get("MDX").asString());
 			}
 			return json(201, "{\"Name\":\"" + json.get("Name").asString() + "\"}");
 		}
@@ -431,20 +432,22 @@ class ConformanceScenariosTest {
 			unloaded.remove(load.group(1));
 			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
 		}
-		Matcher view = match("Cubes\\('[^']*'\\)/(Private)?Views\\('([^']*)'\\).*", target);
-		if (patch && view != null && json != null && json.has("MDX")) {
-			mdxViews.put(view.group(2), json.get("MDX").asString());
+		Matcher exactView = match("Cubes\\('[^']*'\\)/((?:Private)?Views)\\('([^']*)'\\)", target);
+		if (patch && exactView != null && json != null && json.has("MDX")) {
+			mdxViews.put(exactView.group(1) + ":" + exactView.group(2), json.get("MDX").asString());
 			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
 		}
-		if (delete && view != null) {
-			deleted.add("view:" + view.group(2));
+		if (delete && exactView != null) {
+			deleted.add("view:" + exactView.group(1) + ":" + exactView.group(2));
 			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
 		}
+		Matcher exactSandbox = match("Sandboxes\\('([^']*)'\\)", target);
+		if (delete && exactSandbox != null) {
+			deleted.add("sandbox:" + exactSandbox.group(1));
+			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
+		}
+		Matcher view = match("Cubes\\('[^']*'\\)/((?:Private)?Views)\\('([^']*)'\\).*", target);
 		Matcher sandbox = match("Sandboxes\\('([^']*)'\\).*", target);
-		if (delete && sandbox != null) {
-			deleted.add("sandbox:" + sandbox.group(1));
-			return ClientResponse.create(HttpStatus.NO_CONTENT).build();
-		}
 		Matcher execute = match("ExecuteMDX(\\?.*)?", target);
 		if (post && execute != null) {
 			if (json.get("MDX").asString().contains("SELEKT")) {
@@ -475,8 +478,9 @@ class ConformanceScenariosTest {
 			return json(200, "{\"Name\":\"" + cube.group(1) + "\"}");
 		}
 		if (get && view != null) {
+			String viewKey = view.group(1) + ":" + view.group(2);
 			String viewName = view.group(2);
-			if (deleted.contains("view:" + viewName)) {
+			if (deleted.contains("view:" + viewKey)) {
 				return json(404, "{\"error\":{\"code\":\"278\",\"message\":\"no\"}}");
 			}
 			if (target.contains("NativeView")) {
@@ -484,11 +488,11 @@ class ConformanceScenariosTest {
 						"{\"@odata.type\":\"#ibm.tm1.api.v1.NativeView\",\"SuppressEmptyRows\":true,\"Name\":\""
 								+ viewName + "\"}");
 			}
-			if (mdxViews.containsKey(viewName)) {
+			if (mdxViews.containsKey(viewKey)) {
 				return json(200,
 						ConformanceCodec.json()
 							.writeValueAsString(Map.of("@odata.type", "#ibm.tm1.api.v1.MDXView", "Name", viewName,
-									"MDX", mdxViews.get(viewName))));
+									"MDX", mdxViews.get(viewKey))));
 			}
 			return json(200, "{\"Name\":\"" + viewName + "\"}");
 		}

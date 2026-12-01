@@ -71,7 +71,7 @@
 			"service" : "views",
 			"method" : "get",
 			"params" : [ "cube", "scope", "view", "query" ],
-			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}", { "$query" : { "select" : [ "Name", "MDX" ] } } ],
+			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${mdx}", { "$query" : {  } } ],
 			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.MDXView", "Name" : "${mdx}", "MDX" : "SELECT {[${month}].[${month}].[Feb]} ON 0, {[${region}].[${region}].[South]} ON 1 FROM [${cube}]" } }
 		},
 		{

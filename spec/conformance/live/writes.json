@@ -634,9 +634,9 @@
 		},
 		{
 			"service" : "views",
-			"method" : "getNative",
+			"method" : "get",
 			"params" : [ "cube", "scope", "view", "query" ],
-			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${bound}", { "$query" : { "select" : [ "Name" ] } } ],
+			"args" : [ "${cube}", { "$enum" : "ViewScope", "name" : "PUBLIC", "json" : "PUBLIC" }, "${bound}", { "$query" : {  } } ],
 			"expect" : { "fields" : { "@odata.type" : "#ibm.tm1.api.v1.NativeView", "Name" : "${bound}" } }
 		},
 		{

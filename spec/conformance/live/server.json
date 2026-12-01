@@ -2,7 +2,7 @@
 	"specVersion" : 1,
 	"name" : "server",
 	"description" : "The server, its configurations and loggers, its logs and ODBC data sources, read only: what each gives, and missing ones.",
-	"names" : [ "missing", "serverName", "productVersion" ],
+	"names" : [ "missing", "serverName" ],
 	"steps" : [
 		{
 			"service" : "server",
@@ -10,7 +10,7 @@
 			"params" : [ "query" ],
 			"args" : [ { "$query" : { "select" : [ "Name", "ProductVersion" ] } } ],
 			"expect" : { "fields" : { } },
-			"save" : { "serverName" : "Name", "productVersion" : "ProductVersion" }
+			"save" : { "serverName" : "Name" }
 		},
 		{
 			"service" : "server",

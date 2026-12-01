@@ -50,8 +50,8 @@ function dataFake(names: Record<string, string>): FakeTm1 {
     if (target.includes(`('${names["missing"]}')`) || (method === "POST" && target.startsWith("ExecuteRelationalDrillthrough"))) {
       return FakeTm1.reply(404, { error: { code: "278", message: "no" } }, { "content-type": "application/json" });
     }
-    if (method === "POST" && /^(Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)\/(Private)?Views)$/.test(target)) {
-      if (typeof body.MDX === "string") mdxViews.set(String(body.Name), body.MDX);
+    if (method === "POST" && (m = /^(?:Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)\/((?:Private)?Views))$/.exec(target))) {
+      if (typeof body.MDX === "string" && m[1]) mdxViews.set(`${m[1]}:${String(body.Name)}`, body.MDX);
       return FakeTm1.reply(201, { Name: body.Name }, { "content-type": "application/json" });
     }
     if (method === "POST" && (m = /^Sandboxes\('([^']*)'\)\/tm1\.Unload$/.exec(target))) {
@@ -62,15 +62,15 @@ function dataFake(names: Record<string, string>): FakeTm1 {
       unloaded.delete(m[1]!);
       return FakeTm1.reply(204);
     }
-    if (method === "PATCH" && (m = /^Cubes\('[^']*'\)\/(Private)?Views\('([^']*)'\)/.exec(target)) && typeof body.MDX === "string") {
-      mdxViews.set(m[2]!, body.MDX);
+    if (method === "PATCH" && (m = /^Cubes\('[^']*'\)\/((?:Private)?Views)\('([^']*)'\)$/.exec(target)) && typeof body.MDX === "string") {
+      mdxViews.set(`${m[1]}:${m[2]}`, body.MDX);
       return FakeTm1.reply(204);
     }
-    if (method === "DELETE" && (m = /^Cubes\('[^']*'\)\/(Private)?Views\('([^']*)'\)/.exec(target))) {
-      deleted.add(`view:${m[2]}`);
+    if (method === "DELETE" && (m = /^Cubes\('[^']*'\)\/((?:Private)?Views)\('([^']*)'\)$/.exec(target))) {
+      deleted.add(`view:${m[1]}:${m[2]}`);
       return FakeTm1.reply(204);
     }
-    if (method === "DELETE" && (m = /^Sandboxes\('([^']*)'\)/.exec(target))) {
+    if (method === "DELETE" && (m = /^Sandboxes\('([^']*)'\)$/.exec(target))) {
       deleted.add(`sandbox:${m[1]}`);
       return FakeTm1.reply(204);
     }
@@ -95,11 +95,12 @@ function dataFake(names: Record<string, string>): FakeTm1 {
     if (method === "GET" && (m = /^Cellsets\('cs1'\)\/tm1\.GetPartition\(Begin=(\d+),End=(\d+)\)/.exec(target)))
       return FakeTm1.collection(...cells(Number(m[1]), Number(m[2])));
     if (method === "GET" && (m = /^Cubes\('([^']*)'\)\/[A-Za-z]+\('[^']*'\)\/Cube/.exec(target))) return { Name: m[1] };
-    if (method === "GET" && (m = /^Cubes\('[^']*'\)\/(Private)?Views\('([^']*)'\)/.exec(target))) {
+    if (method === "GET" && (m = /^Cubes\('[^']*'\)\/((?:Private)?Views)\('([^']*)'\)/.exec(target))) {
+      const viewKey = `${m[1]}:${m[2]}`;
       const viewName = m[2]!;
-      if (deleted.has(`view:${viewName}`)) return FakeTm1.reply(404, { error: { code: "278", message: "no" } }, { "content-type": "application/json" });
+      if (deleted.has(`view:${viewKey}`)) return FakeTm1.reply(404, { error: { code: "278", message: "no" } }, { "content-type": "application/json" });
       if (target.includes("NativeView")) return { "@odata.type": "#ibm.tm1.api.v1.NativeView", SuppressEmptyRows: true, Name: viewName };
-      if (mdxViews.has(viewName)) return { "@odata.type": "#ibm.tm1.api.v1.MDXView", Name: viewName, MDX: mdxViews.get(viewName) };
+      if (mdxViews.has(viewKey)) return { "@odata.type": "#ibm.tm1.api.v1.MDXView", Name: viewName, MDX: mdxViews.get(viewKey) };
       return { Name: viewName };
     }
     if (method === "GET" && /^Cubes\('[^']*'\)\/PrivateViews\?/.test(target)) return FakeTm1.collection({ Name: names["native"] });

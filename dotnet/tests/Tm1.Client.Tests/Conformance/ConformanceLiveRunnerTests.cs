@@ -98,16 +98,16 @@ public class ConformanceLiveRunnerTests
                 {
                     return FakeTm1.Json(new { error = new { code = "278", message = "no" } }, HttpStatusCode.NotFound);
                 }
-                if (method == "POST" && Regex.IsMatch(target, @"^(Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)/(Private)?Views)$"))
+                Match m;
+                if (method == "POST" && (m = Regex.Match(target, @"^(?:Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)/((?:Private)?Views))$")).Success)
                 {
                     var createdName = r.Json.GetProperty("Name").GetString()!;
-                    if (r.Json.TryGetProperty("MDX", out var createdMdx))
+                    if (r.Json.TryGetProperty("MDX", out var createdMdx) && m.Groups[1].Success)
                     {
-                        mdxViews[createdName] = createdMdx.GetString()!;
+                        mdxViews[m.Groups[1].Value + ":" + createdName] = createdMdx.GetString()!;
                     }
                     return FakeTm1.Json(new { Name = createdName }, HttpStatusCode.Created);
                 }
-                Match m;
                 if (method == "POST" && (m = Regex.Match(target, @"^Sandboxes\('([^']*)'\)/tm1\.Unload$")).Success)
                 {
                     unloaded.Add(m.Groups[1].Value);
@@ -120,19 +120,19 @@ public class ConformanceLiveRunnerTests
                 }
                 if (
                     method == "PATCH"
-                    && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)")).Success
+                    && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)$")).Success
                     && r.Json.TryGetProperty("MDX", out var patchedMdx)
                 )
                 {
-                    mdxViews[m.Groups[2].Value] = patchedMdx.GetString()!;
+                    mdxViews[m.Groups[1].Value + ":" + m.Groups[2].Value] = patchedMdx.GetString()!;
                     return null;
                 }
-                if (method == "DELETE" && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)")).Success)
+                if (method == "DELETE" && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)$")).Success)
                 {
-                    deleted.Add("view:" + m.Groups[2].Value);
+                    deleted.Add("view:" + m.Groups[1].Value + ":" + m.Groups[2].Value);
                     return null;
                 }
-                if (method == "DELETE" && (m = Regex.Match(target, @"^Sandboxes\('([^']*)'\)")).Success)
+                if (method == "DELETE" && (m = Regex.Match(target, @"^Sandboxes\('([^']*)'\)$")).Success)
                 {
                     deleted.Add("sandbox:" + m.Groups[1].Value);
                     return null;
@@ -177,10 +177,11 @@ public class ConformanceLiveRunnerTests
                 {
                     return new { Name = m.Groups[1].Value };
                 }
-                if (method == "GET" && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)")).Success)
+                if (method == "GET" && (m = Regex.Match(target, @"^Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)")).Success)
                 {
+                    var viewKey = m.Groups[1].Value + ":" + m.Groups[2].Value;
                     var viewName = m.Groups[2].Value;
-                    if (deleted.Contains("view:" + viewName))
+                    if (deleted.Contains("view:" + viewKey))
                     {
                         return FakeTm1.Json(new { error = new { code = "278", message = "no" } }, HttpStatusCode.NotFound);
                     }
@@ -193,7 +194,7 @@ public class ConformanceLiveRunnerTests
                             ["Name"] = viewName,
                         };
                     }
-                    if (mdxViews.TryGetValue(viewName, out var viewMdx))
+                    if (mdxViews.TryGetValue(viewKey, out var viewMdx))
                     {
                         return new System.Collections.Generic.Dictionary<string, object?>
                         {

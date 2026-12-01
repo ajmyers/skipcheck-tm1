@@ -330,7 +330,8 @@ def _answering_as_expected(scenario: dict[str, Any], names: dict[str, str], *, s
             saved = _saving(step, live.substitute(step["expect"], effective))
             answers.append(_expected(step, saved))
             for name, field in step.get("save", {}).items():
-                effective[name] = str(saved["fields"][field])
+                val = saved["fields"][field]
+                effective[name] = ("true" if val else "false") if isinstance(val, bool) else str(val)
     for step in scenario.get("finally", []):
         if _is_debug_finish(step):
             answers.append(httpx2.Response(200, json={"value": []}))
@@ -495,9 +496,9 @@ def _data_tm1(names: dict[str, str]) -> FakeTm1:
         body = json.loads(request.content) if request.content else {}
         if f"('{missing}')" in target or (method == "POST" and target.startswith("ExecuteRelationalDrillthrough")):
             return httpx2.Response(404, json={"error": {"code": "278", "message": "no"}})
-        if method == "POST" and re.fullmatch(r"Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)/(Private)?Views", target):
-            if "MDX" in body:
-                mdx_views[body["Name"]] = body["MDX"]
+        if method == "POST" and (m := re.fullmatch(r"Dimensions|Cubes|Sandboxes|Cubes\('[^']*'\)/((?:Private)?Views)", target)):
+            if "MDX" in body and m[1]:
+                mdx_views[f"{m[1]}:{body['Name']}"] = body["MDX"]
             return httpx2.Response(201, json={"Name": body["Name"]})
         if method == "POST" and (m := re.fullmatch(r"Sandboxes\('([^']*)'\)/tm1\.Unload", target)):
             unloaded.add(m[1])
@@ -505,13 +506,13 @@ def _data_tm1(names: dict[str, str]) -> FakeTm1:
         if method == "POST" and (m := re.fullmatch(r"Sandboxes\('([^']*)'\)/tm1\.Load", target)):
             unloaded.discard(m[1])
             return httpx2.Response(204)
-        if method == "PATCH" and (m := re.match(r"Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)", target)) and "MDX" in body:
-            mdx_views[m[2]] = body["MDX"]
+        if method == "PATCH" and (m := re.fullmatch(r"Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)", target)) and "MDX" in body:
+            mdx_views[f"{m[1]}:{m[2]}"] = body["MDX"]
             return httpx2.Response(204)
-        if method == "DELETE" and (m := re.match(r"Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)", target)):
-            deleted.add(f"view:{m[2]}")
+        if method == "DELETE" and (m := re.fullmatch(r"Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)", target)):
+            deleted.add(f"view:{m[1]}:{m[2]}")
             return httpx2.Response(204)
-        if method == "DELETE" and (m := re.match(r"Sandboxes\('([^']*)'\)", target)):
+        if method == "DELETE" and (m := re.fullmatch(r"Sandboxes\('([^']*)'\)", target)):
             deleted.add(f"sandbox:{m[1]}")
             return httpx2.Response(204)
         if method == "POST" and target.split("?")[0] == "ExecuteMDX":
@@ -530,13 +531,14 @@ def _data_tm1(names: dict[str, str]) -> FakeTm1:
             return {"value": cells(int(m[1]), int(m[2]))}
         if method == "GET" and (m := re.match(r"Cubes\('([^']*)'\)/[A-Za-z]+\('[^']*'\)/Cube", target)):
             return {"Name": m[1]}
-        if method == "GET" and (m := re.match(r"Cubes\('[^']*'\)/(Private)?Views\('([^']*)'\)", target)):
-            if f"view:{m[2]}" in deleted:
+        if method == "GET" and (m := re.match(r"Cubes\('[^']*'\)/((?:Private)?Views)\('([^']*)'\)", target)):
+            view_key = f"{m[1]}:{m[2]}"
+            if f"view:{view_key}" in deleted:
                 return httpx2.Response(404, json={"error": {"code": "278", "message": "no"}})
             if "NativeView" in target:
                 return {"@odata.type": "#ibm.tm1.api.v1.NativeView", "SuppressEmptyRows": True, "Name": m[2]}
-            if m[2] in mdx_views:
-                return {"@odata.type": "#ibm.tm1.api.v1.MDXView", "Name": m[2], "MDX": mdx_views[m[2]]}
+            if view_key in mdx_views:
+                return {"@odata.type": "#ibm.tm1.api.v1.MDXView", "Name": m[2], "MDX": mdx_views[view_key]}
             return {"Name": m[2]}
         if method == "GET" and re.match(r"Cubes\('[^']*'\)/PrivateViews\?", target):
             return {"value": [{"Name": names["native"]}]}
