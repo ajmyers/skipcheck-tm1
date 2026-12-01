@@ -174,6 +174,22 @@ class Tm1ErrorsTest {
 		assertThat(protocol.mayHaveApplied()).isTrue();
 	}
 
+	@Test
+	void classifiesRetryableAndMayHaveAppliedStatuses() {
+		assertThat(api(429, "").isRetryable()).isTrue();
+		assertThat(api(429, "").mayHaveApplied()).isFalse();
+		for (int status : new int[] { 502, 503, 504 }) {
+			Tm1ApiException error = api(status, "");
+			assertThat(error).as("status " + status).isInstanceOf(Tm1ServerException.class);
+			assertThat(error.isRetryable()).as("retryable " + status).isTrue();
+			assertThat(error.mayHaveApplied()).as("mayHaveApplied " + status).isTrue();
+		}
+		assertThat(api(500, "").isRetryable()).isFalse();
+		assertThat(api(500, "").mayHaveApplied()).isTrue();
+		assertThat(api(501, "").isRetryable()).isFalse();
+		assertThat(api(501, "").mayHaveApplied()).isFalse();
+	}
+
 	private static Tm1ApiException api(int status, String body) {
 		return Tm1ApiException.of(status, body.isEmpty() ? null : error(body), "GET", "Cubes('NoSuchCube')",
 				Tm1ErrorClassifier.defaults());

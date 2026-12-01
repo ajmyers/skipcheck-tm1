@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLHandshakeException;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -33,6 +34,7 @@ import org.springframework.web.reactive.function.client.WebClientRequestExceptio
 import com.sun.net.httpserver.HttpServer;
 import io.micrometer.observation.tck.TestObservationRegistry;
 import io.micrometer.observation.tck.TestObservationRegistryAssert;
+import io.netty.channel.ConnectTimeoutException;
 import io.skipcheck.tm1.client.Tm1Request;
 import io.skipcheck.tm1.client.auth.CognosPassports;
 import io.skipcheck.tm1.client.auth.Tm1Authenticator;
@@ -43,6 +45,7 @@ import io.skipcheck.tm1.client.error.Tm1ForbiddenException;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
 import io.skipcheck.tm1.client.error.Tm1ProtocolException;
 import io.skipcheck.tm1.client.error.Tm1TransportException;
+import io.skipcheck.tm1.client.model.Cube;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.version.Tm1Dialect;
@@ -747,6 +750,113 @@ class Tm1SessionTest {
 		finally {
 			server.stop(0);
 		}
+	}
+
+	@Test
+	void rejectsNotModifiedAsAProtocolError() {
+		FakeTm1 notModified = new FakeTm1().on("GET Server?$select=Name", r -> Mono.just(FakeTm1.status(304)))
+			.on("POST $batch", r -> Mono.just(FakeTm1.json(200, "{\"responses\":[{\"id\":\"1\",\"status\":304}]}")));
+		Tm1Session session = notModified.session();
+		StepVerifier.create(session.execute(SERVER))
+			.expectErrorSatisfies(
+					e -> assertThat(e).isInstanceOf(Tm1ProtocolException.class).hasMessageContaining("304"))
+			.verify(Duration.ofSeconds(5));
+
+		Tm1SessionBatch batch = session.batch();
+		Mono<JsonNode> batched = batch.session().execute(SERVER);
+		StepVerifier.create(batch.run()).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(batched)
+			.expectErrorSatisfies(
+					e -> assertThat(e).isInstanceOf(Tm1ProtocolException.class).hasMessageContaining("304"))
+			.verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void readsAnEmptySingleResponseAsEmpty() {
+		FakeTm1 empty = new FakeTm1().on("GET Cubes('Empty200')", r -> Mono.just(FakeTm1.status(200)))
+			.on("GET Cubes('Empty204')", r -> Mono.just(FakeTm1.status(204)));
+		Tm1Session session = empty.session();
+		StepVerifier
+			.create(session
+				.execute(Tm1Request.get(ODataPath.of("Cubes").key("Empty200"), ODataQuery.none(), JsonNode.class)))
+			.expectComplete()
+			.verify(Duration.ofSeconds(5));
+		StepVerifier
+			.create(session
+				.execute(Tm1Request.get(ODataPath.of("Cubes").key("Empty204"), ODataQuery.none(), JsonNode.class)))
+			.expectComplete()
+			.verify(Duration.ofSeconds(5));
+		StepVerifier
+			.create(session
+				.execute(Tm1Request.get(ODataPath.of("Cubes").key("Empty200"), ODataQuery.none(), Cube.class)))
+			.expectComplete()
+			.verify(Duration.ofSeconds(5));
+		StepVerifier
+			.create(session
+				.execute(Tm1Request.get(ODataPath.of("Cubes").key("Empty204"), ODataQuery.none(), Cube.class)))
+			.expectComplete()
+			.verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void mapsTlsHandshakeAndConnectTimeoutFailuresToConnectPhase() {
+		Tm1Request<JsonNode> post = Tm1Request.post(ODataPath.of("Cubes"), Map.of("Name", "Sales"), JsonNode.class);
+		FakeTm1 tls = new FakeTm1().on("POST Cubes",
+				r -> Mono.error(new WebClientRequestException(new SSLHandshakeException("certificate expired"),
+						HttpMethod.POST, r.url(), HttpHeaders.EMPTY)));
+		StepVerifier.create(tls.session().execute(post))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1TransportException.class, t -> {
+				assertThat(t.phase()).isEqualTo(Tm1TransportException.Phase.CONNECT);
+				assertThat(t.isRetryable()).isTrue();
+				assertThat(t.mayHaveApplied()).isFalse();
+			}))
+			.verify(Duration.ofSeconds(5));
+
+		FakeTm1 timeout = new FakeTm1().on("POST Cubes",
+				r -> Mono.error(new WebClientRequestException(new ConnectTimeoutException("connection timed out"),
+						HttpMethod.POST, r.url(), HttpHeaders.EMPTY)));
+		StepVerifier.create(timeout.session().execute(post))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1TransportException.class, t -> {
+				assertThat(t.phase()).isEqualTo(Tm1TransportException.Phase.CONNECT);
+				assertThat(t.isRetryable()).isTrue();
+				assertThat(t.mayHaveApplied()).isFalse();
+			}))
+			.verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void reportsMalformedJsonOnSingleAndLoginAsProtocolErrors() {
+		FakeTm1 badSingle = new FakeTm1().on("GET Server?$select=Name", r -> Mono.just(FakeTm1.json(200, "{not json")));
+		StepVerifier.create(badSingle.session().execute(SERVER))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1ProtocolException.class, p -> {
+				assertThat(p.isRetryable()).isFalse();
+				assertThat(p.mayHaveApplied()).isTrue();
+			}))
+			.verify(Duration.ofSeconds(5));
+
+		FakeTm1 badLogin = new FakeTm1().on(FakeTm1.LOGIN,
+				r -> Mono.just(ClientResponse.create(HttpStatus.OK)
+					.header(HttpHeaders.CONTENT_TYPE, "application/json")
+					.header(HttpHeaders.SET_COOKIE, "TM1SessionId=s1; Path=/api/; HttpOnly")
+					.body("{not json")
+					.build()));
+		StepVerifier.create(badLogin.session().connect())
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1ProtocolException.class, p -> {
+				assertThat(p.isRetryable()).isFalse();
+				assertThat(p.mayHaveApplied()).isTrue();
+			}))
+			.verify(Duration.ofSeconds(5));
+
+		FakeTm1 emptyLogin = new FakeTm1().on(FakeTm1.LOGIN,
+				r -> Mono.just(ClientResponse.create(HttpStatus.OK)
+					.header(HttpHeaders.SET_COOKIE, "TM1SessionId=s1; Path=/api/; HttpOnly")
+					.build()));
+		StepVerifier.create(emptyLogin.session().connect())
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1ProtocolException.class, p -> {
+				assertThat(p.isRetryable()).isFalse();
+				assertThat(p.mayHaveApplied()).isTrue();
+			}))
+			.verify(Duration.ofSeconds(5));
 	}
 
 	/** A body Jackson can't write: reading its property fails. */

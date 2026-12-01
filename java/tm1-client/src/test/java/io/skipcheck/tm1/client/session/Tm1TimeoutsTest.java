@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
@@ -111,11 +113,125 @@ class Tm1TimeoutsTest {
 			.verify(Duration.ofSeconds(20));
 	}
 
+	@Test
+	void appliesPerRequestTimeoutOverride() throws IOException {
+		Tm1Session longDefault = slowTm1(out -> {
+			pause(out, Duration.ofMillis(600));
+			out.write("{\"Name\":\"tm1\"}".getBytes(StandardCharsets.UTF_8));
+		}, Tm1Timeouts.builder().request(Duration.ofSeconds(10)).build());
+		StepVerifier.create(longDefault.execute(SERVER.withTimeout(Duration.ofMillis(250))))
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1TransportException.class,
+					t -> assertThat(t.phase()).isEqualTo(Tm1TransportException.Phase.RESPONSE)))
+			.verify(Duration.ofSeconds(10));
+		longDefault.close().block(Duration.ofSeconds(5));
+		server.stop(0);
+
+		Tm1Session shortDefault = slowTm1(out -> {
+			pause(out, Duration.ofMillis(600));
+			out.write("{\"Name\":\"tm1\"}".getBytes(StandardCharsets.UTF_8));
+		}, Tm1Timeouts.builder().request(Duration.ofMillis(250)).build());
+		StepVerifier.create(shortDefault.execute(SERVER.withTimeout(Duration.ofSeconds(5))))
+			.assertNext(s -> assertThat(s.get("Name").asString()).isEqualTo("tm1"))
+			.expectComplete()
+			.verify(Duration.ofSeconds(10));
+		shortDefault.close().block(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void enforcesTheCloseTimeoutWhenCloseStalls() throws IOException {
+		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+		server.setExecutor(threads);
+		server.createContext("/api/v1/ActiveSession", exchange -> {
+			if (exchange.getRequestURI().getPath().endsWith("tm1.Close")) {
+				try {
+					done.await();
+				}
+				catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+				exchange.close();
+				return;
+			}
+			byte[] login = "{\"ID\":1}".getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().add("Content-Type", "application/json");
+			exchange.getResponseHeaders().add("Set-Cookie", "TM1SessionId=s1; Path=/api/; HttpOnly");
+			exchange.sendResponseHeaders(200, login.length);
+			exchange.getResponseBody().write(login);
+			exchange.close();
+		});
+		server.start();
+		Tm1Session session = Tm1Session.builder()
+			.baseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1/")
+			.basicAuth("admin", "apple")
+			.timeouts(Tm1Timeouts.builder().request(Duration.ofSeconds(10)).close(Duration.ofMillis(300)).build())
+			.build();
+		StepVerifier.create(session.connect()).expectNext(session).expectComplete().verify(Duration.ofSeconds(5));
+		long start = System.nanoTime();
+		StepVerifier.create(session.close())
+			.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1TransportException.class, t -> {
+				assertThat(t.phase()).isEqualTo(Tm1TransportException.Phase.RESPONSE);
+				assertThat(t.isRetryable()).isTrue();
+			}))
+			.verify(Duration.ofSeconds(5));
+		assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+	}
+
+	@Test
+	void reportsMidResponseEofAsATransportFailure() throws IOException {
+		try (ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+			threads.execute(() -> {
+				int served = 0;
+				while (served < 2 && !socket.isClosed()) {
+					try (Socket client = socket.accept()) {
+						// Read request headers until blank line
+						byte[] buf = new byte[4096];
+						int n = client.getInputStream().read(buf);
+						if (n <= 0) {
+							continue;
+						}
+						served++;
+						String head = new String(buf, 0, n, StandardCharsets.ISO_8859_1);
+						OutputStream out = client.getOutputStream();
+						if (head.contains("/ActiveSession")) {
+							String body = "{\"ID\":1}";
+							out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+									+ "Set-Cookie: TM1SessionId=s1; Path=/api/; HttpOnly\r\n"
+									+ "Connection: close\r\nContent-Length: " + body.length() + "\r\n\r\n" + body)
+								.getBytes(StandardCharsets.ISO_8859_1));
+							out.flush();
+						}
+						else {
+							out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+									+ "Content-Length: 100\r\n\r\n{\"Name\":\"t")
+								.getBytes(StandardCharsets.ISO_8859_1));
+							out.flush();
+						}
+					}
+					catch (IOException ignored) {
+						break;
+					}
+				}
+			});
+			Tm1Session session = Tm1Session.builder()
+				.baseUrl("http://127.0.0.1:" + socket.getLocalPort() + "/api/v1/")
+				.basicAuth("admin", "apple")
+				.build();
+			StepVerifier.create(session.execute(SERVER))
+				.expectErrorSatisfies(e -> assertThat(e).isInstanceOfSatisfying(Tm1TransportException.class,
+						t -> assertThat(t.phase()).isEqualTo(Tm1TransportException.Phase.RESPONSE)))
+				.verify(Duration.ofSeconds(10));
+		}
+	}
+
 	/**
 	 * A session with a short request timeout, against a server that logs in and answers
 	 * {@code GET Server} with a 200 whose body {@code body} writes.
 	 */
 	private Tm1Session slowTm1(Body body) throws IOException {
+		return slowTm1(body, Tm1Timeouts.builder().request(REQUEST).build());
+	}
+
+	private Tm1Session slowTm1(Body body, Tm1Timeouts timeouts) throws IOException {
 		server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
 		server.setExecutor(threads);
 		server.createContext("/api/v1/ActiveSession", exchange -> {
@@ -136,7 +252,7 @@ class Tm1TimeoutsTest {
 		return Tm1Session.builder()
 			.baseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1/")
 			.basicAuth("admin", "apple")
-			.timeouts(Tm1Timeouts.builder().request(REQUEST).build())
+			.timeouts(timeouts)
 			.build();
 	}
 
