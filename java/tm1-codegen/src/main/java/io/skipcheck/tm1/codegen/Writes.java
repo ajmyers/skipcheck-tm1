@@ -83,9 +83,17 @@ public record Writes(String schemaVersion, Map<String, TypeWrites> types, List<S
 		 * {@code EncryptionAtRest}, which the probe can't PATCH without a key store. It's
 		 * the only copy through a root patch's {@code of(read)}, the dispatch
 		 * {@code writes.json} checks every client against; leaving it out would leave
-		 * that untested (#358). Revisit when the probe can verify it. A nested value's
-		 * type has no writes here yet, so its {@code builder(read)} copies every setter
-		 * it offers (#360).
+		 * that untested (#358). Revisit when the probe can verify it.
+		 * <p>
+		 * A nested value's type has no writes here, on purpose: its {@code builder(read)}
+		 * copies every setter it offers (#360). The probe's nested outcomes say whether
+		 * TM1 takes a value other than the one read, not whether it refuses the value
+		 * read, sent back. The three copies they would leave out are needed, or harmless,
+		 * as read: a chore task parameter's {@code Name}, which TM1 matches it to its
+		 * process's by (a PATCH without it is refused, code 248); a translation's
+		 * {@code Caption}, which a create of one may hold alone; and
+		 * {@code RetainNonCAMGroupMembership}, read as null without CAM security, so not
+		 * copied, and applied with it.
 		 * @param property the property's name
 		 * @return whether a patch made from a read copies it
 		 */
@@ -248,9 +256,8 @@ public record Writes(String schemaVersion, Map<String, TypeWrites> types, List<S
 
 	private static void merge(Map<String, String> into, JsonNode outcomes) {
 		for (Map.Entry<String, JsonNode> p : outcomes.properties()) {
-			// A nested value's field, by path (Parameters/Prompt): the generators don't
-			// act on
-			// those yet (#338)
+			// A nested field, by path (Parameters/Prompt): Offers reads it, but no
+			// builder(read) leaves a nested copy out by it (#360)
 			if (p.getKey().contains("/")) {
 				continue;
 			}
