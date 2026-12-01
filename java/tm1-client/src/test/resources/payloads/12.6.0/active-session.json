@@ -1,0 +1,13 @@
+{
+  "@odata.context" : "$metadata#Sessions(User,Threads)/$entity",
+  "ID" : 6459005750497360608,
+  "Context" : "",
+  "Active" : true,
+  "User" : {
+    "Name" : "Admin",
+    "FriendlyName" : "Admin",
+    "Type" : "Admin",
+    "IsActive" : true
+  },
+  "Threads" : [ ]
+}

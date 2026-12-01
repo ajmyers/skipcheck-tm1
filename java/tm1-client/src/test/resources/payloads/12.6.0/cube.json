@@ -1,0 +1,47 @@
+{
+  "@odata.context" : "$metadata#Cubes(Dimensions,Views)/$entity",
+  "@odata.etag" : "W/\"191f06f2999e7d888c11d02af426e2a0180711fb\"",
+  "Name" : "RoundTrip",
+  "Rules" : "SKIPCHECK;\n['Total', 'Note'] = S: 'consolidated';\n",
+  "DrillthroughRules" : null,
+  "LastSchemaUpdate" : "2026-12-01T17:38:03.991Z",
+  "LastDataUpdate" : "2026-12-01T17:38:04.068Z",
+  "ViewStorageMaxMemory" : null,
+  "ViewStorageMinTime" : null,
+  "CalculationThresholdForStorage" : null,
+  "CellSecurityDefaultValue" : null,
+  "CellSecurityMostRestrictive" : false,
+  "AllowPersistentHolds" : false,
+  "Locked" : false,
+  "Attributes" : {
+    "Caption" : "RoundTrip"
+  },
+  "Dimensions" : [ {
+    "@odata.etag" : "W/\"c8efc6e7cbd4fae187a50bcd1cfe91121d4eda2b\"",
+    "Name" : "RoundTrip",
+    "UniqueName" : "[RoundTrip]",
+    "AllLeavesHierarchyName" : "Leaves",
+    "Locked" : false,
+    "Attributes" : {
+      "Caption" : "RoundTrip"
+    }
+  }, {
+    "@odata.etag" : "W/\"40666894fa058adea3015ffa54be95ebbc1ac142\"",
+    "Name" : "RoundTripMeasure",
+    "UniqueName" : "[RoundTripMeasure]",
+    "AllLeavesHierarchyName" : "Leaves",
+    "Locked" : false,
+    "Attributes" : {
+      "Caption" : "RoundTripMeasure"
+    }
+  } ],
+  "Views" : [ {
+    "@odata.etag" : "W/\"6521b20514e1777b795e59d09366de406e35a7b8\"",
+    "@odata.type" : "#ibm.tm1.api.v1.MDXView",
+    "Name" : "By region",
+    "Attributes" : {
+      "Caption" : "By region"
+    },
+    "MDX" : "SELECT {[RoundTripMeasure].[RoundTripMeasure].Members} ON 0, {[RoundTrip].[RoundTrip].Members} ON 1 FROM [RoundTrip]"
+  } ]
+}

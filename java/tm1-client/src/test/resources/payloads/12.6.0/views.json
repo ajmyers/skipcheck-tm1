@@ -1,0 +1,12 @@
+{
+  "@odata.context" : "../$metadata#Cubes('RoundTrip')/Views",
+  "value" : [ {
+    "@odata.etag" : "W/\"6521b20514e1777b795e59d09366de406e35a7b8\"",
+    "@odata.type" : "#ibm.tm1.api.v1.MDXView",
+    "Name" : "By region",
+    "Attributes" : {
+      "Caption" : "By region"
+    },
+    "MDX" : "SELECT {[RoundTripMeasure].[RoundTripMeasure].Members} ON 0, {[RoundTrip].[RoundTrip].Members} ON 1 FROM [RoundTrip]"
+  } ]
+}

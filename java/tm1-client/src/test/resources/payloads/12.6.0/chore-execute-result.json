@@ -1,0 +1,7 @@
+{
+  "@odata.context" : "../$metadata#ibm.tm1.api.v1.ChoreExecuteResult(ErrorLogFile)",
+  "ChoreExecuteStatusCode" : "CompletedSuccessfully",
+  "ErrorLogFile" : {
+    "Filename" : "ChoreLog_20261201173805_17961466850001_RoundTrip.jsonl"
+  }
+}

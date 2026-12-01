@@ -1,0 +1,97 @@
+{
+  "@odata.context" : "$metadata#StaticConfiguration",
+  "ServerName" : "tm1-i-dc7gbqr9vg1s60mh8290-d-dc7gbqr9vg1s60u7upag",
+  "Administration" : {
+    "Language" : "eng",
+    "DefaultNumberFormat" : null,
+    "DataBaseDirectory" : ".",
+    "UnicodeUpperLowerCase" : null,
+    "AllowReadOnlyChoreReschedule" : null,
+    "DisableSandboxing" : null,
+    "StartupChores" : null,
+    "EnableSandboxDimension" : null,
+    "TopLog" : {
+      "Enable" : null,
+      "ScanMode" : null,
+      "ScanFrequency" : null
+    },
+    "ExternalDatabase" : {
+      "ODBCServiceRoot" : null,
+      "FlightServiceLocation" : null,
+      "FlightServiceAuth" : null
+    },
+    "FileRetry" : {
+      "FileRetryCount" : null,
+      "FileRetryDelayMilliseconds" : null,
+      "FileRetryFileSpec" : null
+    },
+    "LegacyTransactionLog" : null
+  },
+  "Modelling" : {
+    "MDXSelectCalculatedMemberInputs" : null,
+    "UserDefinedCalculations" : null,
+    "Spreading" : {
+      "SpreadingPrecision" : null,
+      "ProportionSpreadToZeroCells" : null
+    },
+    "TI" : {
+      "UseExcelSerialDate" : null,
+      "MaximumTILockObjects" : null,
+      "EnableTIDebugging" : false
+    },
+    "Rules" : {
+      "AllowSeparateNandCRules" : null,
+      "AutomaticallyAddCubeDependencies" : null,
+      "ForceReevaluationOfFeedersForFedCellsOnDataChange" : null
+    },
+    "Startup" : {
+      "PersistentFeeders" : true,
+      "MaximumCubeLoadThreads" : null,
+      "LoadPrivateSubsetsOnStartup" : null
+    }
+  },
+  "Performance" : {
+    "PrivilegeGenerationOptimization" : null,
+    "Memory" : {
+      "ApplyMaximumViewSizeToEntireTransaction" : null,
+      "DisableMemoryCache" : null,
+      "CacheFriendlyMalloc" : null,
+      "MaximumViewSizeMB" : null,
+      "MaximumUserSandboxSizeMB" : null,
+      "MaximumGlobalQueryMemorySizeMB" : null,
+      "MaximumSingleQueryMemorySizeMB" : null,
+      "MaximumMemoryForSubsetUndoKB" : null,
+      "LockPagesInMemory" : null
+    },
+    "MTCubeLoad" : {
+      "Enabled" : false,
+      "Weight" : null,
+      "MinFileSize" : null,
+      "UseBookmarkFiles" : null
+    },
+    "MTFeeders" : {
+      "Enabled" : false,
+      "AtStartup" : null
+    },
+    "MTQ" : {
+      "UseAllThreads" : null,
+      "NumberOfThreadsToUse" : null,
+      "SingleCellConsolidation" : null,
+      "ImmediateCheckForSplit" : null,
+      "OperationProgressCheckSkipLoopSize" : null,
+      "MTQQuery" : null
+    },
+    "ViewCalculation" : {
+      "MagnitudeDifferenceToBeZero" : null,
+      "CheckFeedersMaximumCells" : null,
+      "CalculationThresholdForStorage" : null,
+      "ViewConsolidationOptimization" : null,
+      "ViewConsolidationOptimizationMethod" : null
+    },
+    "Stargate" : {
+      "ZeroWeightOptimization" : null,
+      "AllRuleCalcStargateOptimization" : null,
+      "UseStargateForRules" : null
+    }
+  }
+}

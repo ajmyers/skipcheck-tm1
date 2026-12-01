@@ -1,0 +1,23 @@
+{
+  "@odata.context" : "$metadata#Processes/$entity",
+  "@odata.etag" : "W/\"f5279eff5db44a4b0403ac0662f5699fb0eea057\"",
+  "Name" : "RoundTrip",
+  "HasSecurityAccess" : false,
+  "PrologProcedure" : "nRows = 0;\r\n",
+  "MetadataProcedure" : "",
+  "DataProcedure" : "",
+  "EpilogProcedure" : "",
+  "DataSource" : {
+    "Type" : "None"
+  },
+  "Parameters" : [ {
+    "Name" : "pRegion",
+    "Prompt" : "Region",
+    "Value" : "North",
+    "Type" : "String"
+  } ],
+  "Variables" : [ ],
+  "Attributes" : {
+    "Caption" : "RoundTrip"
+  }
+}

@@ -24,7 +24,7 @@ export const Repo = {
     return join(this.root, "spec", "conformance");
   },
   get payloads(): string {
-    return join(this.root, "java", "tm1-client", "src", "test", "resources", "payloads", "11.8.35");
+    return join(this.root, "java", "tm1-client", "src", "test", "resources", "payloads");
   },
   get snapshot(): string {
     return this.snapshotFor("11.8.35");

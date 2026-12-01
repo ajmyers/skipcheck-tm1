@@ -24,6 +24,7 @@ from .conftest import PAYLOADS
 ROUND_TRIPS = {
     "server": m.Server,
     "configuration": m.Configuration,
+    "static-configuration": m.ServerSettings,
     "active-session": m.Session,
     "users": m.User,
     "groups": m.Group,
@@ -34,8 +35,27 @@ ROUND_TRIPS = {
     "process": m.Process,
     "chore": m.Chore,
     "threads": m.Thread,
+    "contents": m.Entry,
     "cellset": m.Cellset,
+    "metrics": m.Metric,
+    "chore-execute-result": m.ChoreExecuteResult,
 }
+
+
+def _payload_cases() -> list[tuple[str, str]]:
+    versions = sorted(p.name for p in PAYLOADS.iterdir() if p.is_dir())
+    assert {"11.8.35", "12.6.0"} <= set(versions)
+    cases: list[tuple[str, str]] = []
+    for version in versions:
+        files = sorted((PAYLOADS / version).glob("*.json"))
+        assert files
+        for file in files:
+            assert file.stem in ROUND_TRIPS, f"unmapped payload {version}/{file.stem}"
+            cases.append((version, file.stem))
+    return cases
+
+
+PAYLOAD_CASES = _payload_cases()
 
 # Properties TM1 sends that $metadata doesn't declare, by payload (none, as for Java)
 UNKNOWN: dict[str, set[str]] = {}
@@ -90,10 +110,10 @@ def compare(original: Any, written: Any, path: str, differences: list[str], unkn
         differences.append(f"{path}: {original!r} became {written!r}")
 
 
-@pytest.mark.parametrize("payload", sorted(ROUND_TRIPS))
-def test_decodes_and_encodes_back_to_the_same_json(payload: str) -> None:
+@pytest.mark.parametrize(("version", "payload"), PAYLOAD_CASES, ids=[f"{v}/{p}" for v, p in PAYLOAD_CASES])
+def test_decodes_and_encodes_back_to_the_same_json(version: str, payload: str) -> None:
     cls = ROUND_TRIPS[payload]
-    original = json.loads((PAYLOADS / "11.8.35" / f"{payload}.json").read_text(encoding="utf-8"))
+    original = json.loads((PAYLOADS / version / f"{payload}.json").read_text(encoding="utf-8"))
     items = original["value"] if isinstance(original.get("value"), list) else [original]
     assert items
     differences: list[str] = []
@@ -104,7 +124,7 @@ def test_decodes_and_encodes_back_to_the_same_json(payload: str) -> None:
         # ETags are read, never written in a body (they go in If-Match)
         compare(_without_etags(item), value.to_odata(), f"[{i}]", differences, unknown)
     assert differences == []
-    assert unknown == UNKNOWN.get(payload, set())
+    assert unknown == UNKNOWN.get(f"{version}/{payload}", UNKNOWN.get(payload, set()))
 
 
 def _without_etags(value: Any) -> Any:
@@ -116,11 +136,12 @@ def _without_etags(value: Any) -> Any:
 
 
 def test_chooses_a_subtype_by_odata_type() -> None:
-    views = json.loads((PAYLOADS / "11.8.35" / "views.json").read_text(encoding="utf-8"))["value"]
-    read = [m.View.model_validate(v) for v in views]
-    kinds = {type(v) for v in read}
-    assert kinds <= {m.NativeView, m.MDXView}
-    assert m.NativeView in kinds or m.MDXView in kinds
+    for version in ("11.8.35", "12.6.0"):
+        views = json.loads((PAYLOADS / version / "views.json").read_text(encoding="utf-8"))["value"]
+        read = [m.View.model_validate(v) for v in views]
+        kinds = {type(v) for v in read}
+        assert kinds <= {m.NativeView, m.MDXView}
+        assert m.NativeView in kinds or m.MDXView in kinds
     # Alias-qualified and unknown types too
     assert type(m.View.model_validate({"@odata.type": "#tm1.MDXView", "Name": "a"})) is m.MDXView
     unknown = m.View.model_validate({"@odata.type": "#tm1.FutureView", "Name": "a"})

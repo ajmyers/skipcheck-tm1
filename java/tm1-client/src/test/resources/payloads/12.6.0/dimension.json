@@ -1,0 +1,155 @@
+{
+  "@odata.context" : "$metadata#Dimensions(Hierarchies(Elements+(Parents,Components),Edges,Subsets,ElementAttributes))/$entity",
+  "@odata.etag" : "W/\"c8efc6e7cbd4fae187a50bcd1cfe91121d4eda2b\"",
+  "Name" : "RoundTrip",
+  "UniqueName" : "[RoundTrip]",
+  "AllLeavesHierarchyName" : "Leaves",
+  "Locked" : false,
+  "Attributes" : {
+    "Caption" : "RoundTrip"
+  },
+  "Hierarchies" : [ {
+    "@odata.etag" : "W/\"05f9a201713ebbb9279c67212554efcef6285a89\"",
+    "Name" : "RoundTrip",
+    "UniqueName" : "[RoundTrip].[RoundTrip]",
+    "Cardinality" : 4,
+    "Structure" : 2,
+    "Visible" : true,
+    "ElementsSortType" : "ByInput",
+    "ElementsSortSense" : "None",
+    "ComponentsSortType" : "ByInput",
+    "ComponentsSortSense" : "None",
+    "Attributes" : {
+      "Caption" : "RoundTrip"
+    },
+    "DefaultMemberName" : null,
+    "LevelNames" : [ ],
+    "Elements" : [ {
+      "@odata.etag" : "W/\"20c9ac5be12cd670973d500c7a2225d45d780db1\"",
+      "Name" : "North",
+      "UniqueName" : "[RoundTrip].[RoundTrip].[North]",
+      "Type" : "Numeric",
+      "Level" : 0,
+      "Index" : 1,
+      "Locked" : false,
+      "Attributes" : {
+        "Caption" : "North"
+      },
+      "Parents" : [ {
+        "@odata.etag" : "W/\"9c6725534f5cb605fb9ccac04c73f6b6558f1d72\"",
+        "Name" : "Total",
+        "UniqueName" : "[RoundTrip].[RoundTrip].[Total]",
+        "Type" : "Consolidated",
+        "Level" : 1,
+        "Index" : 3,
+        "Locked" : false,
+        "Attributes" : {
+          "Caption" : "Total"
+        }
+      } ],
+      "Components" : [ ]
+    }, {
+      "@odata.etag" : "W/\"ebba98b3f302befe6399fb5a84015a884a59cc85\"",
+      "Name" : "South",
+      "UniqueName" : "[RoundTrip].[RoundTrip].[South]",
+      "Type" : "Numeric",
+      "Level" : 0,
+      "Index" : 2,
+      "Locked" : false,
+      "Attributes" : {
+        "Caption" : "South"
+      },
+      "Parents" : [ {
+        "@odata.etag" : "W/\"9c6725534f5cb605fb9ccac04c73f6b6558f1d72\"",
+        "Name" : "Total",
+        "UniqueName" : "[RoundTrip].[RoundTrip].[Total]",
+        "Type" : "Consolidated",
+        "Level" : 1,
+        "Index" : 3,
+        "Locked" : false,
+        "Attributes" : {
+          "Caption" : "Total"
+        }
+      } ],
+      "Components" : [ ]
+    }, {
+      "@odata.etag" : "W/\"9c6725534f5cb605fb9ccac04c73f6b6558f1d72\"",
+      "Name" : "Total",
+      "UniqueName" : "[RoundTrip].[RoundTrip].[Total]",
+      "Type" : "Consolidated",
+      "Level" : 1,
+      "Index" : 3,
+      "Locked" : false,
+      "Attributes" : {
+        "Caption" : "Total"
+      },
+      "Parents" : [ ],
+      "Components" : [ {
+        "@odata.etag" : "W/\"20c9ac5be12cd670973d500c7a2225d45d780db1\"",
+        "Name" : "North",
+        "UniqueName" : "[RoundTrip].[RoundTrip].[North]",
+        "Type" : "Numeric",
+        "Level" : 0,
+        "Index" : 1,
+        "Locked" : false,
+        "Attributes" : {
+          "Caption" : "North"
+        }
+      }, {
+        "@odata.etag" : "W/\"ebba98b3f302befe6399fb5a84015a884a59cc85\"",
+        "Name" : "South",
+        "UniqueName" : "[RoundTrip].[RoundTrip].[South]",
+        "Type" : "Numeric",
+        "Level" : 0,
+        "Index" : 2,
+        "Locked" : false,
+        "Attributes" : {
+          "Caption" : "South"
+        }
+      } ]
+    }, {
+      "@odata.etag" : "W/\"9106c7b0b3488343b482a140bdbb4fe43cd18ded\"",
+      "Name" : "Label",
+      "UniqueName" : "[RoundTrip].[RoundTrip].[Label]",
+      "Type" : "String",
+      "Level" : 0,
+      "Index" : 4,
+      "Locked" : false,
+      "Attributes" : {
+        "Caption" : "Label"
+      },
+      "Parents" : [ ],
+      "Components" : [ ]
+    } ],
+    "Edges" : [ {
+      "ParentName" : "Total",
+      "ComponentName" : "North",
+      "Weight" : 1
+    }, {
+      "ParentName" : "Total",
+      "ComponentName" : "South",
+      "Weight" : 1
+    } ],
+    "Subsets" : [ {
+      "@odata.etag" : "W/\"441e67ebb9e4629b47bda58a52c9ad329796d285\"",
+      "Name" : "All",
+      "UniqueName" : "[RoundTrip].[RoundTrip].[All]",
+      "Expression" : "{TM1SUBSETALL([RoundTrip].[RoundTrip])}",
+      "Attributes" : {
+        "Caption" : "All"
+      }
+    }, {
+      "@odata.etag" : "W/\"68b0964eb61cb4bbfcd2d8c0fca0bfdbd7fa6d9a\"",
+      "Name" : "Leaves",
+      "UniqueName" : "[RoundTrip].[RoundTrip].[Leaves]",
+      "Expression" : null,
+      "Attributes" : {
+        "Caption" : "Leaves"
+      }
+    } ],
+    "ElementAttributes" : [ {
+      "Name" : "Caption",
+      "Type" : "String"
+    } ]
+  } ]
+}

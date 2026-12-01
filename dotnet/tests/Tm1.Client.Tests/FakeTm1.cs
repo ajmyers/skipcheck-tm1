@@ -23,7 +23,7 @@ public static class Repo
 
     public static string Conformance => Path.Combine(Root, "spec", "conformance");
 
-    public static string Payloads => Path.Combine(Root, "java", "tm1-client", "src", "test", "resources", "payloads", "11.8.35");
+    public static string Payloads => Path.Combine(Root, "java", "tm1-client", "src", "test", "resources", "payloads");
 
     public static string Snapshot => SnapshotFor("11.8.35");
 

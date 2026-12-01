@@ -67,7 +67,8 @@ class PayloadCaptureTest {
 		}
 
 		// Tests run with the module folder as the working directory
-		Path dir = Path.of("src/test/resources/payloads/" + schemaVersion(tm1));
+		String schema = schemaVersion(tm1);
+		Path dir = Path.of("src/test/resources/payloads/" + schema);
 		Files.createDirectories(dir);
 		ODataPath dimension = ODataPath.of("Dimensions").key(NAME);
 		ODataPath hierarchy = dimension.nav("Hierarchies").key(NAME);
@@ -75,6 +76,7 @@ class PayloadCaptureTest {
 		Map<String, String> captures = new LinkedHashMap<>();
 		captures.put("server", get(tm1, ODataPath.of("Server"), ODataQuery.none(), false));
 		captures.put("configuration", get(tm1, ODataPath.of("Configuration"), ODataQuery.none(), false));
+		captures.put("static-configuration", get(tm1, ODataPath.of("StaticConfiguration"), ODataQuery.none(), false));
 		captures.put("active-session",
 				get(tm1, ODataPath.of("ActiveSession"), ODataQuery.none().expand("User").expand("Threads"), false));
 		captures.put("users", get(tm1, ODataPath.of("Users"), ODataQuery.none().expand("Groups"), false));
@@ -94,7 +96,11 @@ class PayloadCaptureTest {
 		captures.put("process", get(tm1, ODataPath.of("Processes").key(NAME), ODataQuery.none(), false));
 		captures.put("chore", get(tm1, ODataPath.of("Chores").key(NAME),
 				ODataQuery.none().expand("Tasks", t -> t.expand("Process")), false));
-		captures.put("threads", get(tm1, ODataPath.of("Threads"), ODataQuery.none(), false));
+		String threads = get(tm1, ODataPath.of("Threads"), ODataQuery.none(), false);
+		if (!JSON.readTree(threads).path("value").isEmpty()) {
+			captures.put("threads", threads);
+		}
+		captures.put("contents", get(tm1, ODataPath.of("Contents"), ODataQuery.none(), false));
 		captures.put("cellset",
 				post(tm1, ODataPath.of("ExecuteMDX"),
 						ODataQuery.none()
@@ -103,6 +109,13 @@ class PayloadCaptureTest {
 							.expand("Cube"),
 						"{\"MDX\":\"SELECT {[" + MEASURE + "].[" + MEASURE + "].Members} ON 0, {[" + NAME + "].[" + NAME
 								+ "].Members} ON 1 FROM [" + NAME + "]\"}"));
+		if (schema.startsWith("12.")) {
+			captures.put("metrics",
+					get(tm1, ODataPath.functionImport("Metrics", Map.of()), ODataQuery.none().top(10), false));
+			captures.put("chore-execute-result",
+					post(tm1, ODataPath.of("Chores").key(NAME).action("tm1.ExecuteWithReturn"),
+							ODataQuery.none().expand("ErrorLogFile"), "{}"));
+		}
 		for (Map.Entry<String, String> capture : captures.entrySet()) {
 			JsonNode tree = JSON.readTree(capture.getValue());
 			Files.writeString(dir.resolve(capture.getKey() + ".json"), JSON.writeValueAsString(tree) + "\n",
@@ -246,9 +259,8 @@ class PayloadCaptureTest {
 	private static String send(LiveServer tm1, HttpRequest.Builder request, boolean xml) throws Exception {
 		HttpResponse<String> response = tm1.httpClient()
 			.build()
-			.send(request.header("Authorization", tm1.getAuthorization())
-				.header("Accept", xml ? "application/xml" : "application/json")
-				.build(), HttpResponse.BodyHandlers.ofString());
+			.send(tm1.authorize(request).header("Accept", xml ? "application/xml" : "application/json").build(),
+					HttpResponse.BodyHandlers.ofString());
 		if (response.statusCode() / 100 != 2) {
 			throw new IllegalStateException(response.statusCode() + " for " + response.uri() + ": " + response.body());
 		}

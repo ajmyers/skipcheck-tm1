@@ -17,29 +17,50 @@ namespace Skipcheck.Tm1.Client.Tests;
 /// <c>@odata.type</c> aside, nulls aside, values compared by meaning.</summary>
 public class PayloadTests
 {
-    public static IEnumerable<object[]> Payloads() =>
-        new (string, Type)[]
+    private static readonly IReadOnlyDictionary<string, Type> Types = new Dictionary<string, Type>
+    {
+        ["server"] = typeof(Server),
+        ["configuration"] = typeof(Configuration),
+        ["static-configuration"] = typeof(ServerSettings),
+        ["active-session"] = typeof(Model.Session),
+        ["users"] = typeof(User),
+        ["groups"] = typeof(Group),
+        ["dimension"] = typeof(Dimension),
+        ["members"] = typeof(Member),
+        ["cube"] = typeof(Cube),
+        ["views"] = typeof(View),
+        ["process"] = typeof(Process),
+        ["chore"] = typeof(Chore),
+        ["threads"] = typeof(ModelThread),
+        ["contents"] = typeof(Entry),
+        ["cellset"] = typeof(Cellset),
+        ["metrics"] = typeof(Metric),
+        ["chore-execute-result"] = typeof(ChoreExecuteResult),
+    };
+
+    public static IEnumerable<object[]> Payloads()
+    {
+        var versions = Directory.GetDirectories(Repo.Payloads).Select(Path.GetFileName).OrderBy(v => v, StringComparer.Ordinal).ToList();
+        Assert.Contains("11.8.35", versions);
+        Assert.Contains("12.6.0", versions);
+        foreach (var version in versions)
         {
-            ("server", typeof(Server)),
-            ("configuration", typeof(Configuration)),
-            ("active-session", typeof(Model.Session)),
-            ("users", typeof(User)),
-            ("groups", typeof(Group)),
-            ("dimension", typeof(Dimension)),
-            ("members", typeof(Member)),
-            ("cube", typeof(Cube)),
-            ("views", typeof(View)),
-            ("process", typeof(Process)),
-            ("chore", typeof(Chore)),
-            ("threads", typeof(ModelThread)),
-            ("cellset", typeof(Cellset)),
-        }.Select(p => new object[] { p.Item1, p.Item2 });
+            var files = Directory.GetFiles(Path.Combine(Repo.Payloads, version!), "*.json").OrderBy(f => f, StringComparer.Ordinal).ToList();
+            Assert.NotEmpty(files);
+            foreach (var file in files)
+            {
+                var payload = Path.GetFileNameWithoutExtension(file);
+                Assert.True(Types.TryGetValue(payload, out var type), $"unmapped payload {version}/{payload}");
+                yield return [version!, payload, type!];
+            }
+        }
+    }
 
     [Theory]
     [MemberData(nameof(Payloads))]
-    public void DecodesAndEncodesBackToTheSameJson(string payload, Type type)
+    public void DecodesAndEncodesBackToTheSameJson(string version, string payload, Type type)
     {
-        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Payloads, payload + ".json")));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Payloads, version, payload + ".json")));
         var items = doc.RootElement.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().ToList() : [doc.RootElement];
         Assert.NotEmpty(items);
         var differences = new List<string>();
@@ -58,9 +79,13 @@ public class PayloadTests
     [Fact]
     public void ChoosesASubtypeByOdataType()
     {
-        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Payloads, "views.json")));
-        var views = doc.RootElement.GetProperty("value").EnumerateArray().Select(Tm1Json.Read<View>).ToList();
-        Assert.All(views, v => Assert.True(v is NativeView or MDXView));
+        foreach (var version in new[] { "11.8.35", "12.6.0" })
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Payloads, version, "views.json")));
+            var views = doc.RootElement.GetProperty("value").EnumerateArray().Select(Tm1Json.Read<View>).ToList();
+            Assert.NotEmpty(views);
+            Assert.All(views, v => Assert.True(v is NativeView or MDXView));
+        }
         Assert.IsType<MDXView>(Tm1Json.Read<View>(JsonDocument.Parse("""{"@odata.type": "#tm1.MDXView", "Name": "a"}""").RootElement));
         var unknown = Tm1Json.Read<View>(JsonDocument.Parse("""{"@odata.type": "#tm1.FutureView", "Name": "a"}""").RootElement);
         Assert.Equal(typeof(View), unknown!.GetType());
