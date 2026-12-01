@@ -339,6 +339,76 @@ public class Tm1SessionTest
     }
 
     [Fact]
+    public async Task RejectsNotModifiedAsAProtocolError()
+    {
+        _tm1.On("GET Server?$select=Name", _ => ScriptedTm1.Status(304));
+        var error = await Assert.ThrowsAsync<Tm1ProtocolException>(() => _tm1.Session().ExecuteAsync(Server));
+        Assert.False(error.IsRetryable());
+        Assert.True(error.MayHaveApplied());
+    }
+
+    [Fact]
+    public async Task ReadsAnEmptySingleResponseAsEmpty()
+    {
+        var cube = Tm1Request.Get<Model.Cube>(ODataPath.Of("Cubes").Key("Sales"));
+        _tm1.On("GET Server?$select=Name", _ => ScriptedTm1.Status(204));
+        _tm1.On("GET Cubes('Sales')", _ => ScriptedTm1.Status(204));
+        Assert.Equal(JsonValueKind.Undefined, (await _tm1.Session().ExecuteAsync(Server)).ValueKind);
+        Assert.Null(await _tm1.Session().ExecuteAsync(cube));
+
+        _tm1.On("GET Server?$select=Name", _ => ScriptedTm1.Status(200));
+        _tm1.On("GET Cubes('Sales')", _ => ScriptedTm1.Status(200));
+        Assert.Equal(JsonValueKind.Undefined, (await _tm1.Session().ExecuteAsync(Server)).ValueKind);
+        Assert.Null(await _tm1.Session().ExecuteAsync(cube));
+    }
+
+    [Fact]
+    public async Task MapsTlsHandshakeAndConnectTimeoutFailuresToConnectPhase()
+    {
+        var post = Tm1Request.Post<JsonElement>(ODataPath.Of("Cubes"), new Dictionary<string, object> { ["Name"] = "Sales" });
+        var tls = new ScriptedTm1().Fail(
+            "POST Cubes",
+            new HttpRequestException(
+                HttpRequestError.SecureConnectionError,
+                "certificate expired",
+                new System.Security.Authentication.AuthenticationException("certificate expired")
+            )
+        );
+        var tlsErr = await Assert.ThrowsAsync<Tm1TransportException>(() => tls.Session().ExecuteAsync(post));
+        Assert.Equal(Tm1TransportException.Phase.Connect, tlsErr.TransportPhase);
+        Assert.True(tlsErr.IsRetryable());
+        Assert.False(tlsErr.MayHaveApplied());
+
+        var timeout = new ScriptedTm1().Fail(
+            "POST Cubes",
+            new TaskCanceledException("connection timed out", new IOException("inner", new TimeoutException("ConnectTimeout")))
+        );
+        var timeoutErr = await Assert.ThrowsAsync<Tm1TransportException>(() => timeout.Session().ExecuteAsync(post));
+        Assert.Equal(Tm1TransportException.Phase.Connect, timeoutErr.TransportPhase);
+        Assert.True(timeoutErr.IsRetryable());
+        Assert.False(timeoutErr.MayHaveApplied());
+    }
+
+    [Fact]
+    public async Task ReportsMalformedJsonOnSingleAndLoginAsProtocolErrors()
+    {
+        _tm1.On("GET Server?$select=Name", _ => ScriptedTm1.Json(200, "{not json"));
+        var single = await Assert.ThrowsAsync<Tm1ProtocolException>(() => _tm1.Session().ExecuteAsync(Server));
+        Assert.False(single.IsRetryable());
+        Assert.True(single.MayHaveApplied());
+
+        var badLogin = new ScriptedTm1().On(ScriptedTm1.Login, _ => ScriptedTm1.Json(200, "{not json", "TM1SessionId=s1; Path=/api/; HttpOnly"));
+        var loginErr = await Assert.ThrowsAsync<Tm1ProtocolException>(() => badLogin.Session().ConnectAsync());
+        Assert.False(loginErr.IsRetryable());
+        Assert.True(loginErr.MayHaveApplied());
+
+        var emptyLogin = new ScriptedTm1().On(ScriptedTm1.Login, _ => ScriptedTm1.Status(200, "TM1SessionId=s1; Path=/api/; HttpOnly"));
+        var emptyErr = await Assert.ThrowsAsync<Tm1ProtocolException>(() => emptyLogin.Session().ConnectAsync());
+        Assert.False(emptyErr.IsRetryable());
+        Assert.True(emptyErr.MayHaveApplied());
+    }
+
+    [Fact]
     public async Task SendsNothingOnCloseIfItNeverLoggedIn()
     {
         var session = _tm1.Session();
@@ -1339,6 +1409,100 @@ public class Tm1SessionBatchTest
             }
         }
     }
+
+    [Fact]
+    public async Task FailsEveryCallOnOuterServerErrorOrTransportFailure()
+    {
+        var serverErr = new ScriptedTm1().On(BatchKey, _ => ScriptedTm1.Json(503, "{\"error\":{\"code\":\"1\",\"message\":\"busy\"}}"));
+        var batch = serverErr.Session().Batch();
+        var first = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("a")));
+        var second = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("b")));
+        await batch.RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<Tm1ServerException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAsync<Tm1ServerException>(() => second.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        var broken = new ScriptedTm1().Fail(BatchKey, new IOException("connection reset"));
+        var transportBatch = broken.Session().Batch();
+        var t1 = transportBatch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("a")));
+        var t2 = transportBatch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("b")));
+        await transportBatch.RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<Tm1TransportException>(() => t1.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAsync<Tm1TransportException>(() => t2.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task DeliversEarlierChunksWhenALaterChunkFails()
+    {
+        var tm1 = new ScriptedTm1().OnEach(
+            BatchKey,
+            _ => ScriptedTm1.Json(200, "{\"responses\":[{\"id\":\"1\",\"status\":204},{\"id\":\"2\",\"status\":204}]}"),
+            _ => ScriptedTm1.Json(503, "{\"error\":{\"code\":\"1\",\"message\":\"busy\"}}")
+        );
+        var batch = tm1.Session().Batch();
+        var calls = Enumerable.Range(0, 4).Select(i => batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("c" + i)))).ToList();
+        await batch.RunAsync(2).WaitAsync(TimeSpan.FromSeconds(5));
+        await calls[0].WaitAsync(TimeSpan.FromSeconds(5));
+        await calls[1].WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<Tm1ServerException>(() => calls[2].WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAsync<Tm1ServerException>(() => calls[3].WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task FailsAnEntryWhoseIdIsMissingFromTheBatchResponse()
+    {
+        var tm1 = new ScriptedTm1().On(BatchKey, _ => ScriptedTm1.Json(200, "{\"responses\":[{\"id\":\"1\",\"status\":204}]}"));
+        var batch = tm1.Session().Batch();
+        var first = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("a")));
+        var missing = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("b")));
+        await batch.RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<Tm1ProtocolException>(() => missing.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task RefusesRawByteRequestsInABatch()
+    {
+        var tm1 = new ScriptedTm1().On(BatchKey, _ => ScriptedTm1.Json(200, "{\"responses\":[{\"id\":\"1\",\"status\":204}]}"));
+        var batch = tm1.Session().Batch();
+        var deleted = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("Old")));
+        await Assert.ThrowsAsync<ArgumentException>(() => batch.Session.ExecuteAsync(Tm1Request.Bytes(ODataPath.Of("Contents").Key("Blobs").Nav("Content"))));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            batch.Session.ExecuteAsync(Tm1Request.Put(ODataPath.Of("Contents").Key("Blobs").Nav("Content"), Encoding.UTF8.GetBytes("abc")))
+        );
+        Assert.Equal(1, batch.Size());
+        await batch.RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await deleted.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task CancelsUnsettledEntriesWhenTheBatchRunIsCancelled()
+    {
+        var chunk2Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chunk2 = new ScriptedTm1.Pending();
+        var seen = 0;
+        var tm1 = new ScriptedTm1().On(BatchKey, _ =>
+        {
+            if (Interlocked.Increment(ref seen) == 1)
+            {
+                return Task.FromResult(ScriptedTm1.Json(200, "{\"responses\":[{\"id\":\"1\",\"status\":204}]}"));
+            }
+            chunk2Started.TrySetResult();
+            return chunk2.Task;
+        });
+        var batch = tm1.Session().Batch();
+        var first = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("c1")));
+        var second = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("c2")));
+        var third = batch.Session.ExecuteAsync(Tm1Request.Delete(ODataPath.Of("Cubes").Key("c3")));
+        using var cts = new CancellationTokenSource();
+        var running = batch.RunAsync(1, cts.Token);
+        await chunk2Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running.WaitAsync(TimeSpan.FromSeconds(5)));
+        await first.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => third.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(2, seen);
+    }
 }
 
 /// <summary>The Java client's <c>Tm1SessionAsyncTest</c>: <c>Prefer: respond-async</c>, polling
@@ -2127,6 +2291,125 @@ public class Tm1TimeoutsTest
         Assert.Equal(Tm1TransportException.Phase.Response, e.TransportPhase);
     }
 
+    [Fact]
+    public async Task AppliesPerRequestTimeoutOverride()
+    {
+        static async Task Stalled(NetworkStream _, CancellationToken ct) => await Task.Delay(Timeout.Infinite, ct);
+
+        static async Task Delayed(NetworkStream body, CancellationToken ct)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(600), ct);
+            await SlowTm1.WriteAsync(body, "{\"Name\":\"tm1\"}", ct);
+        }
+
+        await using (var longDefault = new SlowTm1(Tm1Timeouts.Builder().Request(TimeSpan.FromSeconds(10)).Build(), Stalled))
+        {
+            var started = Stopwatch.StartNew();
+            var e = await Assert.ThrowsAsync<Tm1TransportException>(() =>
+                longDefault.Session.ExecuteAsync(Server.WithTimeout(TimeSpan.FromMilliseconds(250))).WaitAsync(TimeSpan.FromSeconds(10))
+            );
+            Assert.Equal(Tm1TransportException.Phase.Response, e.TransportPhase);
+            Assert.True(started.Elapsed < TimeSpan.FromSeconds(4));
+            await longDefault.Session.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+
+        await using (var shortDefault = new SlowTm1(Tm1Timeouts.Builder().Request(TimeSpan.FromMilliseconds(250)).Build(), Delayed))
+        {
+            var server = await shortDefault.Session.ExecuteAsync(Server.WithTimeout(TimeSpan.FromSeconds(5))).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("tm1", server.GetProperty("Name").GetString());
+            await shortDefault.Session.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task EnforcesTheCloseTimeoutWhenCloseStalls()
+    {
+        await using var tm1 = new SlowTm1(
+            Tm1Timeouts.Builder().Request(TimeSpan.FromSeconds(10)).Close(TimeSpan.FromMilliseconds(300)).Build(),
+            (_, _) => Task.CompletedTask,
+            stallClose: true
+        );
+        await tm1.Session.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var started = Stopwatch.StartNew();
+        var e = await Assert.ThrowsAsync<Tm1TransportException>(() => tm1.Session.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(Tm1TransportException.Phase.Response, e.TransportPhase);
+        Assert.True(e.IsRetryable());
+        Assert.True(started.Elapsed < TimeSpan.FromSeconds(4));
+    }
+
+    [Fact]
+    public async Task ReportsMidResponseEofAsATransportFailure()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var done = new CancellationTokenSource();
+        var serving = Task.Run(async () =>
+        {
+            var served = 0;
+            while (served < 2)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync(done.Token);
+                }
+                catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException)
+                {
+                    break;
+                }
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var headBuf = new StringBuilder();
+                    var one = new byte[1];
+                    while (!headBuf.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, done.Token) == 1)
+                    {
+                        headBuf.Append((char)one[0]);
+                    }
+                    if (headBuf.Length == 0)
+                    {
+                        continue;
+                    }
+                    served++;
+                    var head = headBuf.ToString();
+                    if (head.Contains("/ActiveSession", StringComparison.Ordinal))
+                    {
+                        await SlowTm1.WriteAsync(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: TM1SessionId=s1; Path=/api/; HttpOnly\r\n"
+                                + "Content-Length: 8\r\nConnection: close\r\n\r\n{\"ID\":1}",
+                            done.Token
+                        );
+                    }
+                    else
+                    {
+                        await SlowTm1.WriteAsync(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"Name\":\"t",
+                            done.Token
+                        );
+                    }
+                }
+            }
+        });
+        try
+        {
+            var session = Tm1Session
+                .Builder()
+                .BaseUrl($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/api/v1/")
+                .BasicAuth("admin", "apple")
+                .Build();
+            var e = await Assert.ThrowsAsync<Tm1TransportException>(() => session.ExecuteAsync(Server).WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(Tm1TransportException.Phase.Response, e.TransportPhase);
+        }
+        finally
+        {
+            await done.CancelAsync();
+            listener.Stop();
+            await serving;
+        }
+    }
+
     /// <summary>A TM1 on a real socket: it logs in, and answers anything else with a 200 whose body a
     /// test writes, piece by piece, ended by closing the connection. The session has a short request
     /// timeout.</summary>
@@ -2135,18 +2418,23 @@ public class Tm1TimeoutsTest
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _done = new();
         private readonly Func<NetworkStream, CancellationToken, Task> _body;
+        private readonly bool _stallClose;
         private readonly Task _accepting;
 
         public SlowTm1(TimeSpan request, Func<NetworkStream, CancellationToken, Task> body)
+            : this(Tm1Timeouts.Builder().Request(request).Build(), body) { }
+
+        public SlowTm1(Tm1Timeouts timeouts, Func<NetworkStream, CancellationToken, Task> body, bool stallClose = false)
         {
             _body = body;
+            _stallClose = stallClose;
             _listener.Start();
             _accepting = AcceptAsync();
             Session = Tm1Session
                 .Builder()
                 .BaseUrl($"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/api/v1/")
                 .BasicAuth("admin", "apple")
-                .Timeouts(Tm1Timeouts.Builder().Request(request).Build())
+                .Timeouts(timeouts)
                 .Build();
         }
 
@@ -2181,6 +2469,18 @@ public class Tm1TimeoutsTest
                 try
                 {
                     var head = await ReadHeadAsync(stream);
+                    if (head.Contains("tm1.Close", StringComparison.Ordinal))
+                    {
+                        if (_stallClose)
+                        {
+                            await Task.Delay(Timeout.Infinite, _done.Token);
+                        }
+                        else
+                        {
+                            await WriteAsync(stream, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n", _done.Token);
+                        }
+                        return;
+                    }
                     if (head.Contains("ActiveSession?", StringComparison.Ordinal))
                     {
                         await WriteAsync(

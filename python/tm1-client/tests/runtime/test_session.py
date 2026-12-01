@@ -15,6 +15,8 @@ import json
 import logging
 import random
 import re
+import socket
+import ssl
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -47,7 +49,7 @@ from skipcheck_tm1 import (
     Tm1Version,
     auth,
 )
-from skipcheck_tm1._generated.model import CheckFeedersSelection
+from skipcheck_tm1._generated.model import CheckFeedersSelection, Cube
 from skipcheck_tm1._generated.operations import Tm1Operations
 from skipcheck_tm1._generated.support import Tm1SupportFacts
 from skipcheck_tm1._protocol import Call, async_result, has_wait_applied
@@ -341,6 +343,58 @@ def test_maps_connect_failures_and_other_transport_failures(rt: Runtime) -> None
     reset = rt.raises(Tm1TransportError, lambda: session.execute(run))
     assert reset.phase is Tm1TransportError.Phase.RESPONSE and reset.may_have_applied()
     assert not reset.is_retryable(), "a POST that may have run"
+
+
+def test_rejects_not_modified_as_a_protocol_error(rt: Runtime) -> None:
+    rt.fake.respond = lambda r: httpx2.Response(304)
+    err = rt.raises(Tm1ProtocolError, lambda: rt.session().execute(SERVER))
+    assert not err.is_retryable() and err.may_have_applied()
+
+
+def test_reads_an_empty_single_response_as_empty(rt: Runtime) -> None:
+    rt.fake.respond = lambda r: httpx2.Response(204)
+    assert rt.run(rt.session().execute(SERVER)) is None
+    cube = Tm1Request.get(ODataPath.of("Cubes").key("Sales"), ODataQuery.none(), Cube)
+    assert rt.run(rt.session().execute(cube)) is None
+    rt.fake.respond = lambda r: httpx2.Response(200)
+    assert rt.run(rt.session().execute(SERVER)) is None
+    assert rt.run(rt.session().execute(cube)) is None
+
+
+def test_maps_tls_handshake_and_connect_timeout_failures_to_connect_phase(rt: Runtime) -> None:
+    post = Tm1Request.post(ODataPath.of("Cubes"), {"Name": "Sales"}, dict)
+
+    def tls_fail(request: httpx2.Request) -> None:
+        raise httpx2.ConnectError("certificate expired", request=request) from ssl.SSLCertVerificationError(1, "certificate expired")
+
+    rt.fake.respond = tls_fail
+    tls = rt.raises(Tm1TransportError, lambda: rt.session().execute(post))
+    assert tls.phase is Tm1TransportError.Phase.CONNECT and tls.is_retryable() and not tls.may_have_applied()
+
+    def timeout_fail(request: httpx2.Request) -> None:
+        raise httpx2.ConnectTimeout("connection timed out", request=request)
+
+    rt.fake.respond = timeout_fail
+    timeout = rt.raises(Tm1TransportError, lambda: rt.session().execute(post))
+    assert timeout.phase is Tm1TransportError.Phase.CONNECT and timeout.is_retryable() and not timeout.may_have_applied()
+
+
+def test_reports_malformed_json_on_single_and_login_as_protocol_errors(rt: Runtime) -> None:
+    rt.fake.respond = lambda r: httpx2.Response(200, content=b"{not json", headers={"Content-Type": "application/json"})
+    single = rt.raises(Tm1ProtocolError, lambda: rt.session().execute(SERVER))
+    assert not single.is_retryable() and single.may_have_applied()
+
+    rt.fake.on_login = lambda r: httpx2.Response(
+        200,
+        content=b"{not json",
+        headers={"Content-Type": "application/json", "Set-Cookie": "TM1SessionId=s1; Path=/api/; HttpOnly"},
+    )
+    bad_login = rt.raises(Tm1ProtocolError, lambda: rt.session().connect())
+    assert not bad_login.is_retryable() and bad_login.may_have_applied()
+
+    rt.fake.on_login = lambda r: httpx2.Response(200, headers={"Set-Cookie": "TM1SessionId=s1; Path=/api/; HttpOnly"})
+    empty_login = rt.raises(Tm1ProtocolError, lambda: rt.session().connect())
+    assert not empty_login.is_retryable() and empty_login.may_have_applied()
 
 
 def test_sends_nothing_on_close_if_it_never_logged_in(rt: Runtime) -> None:
@@ -1002,6 +1056,150 @@ def test_splits_a_big_queue(rt: Runtime) -> None:
     rt.run(batch.run(2))
     assert len(rt.fake.requests) == 3
     rt.raises(ValueError, lambda: rt.session().batch().run(0))
+
+
+def test_fails_every_call_on_outer_server_error_or_transport_failure(rt: Runtime) -> None:
+    rt.fake.respond = lambda r: json_response(503, {"error": {"code": "1", "message": "busy"}})
+    batch = rt.session().batch()
+    first = rt.run(batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("a"))))
+    second = rt.run(batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("b"))))
+    rt.run(batch.run())
+    for deferred in (first, second):
+        with pytest.raises(Tm1ServerError):
+            deferred.result()
+
+    def broken(request: httpx2.Request) -> None:
+        raise httpx2.ReadError("connection reset", request=request)
+
+    rt.fake.respond = broken
+    transport_batch = rt.session().batch()
+    t1 = rt.run(transport_batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("a"))))
+    t2 = rt.run(transport_batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("b"))))
+    rt.run(transport_batch.run())
+    for deferred in (t1, t2):
+        with pytest.raises(Tm1TransportError):
+            deferred.result()
+
+
+def test_delivers_earlier_chunks_when_a_later_chunk_fails(rt: Runtime) -> None:
+    rt.fake.respond = each(
+        {"responses": [{"id": "1", "status": 204}, {"id": "2", "status": 204}]},
+        json_response(503, {"error": {"code": "1", "message": "busy"}}),
+    )
+    batch = rt.session().batch()
+    calls = [rt.run(batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key(f"c{i}")))) for i in range(4)]
+    rt.run(batch.run(2))
+    assert calls[0].result() is None
+    assert calls[1].result() is None
+    for deferred in calls[2:]:
+        with pytest.raises(Tm1ServerError):
+            deferred.result()
+
+
+def test_fails_an_entry_whose_id_is_missing_from_the_batch_response(rt: Runtime) -> None:
+    rt.fake.respond = lambda r: {"responses": [{"id": "1", "status": 204}]}
+    batch = rt.session().batch()
+    first = rt.run(batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("a"))))
+    missing = rt.run(batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("b"))))
+    rt.run(batch.run())
+    assert first.result() is None
+    with pytest.raises(Tm1ProtocolError):
+        missing.result()
+
+
+def test_refuses_raw_byte_requests_in_a_batch(rt: Runtime) -> None:
+    rt.fake.respond = lambda r: {"responses": [{"id": "1", "status": 204}]}
+    batch = rt.session().batch()
+    deleted = rt.run(batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("Old"))))
+    rt.raises(ValueError, lambda: batch.session.execute(Tm1Request.bytes(ODataPath.of("Contents").key("Blobs").nav("Content"))))
+    rt.raises(ValueError, lambda: batch.session.execute(Tm1Request.put(ODataPath.of("Contents").key("Blobs").nav("Content"), b"abc")))
+    assert batch.size() == 1
+    rt.run(batch.run())
+    assert deleted.result() is None
+
+
+def test_cancels_unsettled_entries_when_the_batch_run_is_cancelled(rt: Runtime) -> None:
+    if rt.flavor == "sync":
+        pytest.skip("sync batch.run() has no cancellation token")
+    chunk2_started = asyncio.Event()
+    never = asyncio.Event()
+    calls_seen = 0
+
+    def respond(request: httpx2.Request) -> Any:
+        nonlocal calls_seen
+        calls_seen += 1
+        if calls_seen == 1:
+            return json_response(200, {"responses": [{"id": "1", "status": 204}]})
+
+        async def hang() -> httpx2.Response:
+            chunk2_started.set()
+            await never.wait()
+            return json_response(200, {"responses": []})
+
+        return hang()
+
+    rt.fake.respond = respond
+
+    async def run() -> None:
+        batch = rt.session().batch()
+        first = await batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("c1")))
+        second = await batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("c2")))
+        third = await batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("c3")))
+        task = asyncio.create_task(batch.run(1))
+        await asyncio.wait_for(chunk2_started.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert first.result() is None
+        with pytest.raises(asyncio.CancelledError):
+            second.result()
+        with pytest.raises(asyncio.CancelledError):
+            third.result()
+        assert calls_seen == 2
+
+    rt.run(run())
+
+    # Cancelling while following a paged entry's nextLink also fails sibling paged entries
+    # in the same chunk instead of leaking an internal Page object.
+    next_started = asyncio.Event()
+    never2 = asyncio.Event()
+
+    def paged_respond(request: httpx2.Request) -> Any:
+        if target(request) == "POST $batch":
+            return json_response(
+                200,
+                {
+                    "responses": [
+                        {"id": "1", "status": 200, "body": {"value": [{"Name": "a"}], "@odata.nextLink": "Cubes?$skiptoken=2"}},
+                        {"id": "2", "status": 200, "body": {"value": [{"Name": "x"}], "@odata.nextLink": "Dimensions?$skiptoken=2"}},
+                    ]
+                },
+            )
+
+        async def hang_next() -> httpx2.Response:
+            next_started.set()
+            await never2.wait()
+            return json_response(200, {"value": []})
+
+        return hang_next()
+
+    rt.fake.respond = paged_respond
+
+    async def run_paged() -> None:
+        batch = rt.session().batch()
+        cubes = await batch.session.collect(CUBES)
+        dims = await batch.session.collect(Tm1Request.list(ODataPath.of("Dimensions"), ODataQuery.none(), dict))
+        task = asyncio.create_task(batch.run())
+        await asyncio.wait_for(next_started.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        with pytest.raises(asyncio.CancelledError):
+            cubes.result()
+        with pytest.raises(asyncio.CancelledError):
+            dims.result()
+
+    rt.run(run_paged())
 
 
 # Tm1SessionCapabilitiesTest
@@ -1970,7 +2168,11 @@ PAUSE = 0.1
 
 
 @contextlib.contextmanager
-def slow_tm1(rt: Runtime, body: Callable[[Callable[[str], None], threading.Event], None]) -> Iterator[Any]:
+def slow_tm1(
+    rt: Runtime,
+    body: Callable[[Callable[[str], None], threading.Event], None],
+    timeouts: Tm1Timeouts | None = None,
+) -> Iterator[Any]:
     """A session with a short request timeout, against a real server that logs in and answers
     anything else with a 200 whose body ``body`` writes, ended by closing the connection. The event
     is set when the test is over."""
@@ -1997,6 +2199,14 @@ def slow_tm1(rt: Runtime, body: Callable[[Callable[[str], None], threading.Event
             with contextlib.suppress(OSError):  # the client gave up
                 body(write, done)
 
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass
 
@@ -2005,7 +2215,8 @@ def slow_tm1(rt: Runtime, body: Callable[[Callable[[str], None], threading.Event
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         root = f"http://127.0.0.1:{server.server_address[1]}/api/v1/"
-        yield rt.Session.builder().base_url(root).basic_auth("admin", "apple").timeouts(Tm1Timeouts.builder().request(IDLE).build()).build()
+        effective = timeouts or Tm1Timeouts.builder().request(IDLE).build()
+        yield rt.Session.builder().base_url(root).basic_auth("admin", "apple").timeouts(effective).build()
     finally:
         done.set()
         server.shutdown()
@@ -2048,6 +2259,119 @@ def test_fails_a_body_that_stalls_for_longer_than_the_request_timeout(rt: Runtim
     with slow_tm1(rt, body) as session:
         e = outcome(rt, lambda: session.execute(SERVER), 20)
         assert isinstance(e, Tm1TransportError) and e.phase is Tm1TransportError.Phase.RESPONSE
+
+
+def test_applies_per_request_timeout_override(rt: Runtime) -> None:
+    def stalled(write: Callable[[str], None], done: threading.Event) -> None:
+        done.wait()
+
+    def delayed(write: Callable[[str], None], done: threading.Event) -> None:
+        done.wait(0.6)
+        write('{"Name":"tm1"}')
+
+    with slow_tm1(rt, stalled, Tm1Timeouts.builder().request(10).build()) as long_default:
+        try:
+            started = time.monotonic()
+            e = outcome(rt, lambda: long_default.execute(SERVER.with_timeout(0.25)), 10)
+            assert isinstance(e, Tm1TransportError) and e.phase is Tm1TransportError.Phase.RESPONSE
+            assert time.monotonic() - started < 4
+        finally:
+            rt.run(long_default.close())
+
+    with slow_tm1(rt, delayed, Tm1Timeouts.builder().request(0.25).build()) as short_default:
+        try:
+            assert rt.run(short_default.execute(SERVER.with_timeout(5))) == {"Name": "tm1"}
+        finally:
+            rt.run(short_default.close())
+
+
+def test_enforces_the_close_timeout_when_close_stalls(rt: Runtime) -> None:
+    done = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            body = b'{"ID":1}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Set-Cookie", "TM1SessionId=s1; Path=/api/; HttpOnly")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            done.wait()
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        root = f"http://127.0.0.1:{srv.server_address[1]}/api/v1/"
+        session = rt.Session.builder().base_url(root).basic_auth("admin", "apple").timeouts(Tm1Timeouts.builder().request(10).close(0.3).build()).build()
+        rt.run(session.connect())
+        started = time.monotonic()
+        err = rt.raises(Tm1TransportError, lambda: session.close())
+        assert err.phase is Tm1TransportError.Phase.RESPONSE and err.is_retryable()
+        assert time.monotonic() - started < 4
+    finally:
+        done.set()
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_reports_mid_response_eof_as_a_transport_failure(rt: Runtime) -> None:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(5)
+    listener.settimeout(0.2)
+    port = listener.getsockname()[1]
+    stop = threading.Event()
+
+    def serve() -> None:
+        served = 0
+        while served < 2 and not stop.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            with conn:
+                head_bytes = bytearray()
+                while b"\r\n\r\n" not in head_bytes:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    head_bytes.extend(chunk)
+                if not head_bytes:
+                    continue
+                served += 1
+                head = head_bytes.decode("latin-1")
+                if "/ActiveSession" in head:
+                    body = b'{"ID":1}'
+                    conn.sendall(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                        b"Set-Cookie: TM1SessionId=s1; Path=/api/; HttpOnly\r\n"
+                        b"Connection: close\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+                    )
+                else:
+                    conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"Name":"t')
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        session = rt.Session.builder().base_url(f"http://127.0.0.1:{port}/api/v1/").basic_auth("admin", "apple").build()
+        err = rt.raises(Tm1TransportError, lambda: session.execute(SERVER))
+        assert err.phase is Tm1TransportError.Phase.RESPONSE
+    finally:
+        stop.set()
+        listener.close()
+        thread.join(timeout=5)
 
 
 # Tm1Dialect, through a session

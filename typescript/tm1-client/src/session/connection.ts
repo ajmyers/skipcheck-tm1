@@ -728,6 +728,12 @@ const CONNECT_CODES = new Set([
   "ERR_TLS_CERT_ALTNAME_INVALID",
 ]);
 
+/** TLS/SSL error codes that occur during handshake or certificate validation (before any HTTP
+ * request bytes are sent), as opposed to post-handshake record/EOF errors like
+ * `ERR_SSL_UNEXPECTED_EOF_WHILE_READING` where TM1 may already have received the request. */
+const TLS_HANDSHAKE_CODE =
+  /^(?:ERR_TLS_(?:CERT_|HANDSHAKE_)|ERR_SSL_(?:WRONG_VERSION_NUMBER|HANDSHAKE_FAILURE|SSLV3_ALERT_|TLSV1_ALERT_|UNSUPPORTED_PROTOCOL|NO_PROTOCOLS_AVAILABLE|CIPHER_OR_HASH_UNAVAILABLE|CERTIFICATE_VERIFY_FAILED)|[A-Z_]*CERT[A-Z_]*$)/;
+
 /** Whether `failure` is one below HTTP, as Java's `Transport.isTransport`: what `fetch` throws for a
  * network failure (a `TypeError`, "fetch failed" in Node, "Failed to fetch" and the like in
  * browsers), a system or TLS error with its code (`ECONNRESET`, `UND_ERR_SOCKET`,
@@ -737,7 +743,8 @@ function isTransport(failure: unknown): boolean {
   if (failure instanceof Tm1TransportException) return true;
   if (typeof failure !== "object" || failure === null) return false;
   const code = (failure as { code?: unknown }).code;
-  if (typeof code === "string" && /^(E[A-Z0-9_]+|UND_ERR_[A-Z_]+|ERR_TLS_[A-Z_]+|ERR_SSL_[A-Z_]+|[A-Z_]*CERT[A-Z_]*)$/.test(code)) return true;
+  if (typeof code === "string" && (CONNECT_CODES.has(code) || /^(E[A-Z0-9_]+|UND_ERR_[A-Z_]+|ERR_TLS_[A-Z_]+|ERR_SSL_[A-Z_]+|[A-Z_]*CERT[A-Z_]*)$/.test(code)))
+    return true;
   const name = (failure as { name?: unknown }).name;
   if (name === "NetworkError" || name === "TimeoutError") return true;
   if (failure instanceof TypeError) {
@@ -754,7 +761,7 @@ export function transport(failure: unknown, method: string, url: string, idempot
   let connect = false;
   for (let t: unknown = failure, depth = 0; t && !connect && depth < 32; t = (t as { cause?: unknown }).cause, depth++) {
     const code = (t as { code?: unknown }).code;
-    connect = typeof code === "string" && CONNECT_CODES.has(code);
+    connect = typeof code === "string" && (CONNECT_CODES.has(code) || TLS_HANDSHAKE_CODE.test(code));
   }
   return new Tm1TransportException(connect ? "Connect" : "Response", idempotent, method, url, failure);
 }

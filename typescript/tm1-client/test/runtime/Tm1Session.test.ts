@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
@@ -34,7 +34,7 @@ import {
   type Tm1Exception,
   type Tm1HttpResponse,
 } from "../../src/index.js";
-import { CheckFeedersSelection, Tm1Operations, Tm1SupportFacts } from "../../src/generated/index.js";
+import { CheckFeedersSelection, Cube, Tm1Operations, Tm1SupportFacts } from "../../src/generated/index.js";
 import { CubeService } from "../../src/services/cube/CubeService.js";
 import { asyncResult } from "../../src/session/connection.js";
 import { Repo } from "../support/repo.js";
@@ -311,6 +311,90 @@ describe("Tm1Session", () => {
     expect(e).toBeInstanceOf(Tm1TransportException);
     expect((e as Tm1TransportException).phase).toBe("Response");
     expect((e as Tm1TransportException).isRetryable(), "a GET").toBe(true);
+  });
+
+  it("rejects not modified as a protocol error", async () => {
+    const tm1 = scripted().on("GET Server?$select=Name", () => ScriptedTm1.status(304));
+    const e = await failure(tm1.session().execute(SERVER));
+    expect(e).toBeInstanceOf(Tm1ProtocolException);
+    const p = e as Tm1ProtocolException;
+    expect(p.isRetryable()).toBe(false);
+    expect(p.mayHaveApplied()).toBe(true);
+  });
+
+  it("reads an empty single response as empty", async () => {
+    const cube = Tm1Request.get(ODataPath.of("Cubes").key("Sales"), ODataQuery.none(), Cube);
+    const tm1 = scripted()
+      .onEach(
+        "GET Server?$select=Name",
+        () => ScriptedTm1.status(204),
+        () => ScriptedTm1.status(200),
+      )
+      .onEach(
+        "GET Cubes('Sales')",
+        () => ScriptedTm1.status(204),
+        () => ScriptedTm1.status(200),
+      );
+    const session = tm1.session();
+    expect(await session.execute(SERVER)).toBeUndefined();
+    expect(await session.execute(SERVER)).toBeUndefined();
+    expect(await session.execute(cube)).toBeUndefined();
+    expect(await session.execute(cube)).toBeUndefined();
+  });
+
+  it("maps TLS handshake and connect timeout failures to Connect phase", async () => {
+    const post = Tm1Request.post(ODataPath.of("Cubes"), { Name: "Sales" }, Json);
+    for (const code of [
+      "CERT_HAS_EXPIRED",
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "ERR_TLS_CERT_ALTNAME_INVALID",
+      "ERR_SSL_WRONG_VERSION_NUMBER",
+      "UND_ERR_CONNECT_TIMEOUT",
+    ]) {
+      const tm1 = scripted().on("POST Cubes", () => {
+        throw systemError(code, `failed with ${code}`);
+      });
+      const e = await failure(tm1.session().execute(post));
+      expect(e, code).toBeInstanceOf(Tm1TransportException);
+      const t = e as Tm1TransportException;
+      expect(t.phase, code).toBe("Connect");
+      expect(t.isRetryable(), code).toBe(true);
+      expect(t.mayHaveApplied(), code).toBe(false);
+    }
+
+    // Post-handshake TLS EOF / record errors must NOT be classified as Connect
+    // (a non-idempotent POST may already have been received by TM1).
+    for (const code of ["ERR_SSL_UNEXPECTED_EOF_WHILE_READING", "ERR_SSL_BAD_RECORD_MAC"]) {
+      const tm1 = scripted().on("POST Cubes", () => {
+        throw systemError(code, `failed with ${code}`);
+      });
+      const e = await failure(tm1.session().execute(post));
+      expect(e, code).toBeInstanceOf(Tm1TransportException);
+      const t = e as Tm1TransportException;
+      expect(t.phase, code).toBe("Response");
+      expect(t.isRetryable(), code).toBe(false);
+      expect(t.mayHaveApplied(), code).toBe(true);
+    }
+  });
+
+  it("reports malformed JSON on single and login as protocol errors", async () => {
+    const badSingle = scripted().on("GET Server?$select=Name", () => ScriptedTm1.json(200, "{not json"));
+    const singleErr = await failure(badSingle.session().execute(SERVER));
+    expect(singleErr).toBeInstanceOf(Tm1ProtocolException);
+    expect((singleErr as Tm1ProtocolException).isRetryable()).toBe(false);
+    expect((singleErr as Tm1ProtocolException).mayHaveApplied()).toBe(true);
+
+    const badLogin = new ScriptedTm1().on(LOGIN, () => ScriptedTm1.json(200, "{not json", "TM1SessionId=s1; Path=/api/; HttpOnly"));
+    const loginErr = await failure(badLogin.session().connect());
+    expect(loginErr).toBeInstanceOf(Tm1ProtocolException);
+    expect((loginErr as Tm1ProtocolException).isRetryable()).toBe(false);
+    expect((loginErr as Tm1ProtocolException).mayHaveApplied()).toBe(true);
+
+    const emptyLogin = new ScriptedTm1().on(LOGIN, () => ScriptedTm1.status(200, "TM1SessionId=s1; Path=/api/; HttpOnly"));
+    const emptyErr = await failure(emptyLogin.session().connect());
+    expect(emptyErr).toBeInstanceOf(Tm1ProtocolException);
+    expect((emptyErr as Tm1ProtocolException).isRetryable()).toBe(false);
+    expect((emptyErr as Tm1ProtocolException).mayHaveApplied()).toBe(true);
   });
 
   it("sends nothing on close if it never logged in", async () => {
@@ -1221,6 +1305,85 @@ describe("Tm1Session batches", () => {
     const batch = new ScriptedTm1().session().batch();
     await expect(batch.session.execute(Tm1Request.put(ODataPath.of("Contents").key("Blobs"), new Uint8Array([1])))).rejects.toThrow(/Raw bytes/);
   });
+
+  it("fails every call on outer server error or transport failure", async () => {
+    const serverErr = new ScriptedTm1().on(BATCH, () => ScriptedTm1.json(503, '{"error":{"code":"1","message":"busy"}}'));
+    const batch = serverErr.session().batch();
+    const first = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("a")));
+    const second = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("b")));
+    await batch.run();
+    expect(await failure(first)).toBeInstanceOf(Tm1ServerException);
+    expect(await failure(second)).toBeInstanceOf(Tm1ServerException);
+
+    const broken = new ScriptedTm1().on(BATCH, () => {
+      throw systemError("ECONNRESET", "connection reset");
+    });
+    const transportBatch = broken.session().batch();
+    const t1 = transportBatch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("a")));
+    const t2 = transportBatch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("b")));
+    await transportBatch.run();
+    expect(await failure(t1)).toBeInstanceOf(Tm1TransportException);
+    expect(await failure(t2)).toBeInstanceOf(Tm1TransportException);
+  });
+
+  it("delivers earlier chunks when a later chunk fails", async () => {
+    const tm1 = new ScriptedTm1().onEach(
+      BATCH,
+      () => ScriptedTm1.json(200, '{"responses":[{"id":"1","status":204},{"id":"2","status":204}]}'),
+      () => ScriptedTm1.json(503, '{"error":{"code":"1","message":"busy"}}'),
+    );
+    const batch = tm1.session().batch();
+    const calls = Array.from({ length: 4 }, (_, i) => batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key(`c${i}`))));
+    await batch.run(2);
+    expect(await calls[0]).toBeUndefined();
+    expect(await calls[1]).toBeUndefined();
+    expect(await failure(calls[2]!)).toBeInstanceOf(Tm1ServerException);
+    expect(await failure(calls[3]!)).toBeInstanceOf(Tm1ServerException);
+  });
+
+  it("fails an entry whose id is missing from the batch response", async () => {
+    const tm1 = new ScriptedTm1().on(BATCH, () => ScriptedTm1.json(200, '{"responses":[{"id":"1","status":204}]}'));
+    const batch = tm1.session().batch();
+    const first = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("a")));
+    const missing = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("b")));
+    await batch.run();
+    expect(await first).toBeUndefined();
+    expect(await failure(missing)).toBeInstanceOf(Tm1ProtocolException);
+  });
+
+  it("refuses raw byte requests in a batch", async () => {
+    const tm1 = new ScriptedTm1().on(BATCH, () => ScriptedTm1.json(200, '{"responses":[{"id":"1","status":204}]}'));
+    const batch = tm1.session().batch();
+    const deleted = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("Old")));
+    await expect(batch.session.execute(Tm1Request.bytes(ODataPath.of("Contents").key("Blobs").nav("Content")))).rejects.toThrow(/Raw bytes/);
+    await expect(batch.session.execute(Tm1Request.put(ODataPath.of("Contents").key("Blobs").nav("Content"), new Uint8Array([1])))).rejects.toThrow(/Raw bytes/);
+    expect(batch.size()).toBe(1);
+    await batch.run();
+    expect(await deleted).toBeUndefined();
+  });
+
+  it("cancels unsettled entries when the batch run is cancelled", async () => {
+    let seen = 0;
+    const chunk2 = new Pending();
+    const tm1 = new ScriptedTm1().on(BATCH, (req) => {
+      seen++;
+      if (seen === 1) return ScriptedTm1.json(200, '{"responses":[{"id":"1","status":204}]}');
+      return chunk2.reply(req);
+    });
+    const batch = tm1.session().batch();
+    const first = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("c1")));
+    const second = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("c2")));
+    const third = batch.session.execute(Tm1Request.delete(ODataPath.of("Cubes").key("c3")));
+    const cancel = new AbortController();
+    const running = batch.run(1, { signal: cancel.signal });
+    await eventually(() => seen === 2, "for chunk 2 to start");
+    cancel.abort();
+    expect(await failure(running)).toBe(cancel.signal.reason);
+    expect(await first).toBeUndefined();
+    expect(await failure(second)).toBe(cancel.signal.reason);
+    expect(await failure(third)).toBe(cancel.signal.reason);
+    expect(seen).toBe(2);
+  });
 });
 
 /** The Java client's `Tm1SessionAsyncTest`: `Prefer: respond-async`, polling the monitor, and
@@ -2122,10 +2285,15 @@ describe("Tm1Timeouts", () => {
   async function slowTm1(
     body: (write: (text: string) => void, done: AbortSignal) => Promise<void>,
     test: (session: Tm1Session) => Promise<void>,
+    timeouts: Tm1Timeouts = Tm1Timeouts.builder().request(REQUEST).build(),
   ): Promise<void> {
     const done = new AbortController();
     const server = createServer((request, response) => {
       request.resume();
+      if (request.url!.includes("tm1.Close")) {
+        response.writeHead(204).end();
+        return;
+      }
       if (request.url!.includes("ActiveSession?")) {
         response.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": "TM1SessionId=s1; Path=/api/; HttpOnly" }).end('{"ID":1}');
         return;
@@ -2140,7 +2308,7 @@ describe("Tm1Timeouts", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/`;
-      await test(Tm1Session.builder().baseUrl(root).basicAuth("admin", "apple").timeouts(Tm1Timeouts.builder().request(REQUEST).build()).build());
+      await test(Tm1Session.builder().baseUrl(root).basicAuth("admin", "apple").timeouts(timeouts).build());
     } finally {
       done.abort();
       server.closeAllConnections();
@@ -2191,5 +2359,92 @@ describe("Tm1Timeouts", () => {
     const e = (await failure(tm1.session((b) => b.timeouts(Tm1Timeouts.builder().login(20).build())).connect())) as Tm1Exception;
     expect(e).toBeInstanceOf(Tm1TransportException);
     expect(e.url).toBe(ROOT + "ActiveSession?$select=ID");
+  });
+
+  it("applies per-request timeout override", async () => {
+    const stalled = async (_write: (text: string) => void, done: AbortSignal): Promise<void> => {
+      await pause(60_000, done);
+    };
+    const delayed = async (write: (text: string) => void, done: AbortSignal): Promise<void> => {
+      await pause(600, done);
+      write('{"Name":"tm1"}');
+    };
+    await slowTm1(
+      stalled,
+      async (longDefault) => {
+        const started = Date.now();
+        const e = await failure(longDefault.execute(SERVER.withTimeout(250)));
+        expect(e).toBeInstanceOf(Tm1TransportException);
+        expect((e as Tm1TransportException).phase).toBe("Response");
+        expect(Date.now() - started).toBeLessThan(4_000);
+        await longDefault.close();
+      },
+      Tm1Timeouts.builder().request(10_000).build(),
+    );
+    await slowTm1(
+      delayed,
+      async (shortDefault) => {
+        expect(await shortDefault.execute(SERVER.withTimeout(5_000))).toEqual({ Name: "tm1" });
+        await shortDefault.close();
+      },
+      Tm1Timeouts.builder().request(250).build(),
+    );
+  });
+
+  it("enforces the close timeout when close stalls", async () => {
+    const server = createServer((request, response) => {
+      request.resume();
+      if (request.url!.includes("tm1.Close")) {
+        return; // stall forever until server closes
+      }
+      response.writeHead(200, { "Content-Type": "application/json", "Set-Cookie": "TM1SessionId=s1; Path=/api/; HttpOnly" }).end('{"ID":1}');
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/`;
+      const session = Tm1Session.builder().baseUrl(root).basicAuth("admin", "apple").timeouts(Tm1Timeouts.builder().request(10_000).close(300).build()).build();
+      await session.connect();
+      const started = Date.now();
+      const e = await failure(session.close());
+      expect(e).toBeInstanceOf(Tm1TransportException);
+      expect((e as Tm1TransportException).phase).toBe("Response");
+      expect((e as Tm1TransportException).isRetryable()).toBe(true);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("reports mid-response EOF as a transport failure", async () => {
+    const sockets = new Set<Socket>();
+    const server = createTcpServer((socket) => {
+      sockets.add(socket);
+      socket.on("close", () => sockets.delete(socket));
+      let head = "";
+      socket.on("data", (chunk) => {
+        head += chunk.toString("latin1");
+        if (!head.includes("\r\n\r\n")) return;
+        if (head.includes("/ActiveSession")) {
+          const body = '{"ID":1}';
+          socket.end(
+            `HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: TM1SessionId=s1; Path=/api/; HttpOnly\r\nConnection: close\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
+          );
+        } else {
+          socket.end('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"Name":"t');
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/`;
+      const session = Tm1Session.builder().baseUrl(root).basicAuth("admin", "apple").build();
+      const e = await failure(session.execute(SERVER));
+      expect(e).toBeInstanceOf(Tm1TransportException);
+      expect((e as Tm1TransportException).phase).toBe("Response");
+    } finally {
+      for (const s of sockets) s.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

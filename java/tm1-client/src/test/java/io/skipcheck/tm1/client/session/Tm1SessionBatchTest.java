@@ -5,22 +5,34 @@ package io.skipcheck.tm1.client.session;
 import static io.skipcheck.tm1.client.session.FakeTm1.json;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.web.reactive.function.client.ClientRequest;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 
 import io.skipcheck.tm1.client.Tm1Request;
 import io.skipcheck.tm1.client.error.Tm1NotFoundException;
 import io.skipcheck.tm1.client.error.Tm1ProtocolException;
+import io.skipcheck.tm1.client.error.Tm1ServerException;
+import io.skipcheck.tm1.client.error.Tm1TransportException;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 import tools.jackson.databind.JsonNode;
 
@@ -168,6 +180,118 @@ class Tm1SessionBatchTest {
 		}
 		StepVerifier.create(batch.run(2)).verifyComplete();
 		assertThat(tm1.requests(BATCH)).hasSize(3);
+	}
+
+	@Test
+	void failsEveryCallOnOuterServerErrorOrTransportFailure() {
+		FakeTm1 serverError = new FakeTm1().on(BATCH,
+				request -> Mono.just(json(500, "{\"error\":{\"code\":\"278\",\"message\":\"Internal error\"}}")));
+		Tm1SessionBatch failed = serverError.session().batch();
+		Mono<Void> first = failed.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("a")));
+		Mono<Void> second = failed.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("b")));
+		StepVerifier.create(failed.run()).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(first).expectError(Tm1ServerException.class).verify(Duration.ofSeconds(5));
+		StepVerifier.create(second).expectError(Tm1ServerException.class).verify(Duration.ofSeconds(5));
+
+		FakeTm1 broken = new FakeTm1().on(BATCH,
+				request -> Mono.error(new WebClientRequestException(new IOException("connection reset"),
+						HttpMethod.POST, request.url(), HttpHeaders.EMPTY)));
+		Tm1SessionBatch transport = broken.session().batch();
+		Mono<Void> third = transport.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("c")));
+		Mono<Void> fourth = transport.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("d")));
+		StepVerifier.create(transport.run()).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(third).expectError(Tm1TransportException.class).verify(Duration.ofSeconds(5));
+		StepVerifier.create(fourth).expectError(Tm1TransportException.class).verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void deliversEarlierChunksWhenALaterChunkFails() {
+		AtomicInteger calls = new AtomicInteger();
+		FakeTm1 tm1 = new FakeTm1().on(BATCH, request -> {
+			if (calls.incrementAndGet() == 1) {
+				return Mono.just(json(200, """
+						{"responses":[
+						 {"id":"1","status":200,"body":{"Name":"c1"}},
+						 {"id":"2","status":200,"body":{"Name":"c2"}}
+						]}"""));
+			}
+			return Mono.just(json(500, "{\"error\":{\"code\":\"278\",\"message\":\"chunk failed\"}}"));
+		});
+		Tm1SessionBatch batch = tm1.session().batch();
+		Mono<JsonNode> c1 = batch.session()
+			.execute(Tm1Request.get(ODataPath.of("Cubes").key("c1"), ODataQuery.none(), JsonNode.class));
+		Mono<JsonNode> c2 = batch.session()
+			.execute(Tm1Request.get(ODataPath.of("Cubes").key("c2"), ODataQuery.none(), JsonNode.class));
+		Mono<JsonNode> c3 = batch.session()
+			.execute(Tm1Request.get(ODataPath.of("Cubes").key("c3"), ODataQuery.none(), JsonNode.class));
+		Mono<JsonNode> c4 = batch.session()
+			.execute(Tm1Request.get(ODataPath.of("Cubes").key("c4"), ODataQuery.none(), JsonNode.class));
+
+		StepVerifier.create(batch.run(2)).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(c1).assertNext(n -> assertThat(n.path("Name").asString()).isEqualTo("c1")).verifyComplete();
+		StepVerifier.create(c2).assertNext(n -> assertThat(n.path("Name").asString()).isEqualTo("c2")).verifyComplete();
+		StepVerifier.create(c3).expectError(Tm1ServerException.class).verify(Duration.ofSeconds(5));
+		StepVerifier.create(c4).expectError(Tm1ServerException.class).verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void failsAnEntryWhoseIdIsMissingFromTheBatchResponse() {
+		FakeTm1 tm1 = new FakeTm1().on(BATCH, request -> Mono
+			.just(json(200, "{\"responses\":[{\"id\":\"1\",\"status\":200,\"body\":{\"Name\":\"Sales\"}}]}")));
+		Tm1SessionBatch batch = tm1.session().batch();
+		Mono<JsonNode> present = batch.session()
+			.execute(Tm1Request.get(ODataPath.of("Cubes").key("Sales"), ODataQuery.none(), JsonNode.class));
+		Mono<JsonNode> missing = batch.session()
+			.execute(Tm1Request.get(ODataPath.of("Cubes").key("Other"), ODataQuery.none(), JsonNode.class));
+
+		StepVerifier.create(batch.run()).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(present)
+			.assertNext(n -> assertThat(n.path("Name").asString()).isEqualTo("Sales"))
+			.verifyComplete();
+		StepVerifier.create(missing).expectError(Tm1ProtocolException.class).verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void refusesRawByteRequestsInABatch() {
+		FakeTm1 tm1 = new FakeTm1().on(BATCH,
+				request -> Mono.just(json(200, "{\"responses\":[{\"id\":\"1\",\"status\":204}]}")));
+		Tm1SessionBatch batch = tm1.session().batch();
+		Flux<DataBuffer> downloaded = batch.session().stream(Tm1Request.bytes(ODataPath.of("Contents").key("f")));
+		Mono<Void> uploaded = batch.session()
+			.execute(Tm1Request.put(ODataPath.of("Contents").key("f"),
+					Flux.just(DefaultDataBufferFactory.sharedInstance.wrap("hi".getBytes(StandardCharsets.UTF_8)))));
+
+		StepVerifier.create(downloaded).expectError(IllegalArgumentException.class).verify(Duration.ofSeconds(5));
+		StepVerifier.create(uploaded).expectError(IllegalArgumentException.class).verify(Duration.ofSeconds(5));
+		assertThat(batch.size()).isZero();
+
+		Mono<Void> deleted = batch.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("Old")));
+		StepVerifier.create(batch.run()).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(deleted).expectComplete().verify(Duration.ofSeconds(5));
+	}
+
+	@Test
+	void cancelsUnsettledEntriesWhenTheBatchRunIsCancelled() {
+		Sinks.Empty<Void> stalled = Sinks.empty();
+		AtomicInteger seen = new AtomicInteger();
+		FakeTm1 tm1 = new FakeTm1().on(BATCH, request -> {
+			if (seen.incrementAndGet() == 1) {
+				return Mono.just(json(200, "{\"responses\":[{\"id\":\"1\",\"status\":204}]}"));
+			}
+			return stalled.asMono().then(Mono.just(json(200, "{\"responses\":[]}")));
+		});
+		Tm1SessionBatch batch = tm1.session().batch();
+		Mono<Void> first = batch.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("c1")));
+		Mono<Void> second = batch.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("c2")));
+		Mono<Void> third = batch.session().execute(Tm1Request.delete(ODataPath.of("Cubes").key("c3")));
+
+		Disposable running = batch.run(1).subscribe();
+		running.dispose();
+
+		StepVerifier.create(first).expectComplete().verify(Duration.ofSeconds(5));
+		StepVerifier.create(second).expectError(CancellationException.class).verify(Duration.ofSeconds(5));
+		StepVerifier.create(third).expectError(CancellationException.class).verify(Duration.ofSeconds(5));
+		assertThat(tm1.requests(BATCH)).as("third chunk is never sent after cancel").hasSize(2);
 	}
 
 }

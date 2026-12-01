@@ -182,6 +182,17 @@ def test_says_whether_a_retry_could_help_and_whether_the_request_may_have_applie
     assert not protocol.is_retryable() and protocol.may_have_applied()
 
 
+def test_classifies_retryable_and_may_have_applied_statuses() -> None:
+    assert api(429).is_retryable() and not api(429).may_have_applied()
+    for status in (502, 503, 504):
+        err = api(status)
+        assert isinstance(err, Tm1ServerError), f"status {status}"
+        assert err.is_retryable(), f"retryable {status}"
+        assert err.may_have_applied(), f"may_have_applied {status}"
+    assert not api(500).is_retryable() and api(500).may_have_applied()
+    assert not api(501).is_retryable() and not api(501).may_have_applied()
+
+
 # ODataQueryTest
 
 

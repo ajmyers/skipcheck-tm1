@@ -1262,7 +1262,7 @@ final class Connection {
 				}
 				String cookie = cookie(response);
 				String value = cookie != null ? cookie : seedCookie;
-				return response.bodyToMono(byte[].class).map(body -> loggedIn(value, body, uri));
+				return bytes(response).map(body -> loggedIn(value, body, uri));
 			});
 		}).onErrorMap(e -> Transport.map(e, "GET", uri.toString(), true));
 	}

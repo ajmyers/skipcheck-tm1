@@ -37,7 +37,7 @@ def _adapter(tp: Any) -> TypeAdapter[Any]:
 
 
 def _read(tp: Any, value: Any) -> Any:
-    if tp is None or tp is Any or tp is object or tp is dict:
+    if value is None or tp is None or tp is Any or tp is object or tp is dict:
         return value
     return _adapter(tp).validate_python(value)
 

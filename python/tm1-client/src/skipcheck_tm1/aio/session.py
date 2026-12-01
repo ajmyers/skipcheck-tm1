@@ -1184,26 +1184,37 @@ class AsyncTm1SessionBatch:
         request's result (or error) is in its ``Deferred``. Runs once."""
         if per_request < 1:
             raise ValueError(f"A batch needs room for at least one request: {per_request}")
-        sendable = []
-        for call, context, deferred in self._queue.take():
-            ready = await self._supported(call, deferred)
-            if ready is not None:
-                sendable.append((ready, context, deferred))
-        paged = {id(deferred) for deferred in self._queue.paged}
-        for start in range(0, len(sendable), per_request):
-            chunk = sendable[start : start + per_request]
-            body = p.batch_body([(call, context) for call, context, _ in chunk])
-            try:
-                reply = await self._sender.execute(p.Call("POST", "$batch", json_body=body, read=lambda r: r, contextual=False))
-                settle(chunk, reply, self._sender._connection.url, self._sender._connection.classifier)
-            except Exception as e:  # noqa: BLE001
-                # Every call is told, whatever went wrong: none is left without a result. That includes
-                # a response with no body, or one that isn't a batch response.
-                for _, _, deferred in chunk:
+        taken = self._queue.take()
+        pending_paged = {id(deferred) for deferred in self._queue.paged}
+        try:
+            sendable = []
+            for call, context, deferred in taken:
+                ready = await self._supported(call, deferred)
+                if ready is not None:
+                    sendable.append((ready, context, deferred))
+                else:
+                    pending_paged.discard(id(deferred))
+            for start in range(0, len(sendable), per_request):
+                chunk = sendable[start : start + per_request]
+                body = p.batch_body([(call, context) for call, context, _ in chunk])
+                try:
+                    reply = await self._sender.execute(p.Call("POST", "$batch", json_body=body, read=lambda r: r, contextual=False))
+                    settle(chunk, reply, self._sender._connection.url, self._sender._connection.classifier)
+                except Exception as e:  # noqa: BLE001
+                    # Every call is told, whatever went wrong: none is left without a result. That includes
+                    # a response with no body, or one that isn't a batch response.
+                    for _, _, deferred in chunk:
+                        deferred._fail(e)
+                        pending_paged.discard(id(deferred))
+                for call, _, deferred in chunk:
+                    if id(deferred) in pending_paged:
+                        await self._rest(call, deferred)
+                        pending_paged.discard(id(deferred))
+        except BaseException as e:
+            for _, _, deferred in taken:
+                if not deferred.done or id(deferred) in pending_paged:
                     deferred._fail(e)
-            for call, _, deferred in chunk:
-                if id(deferred) in paged:
-                    await self._rest(call, deferred)
+            raise
 
     async def _rest(self, call: p.Call, deferred: p.Deferred[Any]) -> None:
         """Makes a collection's result its every item. Its first page came in the batch; a next
@@ -1220,6 +1231,9 @@ class AsyncTm1SessionBatch:
         except Exception as e:  # noqa: BLE001
             deferred._fail(e)
             return
+        except BaseException as e:
+            deferred._fail(e)
+            raise
         deferred._value = items
 
     async def _supported(self, call: p.Call, deferred: p.Deferred[Any]) -> p.Call | None:

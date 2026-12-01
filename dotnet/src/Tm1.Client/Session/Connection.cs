@@ -532,19 +532,32 @@ internal sealed class Connection
         }
         catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
         {
-            var connect = e.InnerException is TimeoutException t && t.Message.Contains("ConnectTimeout", StringComparison.Ordinal);
+            var connectTimeout = ConnectTimeoutCause(e);
+            var connect = connectTimeout is not null;
             throw new Tm1TransportException(
                 connect ? Tm1TransportException.Phase.Connect : Tm1TransportException.Phase.Response,
                 idempotent,
                 method,
                 url,
-                connect ? e.InnerException : new TimeoutException($"nothing received for {timeout}", e)
+                connect ? connectTimeout : new TimeoutException($"nothing received for {timeout}", e)
             );
         }
         catch (Exception e) when (e is HttpRequestException or IOException)
         {
             throw Transport(e, method, url, idempotent);
         }
+    }
+
+    private static TimeoutException? ConnectTimeoutCause(Exception error)
+    {
+        for (var current = error.InnerException; current is not null; current = current.InnerException)
+        {
+            if (current is TimeoutException t && t.Message.Contains("ConnectTimeout", StringComparison.Ordinal))
+            {
+                return t;
+            }
+        }
+        return null;
     }
 
     /// <summary>The body, read piece by piece, restarting <paramref name="idle"/>'s timeout after each
