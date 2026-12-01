@@ -3,6 +3,7 @@
 package io.skipcheck.tm1.client.session;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.net.URLEncoder;
 import java.net.http.HttpResponse;
@@ -40,6 +41,7 @@ class Tm1ImpersonationBehaviorTest {
 
 	@BeforeEach
 	void createUsers(LiveServer server) {
+		assumeFalse(server.isEngine(), "TM1 v12 does not support TM1-Impersonate");
 		this.server = server;
 		tm1 = new RawTm1(server);
 		admin = tm1.login();
@@ -52,9 +54,15 @@ class Tm1ImpersonationBehaviorTest {
 
 	@AfterEach
 	void deleteUsers() {
-		tm1.deleteUser(admin, alice);
-		tm1.deleteUser(admin, bob);
-		tm1.close(admin);
+		if (tm1 != null && admin != null) {
+			if (alice != null) {
+				tm1.deleteUser(admin, alice);
+			}
+			if (bob != null) {
+				tm1.deleteUser(admin, bob);
+			}
+			tm1.close(admin);
+		}
 	}
 
 	/**

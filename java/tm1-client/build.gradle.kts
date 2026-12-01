@@ -143,16 +143,17 @@ tasks.withType<Test>().configureEach {
 	}
 }
 
-// The tests against a real TM1 on their own (the *Tm1Test classes), for ./gradlew liveTest: test
-// runs them too when a TM1 is configured, among the rest. Never up to date: Gradle doesn't know
-// the TM1 it talks to is an input.
+// The tests against a real TM1 on their own (the *Tm1Test and *BehaviorTest classes), for
+// ./gradlew liveTest: test runs them too when a TM1 is configured, among the rest. Never up to
+// date: Gradle doesn't know the TM1 it talks to is an input.
 tasks.register<Test>("liveTest") {
 	group = "verification"
-	description = "Runs the tests against a real TM1 (the *Tm1Test classes)."
+	description = "Runs the tests against a real TM1 (the *Tm1Test and *BehaviorTest classes)."
 	testClassesDirs = sourceSets.test.get().output.classesDirs
 	classpath = sourceSets.test.get().runtimeClasspath
 	filter {
 		includeTestsMatching("*Tm1Test")
+		includeTestsMatching("*BehaviorTest")
 	}
 	outputs.upToDateWhen { false }
 	dependsOn(":liveTestPrepare")

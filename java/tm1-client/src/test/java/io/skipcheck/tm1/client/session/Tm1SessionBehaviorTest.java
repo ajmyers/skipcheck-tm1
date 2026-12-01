@@ -3,6 +3,7 @@
 package io.skipcheck.tm1.client.session;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.net.http.HttpResponse;
 import java.time.Duration;
@@ -36,6 +37,7 @@ class Tm1SessionBehaviorTest {
 
 	@BeforeEach
 	void connect(LiveServer server) {
+		assumeFalse(server.isEngine(), "TM1 11 bare-HTTP session behavior tests");
 		tm1 = new RawTm1(server);
 	}
 
