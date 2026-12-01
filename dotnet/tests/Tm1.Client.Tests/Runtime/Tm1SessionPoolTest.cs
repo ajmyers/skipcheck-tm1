@@ -3,6 +3,7 @@
 using System;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Skipcheck.Tm1.Client.Auth;
 using Skipcheck.Tm1.Client.OData;
@@ -37,6 +38,64 @@ public sealed class Tm1SessionPoolTest : IAsyncLifetime
         Assert.NotSame(alice, _pool.Session());
         Assert.Equal(3, _pool.Stats().Held);
         Assert.Empty(_tm1.Requests()); // getting a session sends nothing
+    }
+
+    [Fact]
+    public async Task KeepsOneSessionPerIdentityUnderConcurrentAccess()
+    {
+        const int workers = 16;
+        using var ready = new CountdownEvent(workers);
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sameUser = Enumerable
+            .Range(0, workers)
+            .Select(_ =>
+                Task.Run(async () =>
+                {
+                    ready.Signal();
+                    await go.Task;
+                    return _pool.Session(Tm1Identity.Impersonating("alice"));
+                })
+            )
+            .ToArray();
+        Assert.True(ready.Wait(TimeSpan.FromSeconds(5)));
+        go.SetResult();
+        var sessions = await Task.WhenAll(sameUser).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.All(sessions, s => Assert.Same(sessions[0], s));
+        Assert.Equal(1, _pool.Stats().Created);
+        Assert.Equal(1, _pool.Stats().Held);
+
+        var bounded = Pool(b => b.MaxSize(4).CloseGrace(TimeSpan.Zero));
+        try
+        {
+            using var evictReady = new CountdownEvent(workers);
+            var evictGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tasks = Enumerable
+                .Range(0, workers)
+                .Select(i =>
+                    Task.Run(async () =>
+                    {
+                        evictReady.Signal();
+                        await evictGo.Task;
+                        bounded.Session(Tm1Identity.Impersonating($"user-{i}"));
+                        bounded.EvictExpired();
+                        bounded.Stats();
+                    })
+                )
+                .ToArray();
+            Assert.True(evictReady.Wait(TimeSpan.FromSeconds(5)));
+            evictGo.SetResult();
+            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(5));
+
+            var beforeClose = bounded.Stats();
+            Assert.True(beforeClose.Held <= 4);
+            Assert.Equal(beforeClose.Created, beforeClose.Held + beforeClose.EvictedSize);
+            await bounded.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(bounded.Stats().Created, bounded.Stats().Closed);
+        }
+        finally
+        {
+            await bounded.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]
@@ -241,6 +300,32 @@ public sealed class Tm1SessionPoolTest : IAsyncLifetime
         Assert.Equal(0, _pool.Stats().Held);
         _time.Advance(TimeSpan.FromSeconds(30));
         await ScriptedTm1.Eventually(() => alice.IsClosed(), "for the close");
+    }
+
+    [Fact]
+    public async Task WaitsForInFlightEvictedCloseWhenPoolCloses()
+    {
+        var closeAnswer = new ScriptedTm1.Pending();
+        _tm1.On(ScriptedTm1.Close, _ => closeAnswer.Task);
+        var alice = _pool.Session(Tm1Identity.Impersonating("alice"));
+        await alice.ExecuteAsync(Server);
+
+        // Evict alice and let its grace period expire so its tm1.Close is in flight
+        _time.Advance(TimeSpan.FromMinutes(11));
+        _time.Advance(TimeSpan.FromSeconds(30));
+        await ScriptedTm1.Eventually(() => _tm1.Requests(ScriptedTm1.Close).Count == 1, "for the evicted close to start");
+        Assert.Equal(1, _pool.Stats().Closing);
+        Assert.Equal(0, _pool.Stats().Closed);
+
+        var closing = _pool.CloseAsync();
+        await Task.Delay(20);
+        Assert.False(closing.IsCompleted); // pool.CloseAsync waits for the in-flight evicted close
+
+        closeAnswer.Answer(ScriptedTm1.Status(204));
+        await closing.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Single(_tm1.Requests(ScriptedTm1.Close));
+        Assert.Equal(0, _pool.Stats().Closing);
+        Assert.Equal(_pool.Stats().Created, _pool.Stats().Closed);
     }
 
     [Fact]

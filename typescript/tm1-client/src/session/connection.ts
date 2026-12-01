@@ -316,6 +316,7 @@ export class Connection {
         throw Tm1ApiException.of(403, "ImpersonationRefused", error.error, "GET", url);
       throw error;
     }
+    if (reply.status >= 300) throw unexpectedStatus(reply.status, reply.headers["location"], "GET", url);
     const cookie = sessionCookie(reply) ?? seedCookie;
     if (cookie === undefined && !this.transport.keepsCookies)
       throw new Tm1ProtocolException(`TM1 accepted the login but set no ${COOKIE} cookie`, undefined, "GET", url);
@@ -339,6 +340,9 @@ export class Connection {
     if (authReply.status >= 400) {
       throw Tm1ApiException.fromBody(authReply.status, authReply.body, "POST", authUrl, this.classifier);
     }
+    if (authReply.status >= 300) {
+      throw unexpectedStatus(authReply.status, authReply.headers["location"], "POST", authUrl);
+    }
     const cookie = sessionCookie(authReply);
     if (cookie === undefined && !this.transport.keepsCookies) {
       throw new Tm1ProtocolException(`TM1 accepted the application login but set no ${COOKIE} cookie`, undefined, "POST", authUrl);
@@ -354,6 +358,9 @@ export class Connection {
     }
     if (activeReply.status >= 400) {
       throw Tm1ApiException.fromBody(activeReply.status, activeReply.body, "GET", activeUrl, this.classifier);
+    }
+    if (activeReply.status >= 300) {
+      throw unexpectedStatus(activeReply.status, activeReply.headers["location"], "GET", activeUrl);
     }
     const effective = sessionCookie(activeReply) ?? cookie;
     return { cookie: effective, id: this.parseSessionId(activeReply.body, activeUrl) };
@@ -659,9 +666,10 @@ export class Connection {
     }
   }
 
-  /** The reply, or the exception for its error status. */
+  /** The reply, or the exception for its error or redirect status. */
   check(method: string, url: string, reply: Reply): Reply {
     if (reply.status >= 400) throw Tm1ApiException.fromBody(reply.status, reply.body, method, url, this.classifier);
+    if (reply.status >= 300) throw unexpectedStatus(reply.status, reply.headers["location"], method, url);
     return reply;
   }
 
@@ -694,7 +702,16 @@ export class Connection {
     const reply = await this.sendRaw("POST", url, headers, utf8.encode("{}"), this.timeouts.close, true, undefined, true);
     // 401: the session was already gone (killed, or timed out), which is what close wants
     if (reply.status >= 400 && reply.status !== 401) throw Tm1ApiException.fromBody(reply.status, reply.body, "POST", url, this.classifier);
+    if (reply.status >= 300 && reply.status < 400) throw unexpectedStatus(reply.status, reply.headers["location"], "POST", url);
   }
+}
+
+function unexpectedStatus(status: number, location: string | undefined, method: string, url: string): Tm1ProtocolException {
+  const message =
+    location !== undefined && location.trim().length > 0
+      ? `TM1 answered with unexpected redirect ${status} to ${location}`
+      : `TM1 answered with unexpected status ${status}`;
+  return new Tm1ProtocolException(message, undefined, method, url);
 }
 
 const CONNECT_CODES = new Set([

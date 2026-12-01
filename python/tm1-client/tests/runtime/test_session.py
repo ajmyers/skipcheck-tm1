@@ -505,15 +505,103 @@ def test_observes_the_relogin_with_its_reason(rt: Runtime, caplog: pytest.LogCap
 
 
 def test_shares_one_relogin_between_requests_that_saw_the_same_expiry(rt: Runtime) -> None:
-    rt.fake.on_login = each(
-        json_response(200, {"ID": 1}, "TM1SessionId=old; Path=/api/"),
-        lambda r: (time.sleep(0.05), json_response(200, {"ID": 2}, "TM1SessionId=new; Path=/api/"))[1],
-    )
-    rt.fake.respond = lambda r: json_response(401) if cookie(r) == "old" else {}
     session = rt.session()
-    rt.run(session.connect())
-    rt.gather(lambda: session.execute(SERVER), lambda: session.execute(SERVER))
+    if rt.flavor == "sync":
+        barrier = threading.Barrier(3)
+        relogin_arrived, relogin_release = threading.Event(), threading.Event()
+        anon = 0
+        anon_lock = threading.Lock()
+
+        def relogin(request: httpx2.Request) -> httpx2.Response:
+            relogin_arrived.set()
+            assert relogin_release.wait(10)
+            return json_response(200, {"ID": 2}, "TM1SessionId=new; Path=/api/")
+
+        def respond(request: httpx2.Request) -> httpx2.Response:
+            nonlocal anon
+            if cookie(request) == "old":
+                barrier.wait(10)
+                with anon_lock:
+                    anon += 1
+                    n = anon
+                return json_response(401, None, f"TM1SessionId=anon{n}; Path=/api/")
+            return json_response(200, {})
+
+        rt.fake.on_login = each(json_response(200, {"ID": 1}, "TM1SessionId=old; Path=/api/"), relogin)
+        rt.fake.respond = respond
+        rt.run(session.connect())
+
+        results: list[Any] = [None] * 3
+        errors: list[BaseException] = []
+
+        def run_one(slot: int) -> None:
+            try:
+                results[slot] = session.execute(SERVER)
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        threads = [threading.Thread(target=run_one, args=(i,), daemon=True) for i in range(3)]
+        try:
+            for t in threads:
+                t.start()
+            assert relogin_arrived.wait(5)
+            relogin_release.set()
+            for t in threads:
+                t.join(5)
+        except BaseException:
+            barrier.abort()
+            relogin_release.set()
+            for t in threads:
+                t.join(5)
+            raise
+        assert all(not t.is_alive() for t in threads)
+        assert not errors, errors
+    else:
+        arrived = 0
+        all_expired = asyncio.Event()
+        relogin_arrived, relogin_release = asyncio.Event(), asyncio.Event()
+
+        async def relogin_async() -> httpx2.Response:
+            relogin_arrived.set()
+            await relogin_release.wait()
+            return json_response(200, {"ID": 2}, "TM1SessionId=new; Path=/api/")
+
+        async def respond_async(request: httpx2.Request) -> httpx2.Response:
+            nonlocal arrived
+            if cookie(request) == "old":
+                arrived += 1
+                n = arrived
+                if arrived == 3:
+                    all_expired.set()
+                await all_expired.wait()
+                return json_response(401, None, f"TM1SessionId=anon{n}; Path=/api/")
+            return json_response(200, {})
+
+        rt.fake.on_login = each(json_response(200, {"ID": 1}, "TM1SessionId=old; Path=/api/"), lambda r: relogin_async())
+        rt.fake.respond = respond_async
+        rt.run(session.connect())
+
+        async def scenario() -> list[Any]:
+            tasks = [asyncio.create_task(session.execute(SERVER)) for _ in range(3)]
+            try:
+                await asyncio.wait_for(relogin_arrived.wait(), 5)
+                relogin_release.set()
+                return list(await asyncio.wait_for(asyncio.gather(*tasks), 5))
+            finally:
+                all_expired.set()
+                relogin_release.set()
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+        results = rt.run(scenario())
+
+    assert results == [{}, {}, {}]
     assert len(rt.fake.login_requests) == 2
+    sent = requests_to(rt, "GET Server?$select=Name")
+    assert [cookie(r) for r in sent].count("old") == 3
+    assert [cookie(r) for r in sent].count("new") == 3
 
 
 def test_gives_up_if_the_replay_is_refused_too_without_logging_in_again(rt: Runtime) -> None:
@@ -562,9 +650,66 @@ def test_passes_an_authenticator_failure_through_without_sending_a_login(rt: Run
 
 def test_doesnt_log_in_again_once_closed(rt: Runtime) -> None:
     session = rt.session()
-    rt.run(session.connect())
-    rt.run(session.close())
-    rt.raises(Tm1SessionClosedError, lambda: session.execute(SERVER))
+    if rt.flavor == "sync":
+        arrived, release = threading.Event(), threading.Event()
+
+        def respond(request: httpx2.Request) -> httpx2.Response:
+            if target(request) == CLOSE:
+                return json_response(204)
+            arrived.set()
+            assert release.wait(10)
+            return json_response(401, None, "TM1SessionId=anon; Path=/api/")
+
+        rt.fake.respond = respond
+        rt.run(session.connect())
+
+        caught: list[BaseException] = []
+
+        def run_request() -> None:
+            try:
+                session.execute(SERVER)
+            except BaseException as e:  # noqa: BLE001
+                caught.append(e)
+
+        in_flight = threading.Thread(target=run_request, daemon=True)
+        try:
+            in_flight.start()
+            assert arrived.wait(5)
+            rt.run(session.close())
+        finally:
+            release.set()
+            in_flight.join(5)
+        assert not in_flight.is_alive()
+        assert len(caught) == 1 and isinstance(caught[0], Tm1SessionClosedError)
+    else:
+        arrived_async, release_async = asyncio.Event(), asyncio.Event()
+
+        async def respond_async(request: httpx2.Request) -> httpx2.Response:
+            if target(request) == CLOSE:
+                return json_response(204)
+            arrived_async.set()
+            await release_async.wait()
+            return json_response(401, None, "TM1SessionId=anon; Path=/api/")
+
+        rt.fake.respond = respond_async
+        rt.run(session.connect())
+
+        async def scenario() -> None:
+            in_flight = asyncio.create_task(session.execute(SERVER))
+            try:
+                await asyncio.wait_for(arrived_async.wait(), 5)
+                await asyncio.wait_for(session.close(), 5)
+                release_async.set()
+                with pytest.raises(Tm1SessionClosedError):
+                    await asyncio.wait_for(in_flight, 5)
+            finally:
+                release_async.set()
+                if not in_flight.done():
+                    in_flight.cancel()
+                await asyncio.gather(in_flight, return_exceptions=True)
+
+        rt.run(scenario())
+
     assert len(rt.fake.login_requests) == 1
 
 
@@ -2164,3 +2309,99 @@ def test_reports_protocol_error_when_application_login_sets_no_cookie(rt: Runtim
         .build()
     )
     rt.raises(Tm1ProtocolError, lambda: session.execute(SERVER))
+
+
+def test_does_not_follow_redirects(rt: Runtime) -> None:
+    redirect_login = True
+    redirected_hits = 0
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def _redirect_to(self, status: int) -> None:
+            self.send_response(status)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/redirected")  # type: ignore[attr-defined]
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+
+        def do_GET(self) -> None:  # noqa: N802
+            nonlocal redirected_hits
+            if self.path.startswith("/redirected"):
+                redirected_hits += 1
+                body = b'{"ID":99,"Name":"redirected"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Set-Cookie", "TM1SessionId=redirected; Path=/api/; HttpOnly")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path.startswith("/api/v1/ActiveSession"):
+                if redirect_login:
+                    self._redirect_to(302)
+                    return
+                body = b'{"ID":1}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Set-Cookie", "TM1SessionId=s1; Path=/api/; HttpOnly")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path.startswith("/api/v1/Server"):
+                self._redirect_to(302)
+                return
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_PUT(self) -> None:  # noqa: N802
+            nonlocal redirected_hits
+            length = int(self.headers.get("Content-Length", "0"))
+            if length:
+                self.rfile.read(length)
+            if self.path.startswith("/redirected"):
+                redirected_hits += 1
+                self.send_response(201)
+                self.send_header("Set-Cookie", "cam_passport=redirected; Path=/; HttpOnly")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._redirect_to(307)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        login_redirect = rt.Session.builder().base_url(base + "/api/v1/").basic_auth("admin", "apple").build()
+        try:
+            rt.raises(Tm1ProtocolError, lambda: login_redirect.connect())
+        finally:
+            rt.run(login_redirect.close())
+
+        redirect_login = False
+        request_redirect = rt.Session.builder().base_url(base + "/api/v1/").basic_auth("admin", "apple").build()
+        try:
+            rt.raises(Tm1ProtocolError, lambda: request_redirect.execute(SERVER))
+        finally:
+            rt.run(request_redirect.close())
+
+        passports = auth.CognosPassports if rt.flavor == "sync" else aio_cognos.CognosPassports
+        rt.raises(Tm1ProtocolError, lambda: passports.password(base + "/cognos", "LDAP", "viewer", "viewerpw")())
+        assert redirected_hits == 0, "redirect target must never be requested"
+    finally:
+        srv.shutdown()
+        srv.server_close()

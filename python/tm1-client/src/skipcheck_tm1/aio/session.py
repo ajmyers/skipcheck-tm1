@@ -246,9 +246,7 @@ class _AsyncConnection:
 
     def check(self, method: str, url: str, reply: p.Reply) -> p.Reply:
         """The reply, or the error for a refusal, classified by this session's classifier."""
-        if reply.status >= 400:
-            raise api_error(method, url, reply.status, reply.content, self.classifier)
-        return reply
+        return p.check(method, url, reply, self.classifier)
 
     def _timeout(self, seconds: float | None) -> httpx2.Timeout:
         return httpx2.Timeout(self.timeouts.request if seconds is None else seconds, connect=self.timeouts.connect)
@@ -332,6 +330,8 @@ class _AsyncConnection:
             raise Tm1ApiError.of_kind(401, Tm1ErrorKind.CREDENTIAL_REJECTED, why, "GET", url)
         if status >= 400:
             raise self._impersonation_error(api_error("GET", url, status, response.content, self.classifier), url)
+        if status >= 300:
+            raise p.unexpected_status(status, response.headers.get("location"), "GET", url)
         cookie = p.session_cookie(response.headers.get_list("set-cookie")) or seed
         if cookie is None:
             raise Tm1ProtocolError(f"TM1 accepted the login but set no {p.COOKIE} cookie", None, "GET", url)
@@ -352,6 +352,8 @@ class _AsyncConnection:
             raise Tm1ApiError.of_kind(401, Tm1ErrorKind.CREDENTIAL_REJECTED, ODataError.parse(response.content), "POST", auth_url)
         if response.status_code >= 400:
             raise api_error("POST", auth_url, response.status_code, response.content, self.classifier)
+        if response.status_code >= 300:
+            raise p.unexpected_status(response.status_code, response.headers.get("location"), "POST", auth_url)
         cookie = p.session_cookie(response.headers.get_list("set-cookie"))
         if cookie is None:
             raise Tm1ProtocolError(f"TM1 accepted the application login but set no {p.COOKIE} cookie", None, "POST", auth_url)
@@ -367,6 +369,8 @@ class _AsyncConnection:
             raise Tm1ApiError.of_kind(401, Tm1ErrorKind.CREDENTIAL_REJECTED, ODataError.parse(active.content), "GET", active_url)
         if active.status_code >= 400:
             raise api_error("GET", active_url, active.status_code, active.content, self.classifier)
+        if active.status_code >= 300:
+            raise p.unexpected_status(active.status_code, active.headers.get("location"), "GET", active_url)
         effective = p.session_cookie(active.headers.get_list("set-cookie")) or cookie
         return effective, self._parse_session_id(active, active_url)
 
@@ -646,6 +650,8 @@ class _AsyncConnection:
                 raise _transport(e, "POST", url, idempotent=True) from e
             if response.status_code >= 400 and response.status_code != 401:
                 raise api_error("POST", url, response.status_code, response.content, self.classifier)
+            if 300 <= response.status_code < 400:
+                raise p.unexpected_status(response.status_code, response.headers.get("location"), "POST", url)
             log.info("Closed TM1 session %s at %s", self.session_id, self.base_url)
         finally:
             if self.owns_http:

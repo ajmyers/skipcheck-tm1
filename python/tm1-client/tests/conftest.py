@@ -79,8 +79,8 @@ class FakeTm1:
             return httpx2.Response(200, content=self.metadata, headers={"Content-Type": "application/xml"})
         self.requests.append(request)
         answer = self.respond(request)
-        if isinstance(answer, httpx2.Response):
-            return answer
+        if isinstance(answer, httpx2.Response) or inspect.isawaitable(answer):
+            return answer  # type: ignore[return-value]
         if answer is None:
             return httpx2.Response(204)
         if isinstance(answer, str):

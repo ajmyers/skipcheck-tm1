@@ -8,7 +8,13 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
 
@@ -59,6 +65,66 @@ class Tm1SessionPoolTest {
 		assertThat(pool.session()).isNotSameAs(alice);
 		assertThat(pool.stats().held()).isEqualTo(3);
 		assertThat(tm1.requests()).as("getting a session sends nothing").isEmpty();
+	}
+
+	@Test
+	void keepsOneSessionPerIdentityUnderConcurrentAccess() throws Exception {
+		int workers = 16;
+		ExecutorService threads = Executors.newFixedThreadPool(workers);
+		try {
+			CountDownLatch ready = new CountDownLatch(workers);
+			CountDownLatch go = new CountDownLatch(1);
+			List<Future<Tm1Session>> sameUser = new ArrayList<>();
+			for (int i = 0; i < workers; i++) {
+				sameUser.add(threads.submit(() -> {
+					ready.countDown();
+					assertThat(go.await(5, TimeUnit.SECONDS)).isTrue();
+					return pool.session(Tm1Identity.impersonating("alice"));
+				}));
+			}
+			assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+			go.countDown();
+			Tm1Session first = sameUser.get(0).get(5, TimeUnit.SECONDS);
+			for (Future<Tm1Session> f : sameUser) {
+				assertThat(f.get(5, TimeUnit.SECONDS)).isSameAs(first);
+			}
+			assertThat(pool.stats().created()).isEqualTo(1);
+			assertThat(pool.stats().held()).isEqualTo(1);
+
+			Tm1SessionPool bounded = pool(b -> b.maxSize(4).closeGrace(Duration.ZERO));
+			try {
+				CountDownLatch evictReady = new CountDownLatch(workers);
+				CountDownLatch evictGo = new CountDownLatch(1);
+				List<Future<?>> tasks = new ArrayList<>();
+				for (int i = 0; i < workers; i++) {
+					int index = i;
+					tasks.add(threads.submit(() -> {
+						evictReady.countDown();
+						assertThat(evictGo.await(5, TimeUnit.SECONDS)).isTrue();
+						bounded.session(Tm1Identity.impersonating("user-" + index));
+						bounded.evictExpired();
+						bounded.stats();
+						return null;
+					}));
+				}
+				assertThat(evictReady.await(5, TimeUnit.SECONDS)).isTrue();
+				evictGo.countDown();
+				for (Future<?> task : tasks) {
+					task.get(5, TimeUnit.SECONDS);
+				}
+				Tm1SessionPool.Stats beforeClose = bounded.stats();
+				assertThat(beforeClose.held()).isLessThanOrEqualTo(4);
+				assertThat(beforeClose.held() + beforeClose.evictedSize()).isEqualTo(beforeClose.created());
+				bounded.close().block(Duration.ofSeconds(5));
+				assertThat(bounded.stats().closed()).isEqualTo(bounded.stats().created());
+			}
+			finally {
+				bounded.close().block(Duration.ofSeconds(5));
+			}
+		}
+		finally {
+			threads.shutdownNow();
+		}
 	}
 
 	@Test
@@ -225,6 +291,32 @@ class Tm1SessionPoolTest {
 		assertThat(fresh.isClosed()).isTrue();
 		assertThat(tm1.requests(FakeTm1.CLOSE)).hasSize(2);
 		assertThatThrownBy(() -> pool.session()).isInstanceOf(Tm1SessionClosedException.class);
+	}
+
+	@Test
+	void waitsForInFlightEvictedCloseWhenPoolCloses() {
+		Sinks.One<ClientResponse> closeAnswer = Sinks.one();
+		tm1.on(FakeTm1.CLOSE, r -> closeAnswer.asMono());
+		Tm1Session alice = pool.session(Tm1Identity.impersonating("alice"));
+		alice.execute(SERVER).block();
+
+		// Evict alice and let its grace period expire so its tm1.Close is in flight
+		time.advanceTimeBy(Duration.ofMinutes(11));
+		time.advanceTimeBy(Duration.ofSeconds(30));
+		assertThat(tm1.requests(FakeTm1.CLOSE)).hasSize(1);
+		assertThat(pool.stats().closing()).isEqualTo(1);
+		assertThat(pool.stats().closed()).isZero();
+
+		AtomicReference<Boolean> poolClosed = new AtomicReference<>(false);
+		pool.close().doOnTerminate(() -> poolClosed.set(true)).subscribe();
+		assertThat(poolClosed.get()).as("pool.close() waits for the in-flight evicted close").isFalse();
+
+		closeAnswer.tryEmitValue(FakeTm1.status(204));
+		pool.close().block(Duration.ofSeconds(5));
+		assertThat(poolClosed.get()).isTrue();
+		assertThat(tm1.requests(FakeTm1.CLOSE)).hasSize(1);
+		assertThat(pool.stats().closing()).isZero();
+		assertThat(pool.stats().closed()).isEqualTo(pool.stats().created());
 	}
 
 	@Test

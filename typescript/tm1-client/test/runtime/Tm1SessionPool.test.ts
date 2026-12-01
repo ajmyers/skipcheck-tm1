@@ -53,6 +53,34 @@ describe("Tm1SessionPool", () => {
     expect(tm1.requests(), "getting a session sends nothing").toHaveLength(0);
   });
 
+  it("keeps one session per identity under concurrent access", async () => {
+    const workers = 16;
+    const sessions = await Promise.all(Array.from({ length: workers }, () => Promise.resolve().then(() => pool.session(Tm1Identity.impersonating("alice")))));
+    for (const s of sessions) expect(s).toBe(sessions[0]);
+    expect(pool.stats().created).toBe(1);
+    expect(pool.stats().held).toBe(1);
+
+    const bounded = build((b) => b.maxSize(4).closeGrace(0));
+    try {
+      await Promise.all(
+        Array.from({ length: workers }, (_, i) =>
+          Promise.resolve().then(() => {
+            bounded.session(Tm1Identity.impersonating(`user-${i}`));
+            bounded.evictExpired();
+            bounded.stats();
+          }),
+        ),
+      );
+      const beforeClose = bounded.stats();
+      expect(beforeClose.held).toBeLessThanOrEqual(4);
+      expect(beforeClose.held + beforeClose.evictedSize).toBe(beforeClose.created);
+      await bounded.close();
+      expect(bounded.stats().closed).toBe(bounded.stats().created);
+    } finally {
+      await bounded.close();
+    }
+  });
+
   it("logs each identity in as itself", async () => {
     await pool.session(Tm1Identity.impersonating("alice")).execute(SERVER);
     await pool.session().execute(SERVER);
@@ -281,6 +309,34 @@ describe("Tm1SessionPool", () => {
     pool.evictExpired();
     expect(alice.isClosed()).toBe(true);
     await eventually(() => pool.stats().closed === 1, "for the close");
+  });
+
+  it("waits for in-flight evicted close when pool closes", async () => {
+    const closeAnswer = new Pending();
+    tm1.on(ScriptedTm1.CLOSE, () => closeAnswer.promise);
+    const alice = pool.session(Tm1Identity.impersonating("alice"));
+    await alice.execute(SERVER);
+
+    // Evict alice and let its grace period expire so its tm1.Close is in flight
+    time.advance(11 * MINUTE);
+    time.advance(30_000);
+    await eventually(() => tm1.requests(ScriptedTm1.CLOSE).length === 1, "for the evicted close to start");
+    expect(pool.stats().closing).toBe(1);
+    expect(pool.stats().closed).toBe(0);
+
+    let done = false;
+    const closing = pool.close().then(() => {
+      done = true;
+    });
+    await settle();
+    expect(done, "pool.close() waits for the in-flight evicted close").toBe(false);
+
+    closeAnswer.answer(ScriptedTm1.status(204));
+    await closing;
+    expect(done).toBe(true);
+    expect(tm1.requests(ScriptedTm1.CLOSE)).toHaveLength(1);
+    expect(pool.stats().closing).toBe(0);
+    expect(pool.stats().closed).toBe(pool.stats().created);
   });
 
   it("closes every session at once, including those in their grace period", async () => {

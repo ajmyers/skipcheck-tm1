@@ -27,6 +27,7 @@ class Expired(Exception):
 
 
 class AsyncIO:
+    Event = asyncio.Event
     Lock = asyncio.Lock
     HttpClient = httpx2.AsyncClient
     sleep = staticmethod(asyncio.sleep)
@@ -86,6 +87,7 @@ class _SyncLock:
 
 
 class SyncIO:
+    Event = threading.Event
     Lock = _SyncLock
     HttpClient = httpx2.Client
     sleep = staticmethod(time.sleep)

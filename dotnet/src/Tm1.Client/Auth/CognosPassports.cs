@@ -27,7 +27,7 @@ namespace Skipcheck.Tm1.Client.Auth;
 /// <c>handler</c> parameters send through a handler of the caller's (a proxy, a test).</para></summary>
 public static partial class CognosPassports
 {
-    private static readonly Lazy<HttpClient> Shared = new(() => new HttpClient(new SocketsHttpHandler { UseCookies = false }));
+    private static readonly Lazy<HttpClient> Shared = new(() => new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }));
 
     /// <summary>Passports for a user name and password in a namespace, such as an LDAP one
     /// (<c>CAMNamespace</c>, <c>CAMUsername</c>, <c>CAMPassword</c>).</summary>

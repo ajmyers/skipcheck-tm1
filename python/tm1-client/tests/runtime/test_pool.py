@@ -105,6 +105,89 @@ def test_keeps_one_session_per_identity_matching_names_as_tm1_does(rt: Runtime, 
     assert rt.fake.requests == [] and rt.fake.login_requests == [], "getting a session sends nothing"
 
 
+def test_keeps_one_session_per_identity_under_concurrent_access(rt: Runtime, clock: Clock) -> None:
+    workers = 16
+    p = pool(rt, clock)
+    try:
+        if rt.flavor == "sync":
+            barrier = threading.Barrier(workers)
+            got: list[Any] = [None] * workers
+            errors: list[BaseException] = []
+
+            def grab(slot: int) -> None:
+                try:
+                    barrier.wait(5)
+                    got[slot] = p.session(Tm1Identity.impersonating("alice"))
+                except BaseException as e:  # noqa: BLE001
+                    errors.append(e)
+
+            threads = [threading.Thread(target=grab, args=(i,), daemon=True) for i in range(workers)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+                assert not t.is_alive()
+            assert not errors, errors
+        else:
+
+            async def grab_one() -> Any:
+                await asyncio.sleep(0)
+                return p.session(Tm1Identity.impersonating("alice"))
+
+            async def grab_async() -> list[Any]:
+                return list(await asyncio.gather(*(grab_one() for _ in range(workers))))
+
+            got = rt.run(grab_async())
+
+        assert all(s is got[0] for s in got)
+        assert p.stats().created == 1
+        assert p.stats().held == 1
+    finally:
+        rt.run(p.close())
+
+    bounded = pool(rt, clock, max_size=4, close_grace=0)
+    try:
+        if rt.flavor == "sync":
+            barrier = threading.Barrier(workers)
+            errors = []
+
+            def churn(index: int) -> None:
+                try:
+                    barrier.wait(5)
+                    bounded.session(Tm1Identity.impersonating(f"user-{index}"))
+                    bounded.evict_expired()
+                    bounded.stats()
+                except BaseException as e:  # noqa: BLE001
+                    errors.append(e)
+
+            threads = [threading.Thread(target=churn, args=(i,), daemon=True) for i in range(workers)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+                assert not t.is_alive()
+            assert not errors, errors
+        else:
+
+            async def churn_async(index: int) -> None:
+                bounded.session(Tm1Identity.impersonating(f"user-{index}"))
+                await bounded.evict_expired()
+                bounded.stats()
+
+            async def run_all() -> None:
+                await asyncio.gather(*(churn_async(i) for i in range(workers)))
+
+            rt.run(run_all())
+
+        before_close = bounded.stats()
+        assert before_close.held <= 4
+        assert before_close.held + before_close.evicted_size == before_close.created
+        rt.run(bounded.close())
+        assert bounded.stats().closed == bounded.stats().created
+    finally:
+        rt.run(bounded.close())
+
+
 def test_logs_each_identity_in_as_itself(rt: Runtime, clock: Clock) -> None:
     p = pool(rt, clock)
     rt.run(p.session(Tm1Identity.impersonating("alice")).execute(SERVER))
@@ -409,3 +492,99 @@ def test_pools_per_user_application_sessions(rt: Runtime, clock: Clock) -> None:
         assert auth_bodies == [{"User": "alice"}, {"User": "bob"}]
     finally:
         rt.run(p.close())
+
+
+def test_waits_for_in_flight_evicted_close_when_pool_closes(rt: Runtime, clock: Clock) -> None:
+    p = pool(rt, clock)
+    if rt.flavor == "sync":
+        close_arrived, close_release = threading.Event(), threading.Event()
+
+        def respond(request: httpx2.Request) -> httpx2.Response:
+            if target(request) == CLOSE:
+                close_arrived.set()
+                assert close_release.wait(10)
+                return httpx2.Response(204)
+            return httpx2.Response(200, json={"Name": "tm1"})
+
+        rt.fake.respond = respond
+        alice = p.session(Tm1Identity.impersonating("alice"))
+        alice.execute(SERVER)
+
+        clock.advance(600)
+        p.evict_expired()
+        clock.advance(30)
+        evict_errors: list[BaseException] = []
+        close_errors: list[BaseException] = []
+
+        def run_evict() -> None:
+            try:
+                p.evict_expired()
+            except BaseException as e:  # noqa: BLE001
+                evict_errors.append(e)
+
+        def run_close() -> None:
+            try:
+                p.close()
+            except BaseException as e:  # noqa: BLE001
+                close_errors.append(e)
+
+        evictor = threading.Thread(target=run_evict, daemon=True)
+        closer = threading.Thread(target=run_close, daemon=True)
+        try:
+            evictor.start()
+            assert close_arrived.wait(5)
+            assert p.stats().closing == 1
+            assert p.stats().closed == 0
+
+            closer.start()
+            closer.join(0.05)
+            assert closer.is_alive(), "pool.close() waits for the in-flight evicted close"
+        finally:
+            close_release.set()
+            evictor.join(5)
+            closer.join(5)
+        assert not evictor.is_alive() and not closer.is_alive()
+        assert not evict_errors, evict_errors
+        assert not close_errors, close_errors
+    else:
+        close_arrived_async, close_release_async = asyncio.Event(), asyncio.Event()
+
+        async def respond_async(request: httpx2.Request) -> httpx2.Response:
+            if target(request) == CLOSE:
+                close_arrived_async.set()
+                await close_release_async.wait()
+                return httpx2.Response(204)
+            return httpx2.Response(200, json={"Name": "tm1"})
+
+        rt.fake.respond = respond_async
+        alice = p.session(Tm1Identity.impersonating("alice"))
+        rt.run(alice.execute(SERVER))
+        clock.advance(600)
+        rt.run(p.evict_expired())
+        clock.advance(30)
+
+        async def scenario() -> None:
+            evictor = asyncio.create_task(p.evict_expired())
+            closer: asyncio.Task[None] | None = None
+            try:
+                await asyncio.wait_for(close_arrived_async.wait(), 5)
+                assert p.stats().closing == 1
+                assert p.stats().closed == 0
+
+                closer = asyncio.create_task(p.close())
+                await asyncio.sleep(0.02)
+                assert not closer.done(), "pool.close() waits for the in-flight evicted close"
+                close_release_async.set()
+                await asyncio.wait_for(asyncio.gather(evictor, closer), 5)
+            finally:
+                close_release_async.set()
+                for task in (evictor, closer):
+                    if task is not None and not task.done():
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+
+        rt.run(scenario())
+
+    assert closes(rt) == 1
+    assert p.stats().closing == 0
+    assert p.stats().closed == p.stats().created
