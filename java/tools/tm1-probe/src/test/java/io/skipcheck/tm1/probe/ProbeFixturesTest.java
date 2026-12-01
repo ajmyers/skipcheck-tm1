@@ -81,7 +81,8 @@ class ProbeFixturesTest {
 									 {"Ordinal": 1, "DrillthroughScripts": [{"@odata.type": "#ibm.tm1.api.v1.RelationalDrillthrough", "Name": "SkipcheckProbeToSql"}]}]}""");
 					case CONTEXT + "/Breakpoints" -> FakeTm1.Reply.ok("""
 							{"value": [{"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint", "ID": 3},
-							 {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", "ID": 1},
+							 {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", "ID": 10},
+							 {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", "ID": 9},
 							 {"@odata.type": "#ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint", "ID": 2}]}""");
 					default -> FakeTm1.Reply.ok("{\"value\": []}");
 				};
@@ -110,7 +111,13 @@ class ProbeFixturesTest {
 						  "Name": "SkipcheckProbeProcessRef"},
 						 {"@odata.type": "#ibm.tm1.api.v1.Link", "ID": "SkipcheckProbeLink.extr", "Name": "SkipcheckProbeLink"}]}""",
 						true, sent))) {
-			seeds = ProbeFixtures.create(new ProbeClient(tm1.url(), "Basic x"), l -> {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			seeds = ProbeFixtures.create(client, l -> {
+			});
+			// The debug context is pause's: create leaves nothing locked
+			assertThat(sent).noneMatch(s -> s.contains("tm1.Debug"));
+			assertThat(seeds.later()).doesNotContainKey(ProbeFixtures.DEBUG_CONTEXT);
+			seeds = ProbeFixtures.pause(client, seeds, l -> {
 			});
 		}
 		String folder = FOLDER;
@@ -123,7 +130,8 @@ class ProbeFixturesTest {
 				Map.entry("ibm.tm1.api.v1.RelationalDrillthrough",
 						"Cellsets('drill')/Cells(1)/DrillthroughScripts('SkipcheckProbeToSql')"),
 				Map.entry(ProbeFixtures.DEBUG_CONTEXT, CONTEXT),
-				Map.entry("ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", CONTEXT + "/Breakpoints(1)"),
+				// The lowest ID by number: 9, not 10
+				Map.entry("ibm.tm1.api.v1.ProcessDebugContextLineBreakpoint", CONTEXT + "/Breakpoints(9)"),
 				Map.entry("ibm.tm1.api.v1.ProcessDebugContextDataBreakpoint", CONTEXT + "/Breakpoints(2)"),
 				Map.entry("ibm.tm1.api.v1.ProcessDebugContextLockBreakpoint", CONTEXT + "/Breakpoints(3)"));
 		// A breakpoint of each kind, each with its own ID
@@ -138,7 +146,8 @@ class ProbeFixturesTest {
 		try (FakeTm1 tm1 = new FakeTm1(server("""
 				{"value": [{"@odata.type": "#ibm.tm1.api.v1.ProcessReference", "Name": "SkipcheckProbeProcessRef"}]}""",
 				false, sent))) {
-			seeds = ProbeFixtures.create(new ProbeClient(tm1.url(), "Basic x"), log::add);
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			seeds = ProbeFixtures.pause(client, ProbeFixtures.create(client, log::add), log::add);
 		}
 		assertThat(seeds.later())
 			.containsEntry("ibm.tm1.api.v1.ProcessReference",
@@ -147,6 +156,51 @@ class ProbeFixturesTest {
 			.containsKey("ibm.tm1.api.v1.CubeDrillthrough");
 		assertThat(log).singleElement().asString().contains("debug context").contains("TI debugging is disabled");
 		assertThat(sent).noneMatch(s -> s.contains("/Breakpoints"));
+	}
+
+	@Test
+	void takesAContextForEndedOnAnyAnswerButRunningPausedOrNone() {
+		// TM1's statuses: Unknown, Running, Paused, Complete
+		assertThat(ProbeFixtures.ended(200, "Complete")).isTrue();
+		assertThat(ProbeFixtures.ended(200, "Unknown")).isTrue();
+		assertThat(ProbeFixtures.ended(404, "")).isTrue();
+		assertThat(ProbeFixtures.ended(400, "")).isTrue();
+		assertThat(ProbeFixtures.ended(200, "Running")).isFalse();
+		assertThat(ProbeFixtures.ended(200, "Paused")).isFalse();
+		// What says nothing of the context: the session refused, a throttle, a server
+		// error, no answer
+		assertThat(ProbeFixtures.ended(401, "")).isFalse();
+		assertThat(ProbeFixtures.ended(429, "")).isFalse();
+		assertThat(ProbeFixtures.ended(503, "")).isFalse();
+		assertThat(ProbeFixtures.ended(0, "")).isFalse();
+	}
+
+	@Test
+	void endsAContextTm1NoLongerHasWithoutContinuingIt() throws Exception {
+		List<String> sent = new CopyOnWriteArrayList<>();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			sent.add(method + " " + target);
+			return new FakeTm1.Reply(400, ProbeClient.JSON.readTree("{\"error\": {\"code\": \"278\"}}"));
+		})) {
+			ProbeFixtures.release(new ProbeClient(tm1.url(), "Basic x"), paused());
+		}
+		assertThat(sent).noneMatch(s -> s.contains("tm1.Continue"));
+	}
+
+	@Test
+	void leavesThePausedProcessWhenItsContextDidntEnd() throws Exception {
+		List<String> sent = new CopyOnWriteArrayList<>();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> {
+			sent.add(method + " " + target);
+			return method.equals("GET") ? FakeTm1.Reply.ok("{\"value\": []}") : new FakeTm1.Reply(204, null);
+		})) {
+			ProbeClient client = new ProbeClient(tm1.url(), "Basic x");
+			ProbeFixtures.delete(client, true);
+			assertThat(sent).contains("DELETE Processes('SkipcheckProbeDebug')")
+				.doesNotContain("DELETE Processes('SkipcheckProbePaused')");
+			ProbeFixtures.delete(client);
+			assertThat(sent).contains("DELETE Processes('SkipcheckProbePaused')");
+		}
 	}
 
 	@Test

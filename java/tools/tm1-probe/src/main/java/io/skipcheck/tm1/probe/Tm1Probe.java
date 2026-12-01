@@ -152,10 +152,22 @@ public final class Tm1Probe {
 		NavigableSet<String> checked = new ConcurrentSkipListSet<>();
 		NavigableMap<String, NavigableMap<String, ProbeReport.Navigation>> navigations = new ConcurrentSkipListMap<>();
 		WriteProbe.Result writes;
-		List<ProbeFixtures.Seeds> seeds = onEachServer(client -> ProbeFixtures.create(client, log));
+		// Per server, whether its paused process is still locked by a debug context
+		boolean[] locked = new boolean[servers.size()];
 		Throwable failure = null;
 		try {
+			// Debug contexts only once every server's fixtures are made: a failure making
+			// them leaves nothing paused
+			List<ProbeFixtures.Seeds> seeds = new ArrayList<>(
+					onEachServer(client -> ProbeFixtures.create(client, log)));
 			try {
+				for (int s = 0; s < servers.size(); s++) {
+					// Locked until it's known no context started: one whose ID was lost
+					// would still hold the process
+					locked[s] = true;
+					seeds.set(s, ProbeFixtures.pause(servers.get(s), seeds.get(s), log));
+					locked[s] = seeds.get(s).later().containsKey(ProbeFixtures.DEBUG_CONTEXT);
+				}
 				onEachServer(client -> {
 					int share = servers.indexOf(client);
 					probe(share, seeds.get(share), candidates, undeclared, navigations, refused, unverifiable,
@@ -164,11 +176,13 @@ public final class Tm1Probe {
 				});
 			}
 			catch (Throwable t) {
-				release(seeds, t);
+				release(seeds, locked, t);
 				throw t;
 			}
-			// Before anything else touches the fixtures: the paused process is locked
-			release(seeds, null);
+			// Before anything else touches the fixtures: the paused process is locked. A
+			// context that won't end is logged, not thrown: the names are probed, and
+			// nothing else uses its process
+			release(seeds, locked, null);
 			inherited(undeclared, navigations);
 			// After the names: the writes select the undeclared properties too
 			writes = new WriteProbe(servers.get(0), metadata, undeclared, navigations, WriteProbe.bundledCases(),
@@ -182,9 +196,14 @@ public final class Tm1Probe {
 		finally {
 			boolean interrupted = Thread.interrupted();
 			try {
-				for (ProbeClient client : servers) {
+				for (int s = 0; s < servers.size(); s++) {
+					ProbeClient client = servers.get(s);
 					try {
-						ProbeFixtures.delete(client);
+						if (locked[s]) {
+							log.accept("Leaving " + ProbeFixtures.PREFIX + "Paused on server " + (s + 1)
+									+ ": its debug context didn't end, and deleting it would wait until TM1 restarts");
+						}
+						ProbeFixtures.delete(client, locked[s]);
 					}
 					catch (Throwable cleanupError) {
 						if (failure != null) {
@@ -207,30 +226,29 @@ public final class Tm1Probe {
 	}
 
 	/**
-	 * Ends each server's paused debug context, every one tried whatever another does.
-	 * @param failure what's already failing, to add a failure here to, or null to throw
-	 * the first
+	 * Ends each server's paused debug context, every one tried whatever another does, and
+	 * marks it unlocked. One that won't end stays marked: it's added to {@code failure}
+	 * where there is one, else logged.
+	 * @param locked per server, whether its paused process is still locked
+	 * @param failure what's already failing, or null
 	 */
-	private void release(List<ProbeFixtures.Seeds> seeds, @Nullable Throwable failure) {
-		RuntimeException first = null;
+	void release(List<ProbeFixtures.Seeds> seeds, boolean[] locked, @Nullable Throwable failure) {
 		for (int s = 0; s < servers.size(); s++) {
+			if (!locked[s]) {
+				continue;
+			}
 			try {
 				ProbeFixtures.release(servers.get(s), seeds.get(s));
+				locked[s] = false;
 			}
 			catch (RuntimeException e) {
 				if (failure != null) {
 					failure.addSuppressed(e);
 				}
-				else if (first == null) {
-					first = e;
-				}
 				else {
-					first.addSuppressed(e);
+					log.accept("Server " + (s + 1) + ": " + e.getMessage());
 				}
 			}
-		}
-		if (first != null) {
-			throw first;
 		}
 	}
 
@@ -302,8 +320,9 @@ public final class Tm1Probe {
 	 */
 	public ProbeReport runWrites(ProbeReport earlier) {
 		ProbeClient first = servers.get(0);
-		ProbeFixtures.release(first, ProbeFixtures.create(first, log));
 		try {
+			// No debug context: the writes start their own, and the names aren't probed
+			ProbeFixtures.create(first, log);
 			return earlier.withWrites(new WriteProbe(first, metadata, earlier.undeclared(), earlier.targets(),
 					WriteProbe.bundledCases(), ProbeFixtures.PREFIX, log)
 				.run());

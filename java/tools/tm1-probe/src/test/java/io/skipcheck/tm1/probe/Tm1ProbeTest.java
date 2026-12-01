@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.jupiter.api.Test;
 
@@ -152,6 +153,61 @@ class Tm1ProbeTest {
 		// Not a subtype: its own, though the same name
 		assertThat(undeclared.get("Cube")).containsOnlyKeys("Attributes");
 		assertThat(navigations).containsOnlyKeys("Entry");
+	}
+
+	/**
+	 * A server that takes every fixture, or refuses a cube; what it was sent goes to
+	 * {@code sent}.
+	 */
+	private static FakeTm1.Handler fixtures(boolean refusesCubes, List<String> sent) {
+		return (method, target, body) -> {
+			sent.add(method + " " + target);
+			if (method.equals("GET")) {
+				return FakeTm1.Reply.ok("{\"value\": []}");
+			}
+			if (method.equals("POST") && target.equals("Cubes") && refusesCubes) {
+				return FakeTm1.Reply.refused();
+			}
+			if (method.equals("POST") && target.equals("ExecuteMDX")) {
+				return new FakeTm1.Reply(201, ProbeClient.JSON.readTree("{\"ID\": \"cs\"}"));
+			}
+			return new FakeTm1.Reply(201, ProbeClient.JSON.createObjectNode());
+		};
+	}
+
+	@Test
+	void startsNoDebugContextWhereAServerRefusesAFixtureAndCleansUpEvery() throws Exception {
+		List<String> first = new CopyOnWriteArrayList<>();
+		List<String> second = new CopyOnWriteArrayList<>();
+		try (FakeTm1 one = new FakeTm1(fixtures(false, first)); FakeTm1 two = new FakeTm1(fixtures(true, second))) {
+			Tm1Probe probe = new Tm1Probe(
+					List.of(new ProbeClient(one.url(), "Basic x"), new ProbeClient(two.url(), "Basic x")),
+					CsdlParser.parse(METADATA), 1, l -> {
+					});
+			assertThatThrownBy(() -> probe.run(new byte[0], List.of(), false))
+				.hasStackTraceContaining("TM1 refused a fixture");
+		}
+		// The context would have held the first server's process locked, with nothing to
+		// end it
+		assertThat(first).noneMatch(s -> s.contains("tm1.Debug"));
+		assertThat(second).noneMatch(s -> s.contains("tm1.Debug"));
+		assertThat(first).contains("DELETE Processes('SkipcheckProbePaused')");
+	}
+
+	@Test
+	void logsAContextThatWontEndAndKeepsItsProcessLocked() throws Exception {
+		List<String> log = new CopyOnWriteArrayList<>();
+		try (FakeTm1 tm1 = new FakeTm1((method, target, body) -> target.endsWith("?$select=Status")
+				? FakeTm1.Reply.ok("{\"Status\": \"Running\"}") : new FakeTm1.Reply(204, null))) {
+			Tm1Probe probe = new Tm1Probe(List.of(new ProbeClient(tm1.url(), "Basic x")), CsdlParser.parse(METADATA), 1,
+					log::add);
+			boolean[] locked = { true };
+			probe.release(List.of(new ProbeFixtures.Seeds(Map.of(),
+					Map.of(ProbeFixtures.DEBUG_CONTEXT, "ProcessDebugContexts('c')"))), locked, null);
+			// Not thrown: the names already probed are kept, and the process left alone
+			assertThat(locked).containsExactly(true);
+			assertThat(log).singleElement().asString().contains("ProcessDebugContexts('c')").contains("Running");
+		}
 	}
 
 	@Test

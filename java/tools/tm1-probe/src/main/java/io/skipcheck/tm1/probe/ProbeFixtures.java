@@ -2,6 +2,9 @@
 
 package io.skipcheck.tm1.probe;
 
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -202,6 +205,9 @@ public final class ProbeFixtures {
 		return new String[] { method, path, body };
 	}
 
+	/** The process a debug context holds, in {@link #DELETES}. */
+	private static final String PAUSED = "Processes('%1$sPaused')";
+
 	/** The seed of the paused debug context, which {@link #release} ends. */
 	static final String DEBUG_CONTEXT = "ibm.tm1.api.v1.ProcessDebugContext";
 
@@ -250,9 +256,10 @@ public final class ProbeFixtures {
 
 	/**
 	 * Creates the fixtures, after deleting any a previous run left, and what the walk
-	 * starts from for the types it doesn't reach: a debug context, left paused until
-	 * {@link #release}, and an entity of each subtype the fixtures hold. Those are made
-	 * where TM1 allows: one it refuses is logged, and its types go unchecked.
+	 * starts from for the types it doesn't reach: an entity of each subtype the fixtures
+	 * hold. Those are made where TM1 allows: one it refuses is logged, and its types go
+	 * unchecked. The debug context is {@link #pause}'s, once every server's fixtures are
+	 * made, so a failure here leaves nothing locked.
 	 * @param client the server's client
 	 * @param log where a refusal of what's made for the seeds goes
 	 * @return the entities to start walking from
@@ -285,18 +292,33 @@ public final class ProbeFixtures {
 		bySubtype(client, "Contents('Applications')/Contents('" + PREFIX + "Folder')/Contents", List.of("ID", "Name"),
 				later, log);
 		drills(client, later, log);
-		debug(client, later, log);
 		return new Seeds(Map.of("ibm.tm1.api.v1.Cellset", "Cellsets('" + id.asString() + "')"), later);
 	}
 
 	/**
-	 * Ends the paused debug context, if {@link #create} started one: deletes its
-	 * breakpoints, then continues it until it's complete. Only that releases its process:
-	 * closing the session doesn't, and a later change of the process waits until TM1
-	 * restarts.
+	 * Starts a debug context on {@value #PREFIX}Paused, with a breakpoint of each kind,
+	 * for the walk to start from. It holds the process locked until {@link #release} ends
+	 * it. One TM1 refuses is logged, and its types go unchecked.
 	 * @param client the server's client
 	 * @param seeds what {@link #create} returned
-	 * @throws IllegalStateException if the context doesn't complete
+	 * @param log where a refusal goes
+	 * @return the seeds, with the debug context and its breakpoints if TM1 started one
+	 */
+	public static Seeds pause(ProbeClient client, Seeds seeds, Consumer<String> log) {
+		Map<String, String> later = new TreeMap<>(seeds.later());
+		debug(client, later, log);
+		return new Seeds(seeds.start(), later);
+	}
+
+	/**
+	 * Ends the paused debug context, if {@link #pause} started one: deletes its
+	 * breakpoints, then continues it until it's no longer running or paused, or TM1 no
+	 * longer has it. Only that releases its process: closing the session doesn't, and a
+	 * later change of the process waits until TM1 restarts.
+	 * @param client the server's client
+	 * @param seeds what {@link #pause} returned
+	 * @throws IllegalStateException if the context is still running or paused after about
+	 * ten seconds, or TM1 doesn't say
 	 */
 	public static void release(ProbeClient client, Seeds seeds) {
 		String context = seeds.later().get(DEBUG_CONTEXT);
@@ -309,14 +331,18 @@ public final class ProbeFixtures {
 				client.send("DELETE", context + "/Breakpoints(" + breakpoint.path("ID").asString() + ")", null);
 			}
 		}
+		String last = "";
 		for (int attempt = 0; attempt < 100; attempt++) {
-			ProbeClient.Answer status = client.get(context + "?$select=Status");
-			// Gone, or complete
-			if (status.status() == 404 || (status.ok() && status.body() != null
-					&& "Complete".equals(status.body().path("Status").asString("")))) {
+			ProbeClient.Answer answer = client.get(context + "?$select=Status");
+			String status = answer.ok() && answer.body() != null ? answer.body().path("Status").asString("") : "";
+			if (ended(answer.status(), status)) {
 				return;
 			}
-			client.send("POST", context + "/tm1.Continue", ProbeClient.JSON.createObjectNode());
+			last = answer.status() + (status.isEmpty() ? "" : " " + status);
+			// Only a paused one takes a Continue: a running one is on its way
+			if (status.equals("Paused")) {
+				client.send("POST", context + "/tm1.Continue", ProbeClient.JSON.createObjectNode());
+			}
 			try {
 				Thread.sleep(100);
 			}
@@ -325,8 +351,24 @@ public final class ProbeFixtures {
 				throw new IllegalStateException("Interrupted ending the debug context " + context, e);
 			}
 		}
-		throw new IllegalStateException("The debug context " + context + " didn't complete: " + PREFIX
+		throw new IllegalStateException("The debug context " + context + " didn't end (last " + last + "): " + PREFIX
 				+ "Paused stays locked until TM1 restarts");
+	}
+
+	/**
+	 * Whether a debug context has ended, by what TM1 answers a read of its status: a
+	 * refusal that says it isn't there (a 4xx but a refusal of the session or a
+	 * throttle), or a status other than {@code Running} and {@code Paused}
+	 * ({@code Complete}, {@code Unknown}). A server error, or no answer, says nothing.
+	 */
+	static boolean ended(int httpStatus, String status) {
+		if (httpStatus >= 400 && httpStatus < 500) {
+			return httpStatus != 401 && httpStatus != 403 && httpStatus != 408 && httpStatus != 429;
+		}
+		if (httpStatus < 200 || httpStatus >= 300) {
+			return false;
+		}
+		return !status.equals("Running") && !status.equals("Paused");
 	}
 
 	/** A cell's drillthrough scripts, one of each kind. */
@@ -395,28 +437,28 @@ public final class ProbeFixtures {
 	 */
 	private static void bySubtype(ProbeClient client, String collection, List<String> keys, Map<String, String> seeds,
 			Consumer<String> log) {
-		record Member(String path, String type) {
-		}
 		ProbeClient.Answer answer = client.get(collection);
 		if (!answer.ok() || answer.body() == null) {
 			log.accept("TM1 didn't list " + collection + " (" + answer.status() + ": " + answer.body()
 					+ "): its types go unchecked");
 			return;
 		}
-		Map<String, Member> sorted = new TreeMap<>();
+		List<JsonNode[]> members = new ArrayList<>();
 		for (JsonNode member : answer.body().path("value")) {
-			JsonNode value = keys.stream()
+			keys.stream()
 				.map(member::get)
 				.filter(v -> v != null && !v.isNull())
 				.findFirst()
-				.orElse(null);
-			if (value != null) {
-				String literal = value.isString() ? "'" + value.asString().replace("'", "''") + "'" : value.asString();
-				sorted.put(value.asString(),
-						new Member(collection + "(" + literal + ")", member.path("@odata.type").asString("")));
-			}
+				.ifPresent(key -> members.add(new JsonNode[] { key, member }));
 		}
-		sorted.values().forEach(m -> seed(seeds, m.type(), m.path()));
+		// Numbers in numeric order (a breakpoint's ID), before strings in theirs
+		members.sort(Comparator.comparing((JsonNode[] m) -> !m[0].isNumber())
+			.thenComparing(m -> m[0].isNumber() ? m[0].decimalValue() : BigDecimal.ZERO)
+			.thenComparing(m -> m[0].isNumber() ? "" : m[0].asString()));
+		for (JsonNode[] m : members) {
+			String literal = m[0].isString() ? "'" + m[0].asString().replace("'", "''") + "'" : m[0].asString();
+			seed(seeds, m[1].path("@odata.type").asString(""), collection + "(" + literal + ")");
+		}
 	}
 
 	/** An entity to start from for its type, the first given. */
@@ -431,6 +473,17 @@ public final class ProbeFixtures {
 	 * @param client the server's client
 	 */
 	public static void delete(ProbeClient client) {
+		delete(client, false);
+	}
+
+	/**
+	 * Deletes the fixtures; missing ones are skipped.
+	 * @param client the server's client
+	 * @param locked whether {@value #PREFIX}Paused is still held by a debug context
+	 * {@link #release} couldn't end: it's left, as deleting it would wait until TM1
+	 * restarts
+	 */
+	public static void delete(ProbeClient client, boolean locked) {
 		// Deleting the cube leaves its annotations behind
 		ProbeClient.Answer annotations = client.get("Annotations");
 		if (annotations.ok() && annotations.body() != null) {
@@ -441,6 +494,9 @@ public final class ProbeFixtures {
 			}
 		}
 		for (String path : DELETES) {
+			if (locked && path.equals(PAUSED)) {
+				continue;
+			}
 			client.send("DELETE", path.formatted(PREFIX), null);
 		}
 	}
