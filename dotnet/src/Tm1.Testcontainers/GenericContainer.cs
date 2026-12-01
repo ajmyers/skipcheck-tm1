@@ -42,6 +42,9 @@ public abstract class GenericContainer<TSelf> : IStartable, IGenericContainer
     private WaitFor? wait;
     private IContainer? container;
 
+    // What's left to do once it stops, once for each key: removing a network an engine made and left under it
+    private readonly Dictionary<Network, Func<Task>> afterStop = [];
+
     /// <summary>A container of <paramref name="image"/>.</summary>
     protected GenericContainer(string image)
     {
@@ -76,6 +79,21 @@ public abstract class GenericContainer<TSelf> : IStartable, IGenericContainer
 
     /// <inheritdoc/>
     public virtual bool IsRunning => container is { State: TestcontainersStates.Running };
+
+    /// <summary>Whether it's created in Docker, running or not: Docker won't remove a network a container is on.</summary>
+    internal virtual bool IsCreated => container is not null;
+
+    bool IGenericContainer.IsCreated => IsCreated;
+
+    /// <summary>Has <paramref name="action"/> run once it next stops: once for <paramref name="key"/>, however often it's
+    /// asked for.</summary>
+    void IGenericContainer.AfterStop(Network key, Func<Task> action)
+    {
+        lock (afterStop)
+        {
+            afterStop[key] = action;
+        }
+    }
 
     /// <summary>The host its ports are mapped on.</summary>
     public string Host => Container.Hostname;
@@ -258,12 +276,51 @@ public abstract class GenericContainer<TSelf> : IStartable, IGenericContainer
     /// <inheritdoc/>
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
-        if (container is { } c)
+        try
         {
-            container = null;
-            await c.DisposeAsync().ConfigureAwait(false);
+            if (container is { } c)
+            {
+                container = null;
+                await c.DisposeAsync().ConfigureAwait(false);
+            }
         }
-        await StoppedAsync(cancellationToken).ConfigureAwait(false);
+        finally
+        {
+            // Whatever removing the container said: what it leaves behind isn't left
+            try
+            {
+                await StoppedAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await RunAfterStopAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Runs and forgets what was asked to run once it stopped. Whatever an action says, the container is
+    /// stopped: a network Docker won't remove doesn't fail the stop.</summary>
+    private async Task RunAfterStopAsync()
+    {
+        List<Func<Task>> pending;
+        lock (afterStop)
+        {
+            pending = [.. afterStop.Values];
+            afterStop.Clear();
+        }
+        foreach (var action in pending)
+        {
+#pragma warning disable CA1031 // cleanup for another container: this one is stopped whatever it says
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // Testcontainers removes what's left when the run ends
+            }
+#pragma warning restore CA1031
+        }
     }
 
     /// <summary>Stops it.</summary>
@@ -441,6 +498,16 @@ internal interface IGenericContainer
     IReadOnlyList<int> ExposedPorts { get; }
 
     IReadOnlyList<string> NetworkAliases { get; }
+
+    Network? Network { get; }
+
+    IReadOnlyCollection<IStartable> Dependencies { get; }
+
+    /// <summary>Whether it's created in Docker, running or not.</summary>
+    bool IsCreated { get; }
+
+    /// <summary>Has <paramref name="action"/> run once it next stops: once for <paramref name="key"/>.</summary>
+    void AfterStop(Network key, Func<Task> action);
 
     /// <summary>Its labels, with the one every container of this library has.</summary>
     IReadOnlyDictionary<string, string> Labels { get; }

@@ -728,8 +728,7 @@ public class Tm1EngineWiringTests : TempDir
     [Fact]
     public async Task AStartThatFailsLeavesItsPassThroughServerWhereItIs()
     {
-        // Not Java's: there the engine's network isn't removed with a start that failed. The server is the caller's,
-        // and keeps the network the engine made, which it's on
+        // The server is the caller's, and keeps the network the engine made, which it's on
         var server = new Tm1ServerContainer(Tm1Server);
         var engine = new FailsToStart(Source);
         engine.WithPassThrough(server);
@@ -802,12 +801,14 @@ public class Tm1EngineWiringTests : TempDir
     {
         // Fails before anything reaches Docker, with the engine and its datastore already on the
         // network this made for them
+        var own = new Recording();
         var engine = new FailsToStart(Source);
+        engine.WithOwnNetwork(own.Network);
         Assert.Equal("can't start", (await Assert.ThrowsAsync<InvalidOperationException>(() => engine.StartAsync())).Message);
-        // The network it made is gone, and it has another for the next start, its datastore with it
-        Assert.NotNull(engine.Made);
-        Assert.NotNull(engine.Network);
-        Assert.NotSame(engine.Made, engine.Network);
+        // The network it made is removed; it stays on it, its datastore with it, and a next start creates it again
+        Assert.Same(own.Network, engine.Made);
+        Assert.Equal(1, own.Removed);
+        Assert.Same(own.Network, engine.Network);
         Assert.Same(engine.Network, engine.Datastore.Network);
         Assert.Equal(1, engine.Stopped);
         Assert.False(engine.IsRunning);
@@ -821,6 +822,231 @@ public class Tm1EngineWiringTests : TempDir
         Assert.Same(network, given.Network);
         Assert.Same(network, given.Datastore.Network);
         Assert.Equal(1, given.Stopped);
+    }
+
+    [Fact]
+    public async Task LeavesItsNetworkUnderATm1ServerThatIsStillRunning()
+    {
+        var server = new CreatedServer(Tm1Server);
+        var own = new Recording();
+        var engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network).WithPassThrough(server);
+        Assert.Same(own.Network, server.Network);
+        // The server is the caller's to stop, after the engine: Docker wouldn't remove the network from under it
+        server.Created = true;
+        await engine.StopAsync();
+        Assert.Equal(0, own.Removed);
+        server.Created = false;
+        await engine.StopAsync();
+        Assert.Equal(1, own.Removed);
+    }
+
+    [Fact]
+    public async Task ATm1ServerLeftOnTheEnginesNetworkRemovesItWhenItStops()
+    {
+        var server = new CreatedServer(Tm1Server);
+        var own = new Recording();
+        var engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network).WithPassThrough(server);
+        server.Created = true;
+        // Twice: the network is handed over once
+        await engine.StopAsync();
+        await engine.StopAsync();
+        Assert.Equal(0, own.Removed);
+        // The caller stops the server after the engine: the network isn't left in Docker
+        await server.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+        await server.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+
+        // With Cognos on it too (WithCamSecurity after WithPassThrough), whichever stops last
+        var cognos = new CreatedCognos();
+        server = new CreatedServer(Tm1Server);
+        own = new Recording();
+        engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network).WithPassThrough(server);
+        server.WithCamSecurity(cognos, "admin");
+        Assert.Same(own.Network, cognos.Network);
+        server.Created = true;
+        cognos.Created = true;
+        await engine.StopAsync();
+        await server.StoppedByTheCaller();
+        Assert.Equal(0, own.Removed);
+        await cognos.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+
+        // An engine started again on it keeps it, and removes it at its own stop
+        server = new CreatedServer(Tm1Server);
+        own = new Recording();
+        var again = new CreatedEngine(Source);
+        again.WithOwnNetwork(own.Network).WithPassThrough(server);
+        server.Created = true;
+        await again.StopAsync();
+        again.Created = true;
+        await server.StoppedByTheCaller();
+        Assert.Equal(0, own.Removed);
+        again.Created = false;
+        await again.StopAsync();
+        Assert.Equal(1, own.Removed);
+
+        // A network Docker won't remove doesn't fail the server's stop
+        server = new CreatedServer(Tm1Server);
+        var stuck = new Recording(refuses: true);
+        engine = new Tm1EngineContainer(Source).WithOwnNetwork(stuck.Network).WithPassThrough(server);
+        server.Created = true;
+        await engine.StopAsync();
+        await server.StoppedByTheCaller();
+        Assert.Equal(1, stuck.Removed);
+
+        // And a network the engine was given is never the engine's, or the server's, to remove
+        var given = new Recording();
+        server = new CreatedServer(Tm1Server);
+        server.WithNetwork(given.Network);
+        engine = new Tm1EngineContainer(Source).WithPassThrough(server);
+        Assert.Same(given.Network, engine.Network);
+        server.Created = true;
+        await engine.StopAsync();
+        await server.StoppedByTheCaller();
+        Assert.Equal(0, given.Removed);
+    }
+
+    [Fact]
+    public async Task AKeycloakLeftOnTheEnginesNetworkRemovesItWhenItStops()
+    {
+        var keycloak = new CreatedKeycloak();
+        var own = new Recording();
+        var engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network).WithOAuth2(keycloak);
+        keycloak.Created = true;
+        await engine.StopAsync();
+        await engine.StopAsync();
+        Assert.Equal(0, own.Removed);
+        // The caller stops the Keycloak after the engine: the network isn't left in Docker
+        await keycloak.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+        await keycloak.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+
+        // A network the Keycloak brought stays
+        var given = new Recording();
+        var placed = new CreatedKeycloak();
+        placed.WithNetwork(given.Network);
+        var joining = new Tm1EngineContainer(Source).WithOAuth2(placed);
+        placed.Created = true;
+        await joining.StopAsync();
+        await placed.StoppedByTheCaller();
+        Assert.Equal(0, given.Removed);
+    }
+
+    [Fact]
+    public async Task AFailedStartLeavesItsNetworkToTheTm1ServerItStarted()
+    {
+        var server = new StartedServer(Tm1Server);
+        // Creating it fails: the datastore can't start, and nothing here reaches Docker
+        var own = new Recording(createFails: true);
+        var engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network).WithPassThrough(server);
+        await Assert.ThrowsAnyAsync<Exception>(() => engine.StartAsync());
+        Assert.True(server.Created);
+        // The server the engine started is the caller's to stop, and takes the network with it
+        Assert.Equal(0, own.Removed);
+        await server.StoppedByTheCaller();
+        Assert.Equal(1, own.Removed);
+    }
+
+    [Fact]
+    public async Task RemovesItsOwnNetworkWhenItStops()
+    {
+        var own = new Recording();
+        var engine = new Tm1EngineContainer(Source).WithOwnNetwork(own.Network);
+        await engine.StopAsync();
+        Assert.Equal(1, own.Removed);
+        // A network it was given stays
+        var given = new Recording();
+        var joining = new Tm1EngineContainer(Source).WithNetwork(given.Network);
+        await joining.StopAsync();
+        Assert.Equal(0, given.Removed);
+    }
+
+    /// <summary>A network that counts how often it's removed, and can refuse; never in Docker.</summary>
+    private sealed class Recording
+    {
+        public Recording(bool refuses = false, bool createFails = false)
+        {
+            Network = Network.Fake(
+                () => createFails ? Task.FromException(new InvalidOperationException("no Docker here")) : Task.CompletedTask,
+                () =>
+                {
+                    Removed++;
+                    return refuses ? ValueTask.FromException(new InvalidOperationException("the network has active endpoints")) : ValueTask.CompletedTask;
+                }
+            );
+        }
+
+        public Network Network { get; }
+
+        public int Removed { get; private set; }
+    }
+
+    /// <summary>A TM1 server that's created in Docker, as far as a stop asks, until the caller stops it.</summary>
+    private class CreatedServer(Tm1Source source) : Tm1ServerContainer(source)
+    {
+        public bool Created { get; set; }
+
+        internal override bool IsCreated => Created;
+
+        public Task StoppedByTheCaller()
+        {
+            Created = false;
+            return StopAsync();
+        }
+    }
+
+    /// <summary>A TM1 server that's created when it's started, as far as the engine can tell.</summary>
+    private sealed class StartedServer(Tm1Source source) : CreatedServer(source), IStartable
+    {
+        public new Task StartAsync(CancellationToken cancellationToken = default)
+        {
+            Created = true;
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>As <see cref="CreatedServer"/>, for Keycloak.</summary>
+    private sealed class CreatedKeycloak : KeycloakContainer
+    {
+        public bool Created { get; set; }
+
+        internal override bool IsCreated => Created;
+
+        public Task StoppedByTheCaller()
+        {
+            Created = false;
+            return StopAsync();
+        }
+    }
+
+    /// <summary>As <see cref="CreatedServer"/>, for Cognos, with an administrator.</summary>
+    private sealed class CreatedCognos : CognosContainer
+    {
+        public CreatedCognos()
+            : base(new CognosSource.PrivateImage("cognos-server:test"))
+        {
+            WithUser("admin", "adminpw", "Admins");
+        }
+
+        public bool Created { get; set; }
+
+        internal override bool IsCreated => Created;
+
+        public Task StoppedByTheCaller()
+        {
+            Created = false;
+            return StopAsync();
+        }
+    }
+
+    /// <summary>An engine that can be started again, as far as a stop asks.</summary>
+    private sealed class CreatedEngine(Tm1EngineSource source) : Tm1EngineContainer(source)
+    {
+        public bool Created { get; set; }
+
+        internal override bool IsCreated => Created;
     }
 
     private sealed class FailsToStart(Tm1EngineSource source) : Tm1EngineContainer(source)

@@ -14,15 +14,31 @@ namespace Skipcheck.Tm1.Testcontainers;
 public sealed class Network : IAsyncDisposable
 {
     private readonly Func<string> name;
-    private readonly Lazy<INetwork> resource;
+    private readonly Func<INetwork> build;
     private readonly Lock creating = new();
+    private Lazy<INetwork> resource;
     private Task? created;
 
-    private Network(Func<string> name, Func<INetwork> build, bool reusable = false)
+    // A test's: what creating and removing it do, in place of asking Docker
+    private readonly Func<Task>? create;
+    private readonly Func<ValueTask>? remove;
+
+    private Network(Func<string> name, Func<INetwork> build, bool reusable = false, Func<Task>? create = null, Func<ValueTask>? remove = null)
     {
         this.name = name;
+        this.build = build;
         resource = new Lazy<INetwork>(build, LazyThreadSafetyMode.ExecutionAndPublication);
         IsReusable = reusable;
+        this.create = create;
+        this.remove = remove;
+    }
+
+    /// <summary>For a test: a network that <paramref name="create"/> creates and <paramref name="remove"/> removes, and
+    /// never Docker.</summary>
+    internal static Network Fake(Func<Task> create, Func<ValueTask> remove)
+    {
+        var name = "tm1-testcontainers-fake-" + Guid.NewGuid().ToString("N")[..12];
+        return new Network(() => name, () => throw new InvalidOperationException("A fake network isn't in Docker"), create: create, remove: remove);
     }
 
     /// <summary>A new network, with a unique name.</summary>
@@ -53,13 +69,27 @@ public sealed class Network : IAsyncDisposable
     /// <summary>The Testcontainers for .NET network.</summary>
     public INetwork Resource => resource.Value;
 
-    /// <summary>Removes it, if it was created.</summary>
+    /// <summary>Removes it, if it was created. A container that starts on it later creates it again.</summary>
     public async ValueTask DisposeAsync()
     {
-        if (created is not null)
+        if (remove is not null)
         {
-            await Resource.DisposeAsync().ConfigureAwait(false);
+            await remove().ConfigureAwait(false);
+            return;
         }
+        INetwork made;
+        lock (creating)
+        {
+            if (created is null)
+            {
+                return;
+            }
+            made = resource.Value;
+            // Made anew for the next start, as Java's network is
+            created = null;
+            resource = new Lazy<INetwork>(build, LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+        await made.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -70,7 +100,7 @@ public sealed class Network : IAsyncDisposable
     {
         lock (creating)
         {
-            created ??= Resource.CreateAsync(CancellationToken.None);
+            created ??= create is not null ? create() : Resource.CreateAsync(CancellationToken.None);
             return created.WaitAsync(cancellationToken);
         }
     }
