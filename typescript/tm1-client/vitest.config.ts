@@ -23,15 +23,20 @@ export default defineConfig({
   },
   test: {
     // With TEST_RESULTS set (./gradlew checkTypescript sets it), a JUnit report too, for
-    // scripts/test-summary.py. Naming reporters turns off the ones vitest picks itself, so its own
-    // choice is spelled out: default, and in GitHub Actions the one that annotates a pull request
-    reporters: process.env.TEST_RESULTS
-      ? [
-          "default",
-          ...(process.env.GITHUB_ACTIONS === "true" ? ["github-actions"] : []),
-          ["junit", { outputFile: `${process.env.TEST_RESULTS}/tm1-client.xml` }],
-        ]
-      : undefined,
+    // scripts/test-summary.py. Naming reporters turns off the ones vitest picks itself, so these are
+    // named: default (where vitest would pick minimal under an AI agent: Gradle's log gets the full
+    // report either way), and in GitHub Actions the one that annotates a pull request.
+    // Without it the key is left out, not set to undefined: vitest reads reporters: undefined as no
+    // reporters at all, and a failing run then printed nothing (#456)
+    ...(process.env.TEST_RESULTS
+      ? {
+          reporters: [
+            "default",
+            ...(process.env.GITHUB_ACTIONS === "true" ? ["github-actions"] : []),
+            ["junit", { outputFile: `${process.env.TEST_RESULTS}/tm1-client.xml` }],
+          ],
+        }
+      : {}),
     testTimeout: 20_000,
     // The live tests' setup may start TM1 in Docker: a bundle's first install takes minutes
     hookTimeout: 10 * 60_000,
