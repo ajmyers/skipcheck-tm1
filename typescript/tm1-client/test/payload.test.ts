@@ -127,21 +127,23 @@ describe("payloads", () => {
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
-  const payloads: [string, string, Tm1Model<unknown>][] = versions.flatMap((version) =>
-    readdirSync(join(Repo.payloads, version))
+  if (!versions.includes("11.8.35") || !versions.includes("12.6.0")) {
+    throw new Error(`expected 11.8.35 and 12.6.0 payload directories, found ${versions.join(", ")}`);
+  }
+  const payloads: [string, string, Tm1Model<unknown>][] = versions.flatMap((version) => {
+    const files = readdirSync(join(Repo.payloads, version))
       .filter((f) => f.endsWith(".json"))
-      .sort()
-      .map((f) => {
-        const stem = f.slice(0, -".json".length);
-        const type = payloadTypes[stem];
-        if (!type) throw new Error(`unmapped payload ${version}/${stem}`);
-        return [version, stem, type] as [string, string, Tm1Model<unknown>];
-      }),
-  );
+      .sort();
+    if (files.length === 0) throw new Error(`no payload files in ${version}`);
+    return files.map((f) => {
+      const stem = f.slice(0, -".json".length);
+      const type = payloadTypes[stem];
+      if (!type) throw new Error(`unmapped payload ${version}/${stem}`);
+      return [version, stem, type] as [string, string, Tm1Model<unknown>];
+    });
+  });
 
   it.each(payloads)("decodes and encodes back to the same JSON: %s/%s", (version, payload, type) => {
-    expect(versions).toContain("11.8.35");
-    expect(versions).toContain("12.6.0");
     const text = readFileSync(join(Repo.payloads, version, payload + ".json"), "utf8");
     const doc = JSON.parse(text) as Record<string, unknown>;
     const items = Array.isArray(doc["value"]) ? (doc["value"] as unknown[]) : [doc];
@@ -172,7 +174,7 @@ describe("payloads", () => {
   });
 
   it("chooses a subtype by @odata.type", () => {
-    for (const version of ["11.8.35", "12.6.0"]) {
+    for (const version of versions) {
       const views = (JSON.parse(readFileSync(join(Repo.payloads, version, "views.json"), "utf8")) as { value: View[] }).value.map((v) => readAs(View, v));
       expect(views.length).toBeGreaterThan(0);
       for (const v of views) expect(["NativeView", "MDXView"]).toContain(typeOf(View, v));

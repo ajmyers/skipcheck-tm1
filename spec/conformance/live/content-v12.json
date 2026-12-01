@@ -133,6 +133,13 @@
 		},
 		{
 			"service" : "contents",
+			"method" : "contents",
+			"params" : [ "folder", "scope", "query" ],
+			"args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [ ] }, "${app}", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }, { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" }, { "$query" : { "select" : [ "Name" ] } } ],
+			"expect" : { "count" : 4 }
+		},
+		{
+			"service" : "contents",
 			"method" : "create",
 			"params" : [ "folder", "scope", "entry" ],
 			"args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [ ] }, "${app}", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }, { "$enum" : "ContentScope", "name" : "PRIVATE", "json" : "PRIVATE" }, { "$patch" : "FolderCreate", "json" : { "@odata.type" : "#ibm.tm1.api.v1.Folder", "Name" : "mine" } } ],
@@ -262,6 +269,7 @@
 		{ "service" : "contents", "method" : "delete", "params" : [ "entry" ], "args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "session", "args" : [ ] }, "${sessionFile}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] } ] },
 		{ "service" : "contents", "method" : "delete", "params" : [ "entry" ], "args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "home", "args" : [ ] }, "${homeFile}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] } ] },
 		{ "service" : "contents", "method" : "delete", "params" : [ "entry" ], "args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "files", "args" : [ ] }, "${file}.txt", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] } ] },
+		{ "service" : "contents", "method" : "delete", "params" : [ "entry" ], "args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [ ] }, "${app}", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] }, "mine", { "$enum" : "ContentScope", "name" : "PRIVATE", "json" : "PRIVATE" } ] } ] },
 		{ "service" : "contents", "method" : "delete", "params" : [ "entry" ], "args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [ ] }, "${app}", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] } ] },
 		{ "service" : "contents", "method" : "delete", "params" : [ "entry" ], "args" : [ { "$type" : "ContentPath", "factory" : "child", "args" : [ { "$type" : "ContentPath", "factory" : "applications", "args" : [ ] }, "${other}", { "$enum" : "ContentScope", "name" : "PUBLIC", "json" : "PUBLIC" } ] } ] }
 	]

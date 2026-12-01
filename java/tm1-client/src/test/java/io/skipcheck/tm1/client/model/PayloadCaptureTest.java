@@ -24,6 +24,7 @@ import io.skipcheck.tm1.client.Tm1Request;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
 import io.skipcheck.tm1.client.session.Tm1Session;
+import io.skipcheck.tm1.client.version.Tm1Version;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
@@ -100,6 +101,9 @@ class PayloadCaptureTest {
 		if (!JSON.readTree(threads).path("value").isEmpty()) {
 			captures.put("threads", threads);
 		}
+		else {
+			Files.deleteIfExists(dir.resolve("threads.json"));
+		}
 		captures.put("contents", get(tm1, ODataPath.of("Contents"), ODataQuery.none(), false));
 		captures.put("cellset",
 				post(tm1, ODataPath.of("ExecuteMDX"),
@@ -109,7 +113,7 @@ class PayloadCaptureTest {
 							.expand("Cube"),
 						"{\"MDX\":\"SELECT {[" + MEASURE + "].[" + MEASURE + "].Members} ON 0, {[" + NAME + "].[" + NAME
 								+ "].Members} ON 1 FROM [" + NAME + "]\"}"));
-		if (schema.startsWith("12.")) {
+		if (Tm1Version.parse(schema).compareTo(Tm1Version.parse("12.0")) >= 0) {
 			captures.put("metrics",
 					get(tm1, ODataPath.functionImport("Metrics", Map.of()), ODataQuery.none().top(10), false));
 			captures.put("chore-execute-result",

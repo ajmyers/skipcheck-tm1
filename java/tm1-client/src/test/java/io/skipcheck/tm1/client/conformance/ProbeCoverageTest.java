@@ -59,7 +59,8 @@ class ProbeCoverageTest {
 		try (Stream<Path> files = Files.list(REPO.resolve("java/tm1-client/src/model/metadata"))) {
 			probes = files.filter(f -> f.getFileName().toString().matches("tm1-probe-.*\\.json")).sorted().toList();
 		}
-		assertThat(probes).isNotEmpty();
+		assertThat(probes.stream().map(p -> p.getFileName().toString()).toList()).contains("tm1-probe-11.8.35.json",
+				"tm1-probe-12.6.0.json");
 		for (Path probe : probes) {
 			JsonNode root = JSON.readTree(probe.toFile());
 			String schema = root.path("server").path("schemaVersion").asString();

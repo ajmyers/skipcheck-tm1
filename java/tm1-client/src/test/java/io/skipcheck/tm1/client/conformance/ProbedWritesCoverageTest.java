@@ -68,7 +68,8 @@ class ProbedWritesCoverageTest {
 		try (Stream<Path> files = Files.list(REPO.resolve("java/tm1-client/src/model/metadata"))) {
 			probes = files.filter(f -> f.getFileName().toString().matches("tm1-probe-.*\\.json")).sorted().toList();
 		}
-		assertThat(probes).isNotEmpty();
+		assertThat(probes.stream().map(p -> p.getFileName().toString()).toList()).contains("tm1-probe-11.8.35.json",
+				"tm1-probe-12.6.0.json");
 		for (Path probe : probes) {
 			JsonNode root = JSON.readTree(probe.toFile());
 			String file = probe.getFileName().toString();
@@ -120,7 +121,8 @@ class ProbedWritesCoverageTest {
 				}
 			}
 		}
-		assertThat(new TreeSet<>(missing)).as("applied writes no live scenario sends (add them to live/writes.json)")
+		assertThat(new TreeSet<>(missing))
+			.as("applied writes no live scenario sends (add them to live/writes.json or live/writes-v12.json)")
 			.isEmpty();
 		Set<String> listed = new TreeSet<>();
 		for (String line : Files.readAllLines(REPO.resolve("spec/conformance/probed-writes-unsent.txt"))) {
@@ -137,7 +139,7 @@ class ProbedWritesCoverageTest {
 
 	@Test
 	void versionGatedStepsOnlyCountForProbesWhereTheyApply() throws IOException {
-		JsonNode scenario = JSON.readTree("""
+		JsonNode stepGated = JSON.readTree("""
 				{
 					"name": "synthetic",
 					"steps": [
@@ -150,14 +152,39 @@ class ProbedWritesCoverageTest {
 							"tm1From": "12.0",
 							"args": [ { "$patch": "CubePatch", "json": { "ViewStorageMinTime": 5 } } ],
 							"expect": { "none": true }
+						},
+						{
+							"requires": [ "Action Cube/Reserve" ],
+							"args": [ { "$patch": "CubePatch", "json": { "AllowPersistentHolds": true } } ],
+							"expect": { "none": true }
+						},
+						{
+							"args": [ { "$patch": "CubePatch", "json": { "DrillthroughRules": "rejected" } } ],
+							"expect": { "error": { "category": "api", "status": 400 } }
 						}
 					]
 				}
 				""");
-		Map<String, Set<String>> v11 = writtenFor(List.of(scenario), Set.of(), Tm1Version.parse("11.8.03500.6"));
-		assertThat(v11.get("CubePatch")).containsExactly("Rules");
-		Map<String, Set<String>> v12 = writtenFor(List.of(scenario), Set.of(), Tm1Version.parse("12.6.7"));
+		JsonNode v12Scenario = JSON.readTree("""
+				{
+					"name": "synthetic-v12",
+					"tm1From": "12.0",
+					"steps": [
+						{
+							"args": [ { "$patch": "DimensionPatch", "json": { "AllLeavesHierarchyName": "All" } } ],
+							"expect": { "none": true }
+						}
+					]
+				}
+				""");
+		Map<String, Set<String>> v11 = writtenFor(List.of(stepGated, v12Scenario), Set.of("Action Cube/Reserve"),
+				Tm1Version.parse("11.8.03500.6"));
+		assertThat(v11.get("CubePatch")).containsExactlyInAnyOrder("Rules", "AllowPersistentHolds");
+		assertThat(v11).doesNotContainKey("DimensionPatch");
+		Map<String, Set<String>> v12 = writtenFor(List.of(stepGated, v12Scenario), Set.of(),
+				Tm1Version.parse("12.6.7"));
 		assertThat(v12.get("CubePatch")).containsExactly("ViewStorageMinTime");
+		assertThat(v12.get("DimensionPatch")).containsExactly("AllLeavesHierarchyName");
 	}
 
 	static Map<String, Set<String>> writtenFor(List<JsonNode> scenarios, Set<String> endpoints, Tm1Version product) {

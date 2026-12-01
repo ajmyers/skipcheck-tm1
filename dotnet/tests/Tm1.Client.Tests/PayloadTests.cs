@@ -79,9 +79,12 @@ public class PayloadTests
     [Fact]
     public void ChoosesASubtypeByOdataType()
     {
-        foreach (var version in new[] { "11.8.35", "12.6.0" })
+        var versions = Directory.GetDirectories(Repo.Payloads).Select(Path.GetFileName).OrderBy(v => v, StringComparer.Ordinal).ToList();
+        Assert.Contains("11.8.35", versions);
+        Assert.Contains("12.6.0", versions);
+        foreach (var version in versions)
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Payloads, version, "views.json")));
+            using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Repo.Payloads, version!, "views.json")));
             var views = doc.RootElement.GetProperty("value").EnumerateArray().Select(Tm1Json.Read<View>).ToList();
             Assert.NotEmpty(views);
             Assert.All(views, v => Assert.True(v is NativeView or MDXView));

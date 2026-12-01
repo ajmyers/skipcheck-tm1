@@ -136,7 +136,9 @@ def _without_etags(value: Any) -> Any:
 
 
 def test_chooses_a_subtype_by_odata_type() -> None:
-    for version in ("11.8.35", "12.6.0"):
+    versions = sorted(p.name for p in PAYLOADS.iterdir() if p.is_dir())
+    assert {"11.8.35", "12.6.0"} <= set(versions)
+    for version in versions:
         views = json.loads((PAYLOADS / version / "views.json").read_text(encoding="utf-8"))["value"]
         read = [m.View.model_validate(v) for v in views]
         kinds = {type(v) for v in read}
