@@ -1,7 +1,8 @@
 # Rolling pre-release of all Skipcheck TM1 client packages built from master.
 # - Pushes to master (and manual dispatches on master) update the rolling `latest` GitHub Pre-release
 #   with Java JARs (plus local Maven repo archive), TypeScript .tgz tarballs, Python wheels/sdists,
-#   .NET .nupkg packages, manifest metadata, and SHA-256 checksums.
+#   .NET .nupkg packages, manifest metadata, and SHA-256 checksums, then dispatch
+#   ajmyers/skipcheck-ide's edge release when IDE_DISPATCH_TOKEN is configured.
 # - Manual dispatches on non-master branches build and smoke-test all packages without publishing.
 # - This workflow has NO registry credentials or id-token permissions and NEVER publishes to
 #   Maven Central, PyPI, NuGet, or npm. Official `v*` releases remain exclusively in `release.yml`.
@@ -353,6 +354,29 @@ jobs:
             if [ "$attempt" -eq 3 ]; then
               echo "Failed to publish staged draft release ${DRAFT_ID} as ${TAG}" >&2
               exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Trigger Skipcheck IDE edge build
+        env:
+          IDE_DISPATCH_TOKEN: ${{ secrets.IDE_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IDE_DISPATCH_TOKEN" ]; then
+            echo "IDE_DISPATCH_TOKEN secret is not set; skipping Skipcheck IDE edge build dispatch."
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            if GH_TOKEN="$IDE_DISPATCH_TOKEN" gh api --method POST \
+              repos/ajmyers/skipcheck-ide/actions/workflows/release.yml/dispatches \
+              -f ref=master; then
+              echo "Dispatched ajmyers/skipcheck-ide release.yml on master."
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::warning::Failed to dispatch ajmyers/skipcheck-ide release.yml after 3 attempts; skipping without failing the published release."
+              exit 0
             fi
             sleep 2
           done
