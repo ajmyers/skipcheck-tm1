@@ -141,7 +141,7 @@ def test_pre_commit_leaves_a_merge_alone(project: Path) -> None:
     assert staged(project, "tool.sh") == "#!/bin/sh\nexit 0"
 
 
-# pre-push: the build is ./gradlew build, here a script that fails in a commit that has a file named BROKEN
+# pre-push: the build is ./gradlew build -x test, here a script that fails in a commit that has a file named BROKEN
 
 
 def commit(repository: Path, name: str, message: str) -> str:
@@ -182,7 +182,7 @@ def push(
     )
 
 
-def test_pre_push_builds_every_commit_the_remote_lacks_oldest_first(
+def test_pre_push_builds_only_the_newest_commit_the_remote_lacks(
     built: Path,
 ) -> None:
     base = git(built, "rev-parse", "HEAD")
@@ -190,26 +190,41 @@ def test_pre_push_builds_every_commit_the_remote_lacks_oldest_first(
     tip = commit(built, "b", "Second")
     result = push(built, tip, base)
     assert result.returncode == 0, result.stderr
-    assert "building 2 commit(s)" in result.stderr
-    assert result.stderr.index("First") < result.stderr.index("Second")
+    assert "building the newest commit of 1 branch(es), without tests" in result.stderr
+    assert "Second" in result.stderr and "First" not in result.stderr
     # It built in a worktree of its own, and left none behind
     assert git(built, "worktree", "list").count("\n") == 0
     assert git(built, "status", "--porcelain") == ""
 
 
-def test_pre_push_refuses_a_push_with_a_commit_that_doesnt_build(built: Path) -> None:
+def test_pre_push_refuses_a_push_whose_newest_commit_doesnt_build(built: Path) -> None:
     base = git(built, "rev-parse", "HEAD")
-    commit(built, "BROKEN", "Break the build")
-    git(built, "rm", "-q", "BROKEN")
-    git(built, "commit", "-q", "-m", "Mend the build")
-    result = push(built, git(built, "rev-parse", "HEAD"), base)
+    broken = commit(built, "BROKEN", "Break the build")
+    result = push(built, broken, base)
     assert result.returncode == 1
-    # The tip builds; the commit before it doesn't, and that's enough
     assert (
-        "commit 1 of 2 doesn't build" in result.stderr
+        "commit 1 of 1 doesn't build" in result.stderr
         and "Break the build" in result.stderr
     )
     assert "BROKEN is here" in result.stderr and "push refused" in result.stderr
+    # A commit before the newest is not built: CI builds and tests the pull request
+    git(built, "rm", "-q", "BROKEN")
+    git(built, "commit", "-q", "-m", "Mend the build")
+    mended = push(built, git(built, "rev-parse", "HEAD"), base)
+    assert mended.returncode == 0, mended.stderr
+    assert "Break the build" not in mended.stderr
+
+
+def test_pre_push_builds_without_the_tests(built: Path) -> None:
+    script(
+        built / "gradlew",
+        'case " $* " in *" build -x test "*) exit 0 ;; *) echo "ran: $*"; exit 1 ;; esac\n',
+    )
+    git(built, "add", "gradlew")
+    base = git(built, "rev-parse", "HEAD")
+    tip = commit(built, "a", "First")
+    result = push(built, tip, base)
+    assert result.returncode == 0, result.stderr
 
 
 def test_pre_push_builds_with_no_tm1_settings(built: Path) -> None:
@@ -247,7 +262,7 @@ def test_pre_push_builds_nothing_for_a_deleted_branch_or_in_ci(built: Path) -> N
     assert push(built, broken, CI="true").returncode == 0
 
 
-def test_pre_push_checks_the_other_clients_layout_only_in_commits_that_touch_them(
+def test_pre_push_checks_the_other_clients_layout_only_when_the_push_touches_them(
     built: Path, tmp_path: Path
 ) -> None:
     base = git(built, "rev-parse", "HEAD")
@@ -267,3 +282,7 @@ def test_pre_push_checks_the_other_clients_layout_only_in_commits_that_touch_the
         "fails a layout, lint or license line check" in result.stderr
         and "would reformat" in result.stderr
     )
+    # A client touched earlier in the push still counts when the newest commit touches nothing
+    later = commit(built, "more-notes.txt", "Add more notes")
+    assert push(built, later, untouched, PATH=path).returncode == 1
+    assert push(built, later, touched, PATH=path).returncode == 0

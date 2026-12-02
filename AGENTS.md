@@ -51,8 +51,9 @@ Run the Gradle task for what you changed before you push. They're what CI runs.
   builders and the probe disagree. Every builder and setter is written by some live scenario, or
   listed in `spec/conformance/live-builders-pending.txt` (what's still to write) or
   `live-builders-excluded.txt` with why: `LiveBuildersCoverageTest` holds it.
-- Every commit builds on its own: the pre-push hook runs `./gradlew build` on each (and the lint of
-  a client the commit touches, not its tests). Java can go in a commit before the other clients,
+- Every commit builds on its own. The pre-push hook checks only the newest commit you push, and
+  quickly: `./gradlew build -x test` (and the lint of a client the push touches). It runs no tests;
+  CI runs them on every pull request. Java can go in a commit before the other clients,
   but a commit that leaves the Java build failing has to be squashed before pushing.
 - New code comes with tests that CI runs, scripts and hooks included.
 - A test that needs TM1 is marked with the language's `RequiresTm1` (in tm1-client's Java live tests,

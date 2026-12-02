@@ -2,19 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 
 #
-# Builds every commit this push would send that the remote doesn't have yet, one at a time and
-# oldest first, and refuses the push if one doesn't build. That's the rule "every commit builds on
-# its own" (CONTRIBUTING.md), checked rather than remembered.
+# A quick check of what is being pushed: builds the newest commit of each branch this push would
+# send, without its tests, and refuses the push if it doesn't build.
 #
-# - Commits are built in one temporary worktree, so the working tree, index and stash are never
-#   touched, and uncommitted changes can't make a commit look like it builds.
-# - It runs ./gradlew build, the same as CI: compile, checks, tests, Javadoc. TM1 tests are skipped
-#   (TM1_* settings are cleared), as in CI, since they take minutes per commit; run them by hand.
-# - For a commit that touches the Python, TypeScript or .NET client, it also runs that client's
-#   layout and lint checks (ruff, prettier and eslint, CSharpier), but not its tests.
-# - Every commit is also checked for the license line each source file starts with
-#   (scripts/license-headers.py), from the commit whose own copy of this hook checks it: older
-#   commits were made before every file had the line.
+# - It runs ./gradlew build -x test: compile, checks, Javadoc. No tests: CI runs them on every pull
+#   request, and running them here for every commit made a push take minutes per commit.
+# - Only the newest commit is built. "Every commit builds on its own" (CONTRIBUTING.md) is still
+#   the rule, but for the commits before the newest it is yours to keep, not checked here.
+# - The commit is built in a temporary worktree, so the working tree, index and stash are never
+#   touched, and uncommitted changes can't make a commit look like it builds. TM1_* settings are
+#   cleared, so nothing in the build can reach a real server.
+# - When any commit being pushed touches the Python, TypeScript or .NET client, it also runs that
+#   client's layout and lint checks (ruff, prettier and eslint, CSharpier) on the newest commit,
+#   but not its tests.
+# - The newest commit is also checked for the license line each source file starts with
+#   (scripts/license-headers.py), when its own copy of this hook checks it: older commits were
+#   made before every file had the line.
 # - Branch deletions push nothing and are let through. CI skips the hook.
 #
 # Enabled with the other hooks: git config core.hooksPath .githooks
@@ -32,8 +35,10 @@ remote="$1"
 zero="0000000000000000000000000000000000000000"
 
 commits=()
+tips=()
 while read -r _local_ref local_sha _remote_ref remote_sha; do
 	[[ "$local_sha" == "$zero" ]] && continue
+	tips+=("$local_sha")
 	# Only what the remote lacks: not on the remote's tip of this branch, nor on any of its other
 	# branches (a commit merged in from master was built when it got there)
 	range=("$local_sha" --not --remotes="$remote/*")
@@ -52,6 +57,15 @@ for commit in "${commits[@]}"; do
 done
 [[ ${#unique[@]} -eq 0 ]] && exit 0
 
+# Only the newest commit of each pushed branch, and only when the remote lacks it
+pushed=("${unique[@]}")
+checked=()
+for tip in "${tips[@]}"; do
+	[[ " ${unique[*]} " == *" $tip "* && " ${checked[*]:-} " != *" $tip "* ]] && checked+=("$tip")
+done
+[[ ${#checked[@]} -eq 0 ]] && exit 0
+unique=("${checked[@]}")
+
 worktree="$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX")"
 cleanup() {
 	git worktree remove --force "$worktree" > /dev/null 2>&1 || rm -rf "$worktree"
@@ -63,16 +77,17 @@ git worktree add -q --detach "$worktree" "${unique[0]}" || { warn "couldn't crea
 # tests' switches): any of them would turn tests on against real servers, once per commit
 while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep -E '^(TM1|PAW|COGNOS)_')
 
-# The layout and lint checks of the other clients, for a commit that touches them: what pytest,
-# npm test and dotnet build check first, without their tests, which take longer than a build per
-# commit is worth. A check whose tool is missing fails, with what to install.
+# The layout and lint checks of the other clients, when the push touches them: what pytest,
+# npm test and dotnet build check first, without their tests. A check whose tool is missing fails, with what to install.
 top="$(pwd)"
 ports() {
 	if grep -q 'license-headers\.py)' "$worktree/.githooks/pre-push" 2> /dev/null; then
 		(cd "$worktree" && python3 scripts/license-headers.py) || return 1
 	fi
 	local changed
-	changed="$(git diff-tree --no-commit-id --name-only -r --root "$1")"
+	# Every commit being pushed counts, not only the newest: a client touched earlier in the branch
+	# is still part of what the newest commit holds
+	changed="$(for pushed_commit in "${pushed[@]}"; do git diff-tree --no-commit-id --name-only -r --root "$pushed_commit"; done)"
 	if grep -q '^python/' <<< "$changed"; then
 		local ruff=(ruff)
 		command -v ruff > /dev/null || ruff=(python3 -m ruff)
@@ -94,14 +109,14 @@ ports() {
 	return 0
 }
 
-warn "building ${#unique[@]} commit(s) before pushing to $remote"
+warn "building the newest commit of ${#unique[@]} branch(es), without tests, before pushing to $remote"
 n=0
 for commit in "${unique[@]}"; do
 	n=$((n + 1))
 	subject="$(git log -1 --format='%h %s' "$commit")"
 	git -C "$worktree" checkout -q --detach "$commit" || { warn "couldn't check out $subject"; exit 1; }
 	start=$SECONDS
-	if ! (cd "$worktree" && ./gradlew build -q --console=plain > build.log 2>&1); then
+	if ! (cd "$worktree" && ./gradlew build -x test -q --console=plain > build.log 2>&1); then
 		warn "commit $n of ${#unique[@]} doesn't build: $subject"
 		grep -v -i -E 'deprecat|incubating|warning-mode|docs.gradle.org' "$worktree/build.log" | tail -30 >&2
 		warn "push refused. Fix that commit (an interactive rebase, or a fixup commit), then push again."
