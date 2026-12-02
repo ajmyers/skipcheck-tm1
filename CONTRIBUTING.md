@@ -13,9 +13,9 @@ agreement to sign.
 3. Before opening a PR, run `./gradlew build`, or `./gradlew checkAll` to check the Python, .NET
    and TypeScript clients too: a change to the Java client's API or to `spec/` can break their
    parity tests. CI runs the same tasks, and a PR merges only when all of them pass. Every commit
-   must build on its own: the pre-push hook builds each commit you push that the remote doesn't
-   have yet, in a temporary worktree, and refuses the push if one fails. It skips TM1 tests (as CI
-   does), so run those by hand: `./gradlew liveTest --continue`. `scripts/test-summary.py` prints
+   must build on its own. The pre-push hook builds only the newest commit you push, without its
+   tests (`./gradlew build -x test`), in a temporary worktree, and refuses the push if it fails;
+   the tests run in CI on the pull request. Neither runs the TM1 tests, so run those by hand: `./gradlew liveTest --continue`. `scripts/test-summary.py` prints
    how many tests each suite ran, passed and skipped; CI puts it in each job's summary.
 
 ## Checks
@@ -145,8 +145,8 @@ the start of a line for a block tag and breaks the comment, which the check also
 The pre-commit hook formats what you stage in all four, and refuses the commit if a formatter
 can't run or a file still isn't formatted. Install the tools once: `pip install -e
 './python/tm1-client[test]'`, `npm ci` in `typescript`, and `dotnet tool restore` in `dotnet`.
-The pre-push hook runs the same checks on every commit that touches a client, and CI runs them
-again. Generated code is never formatted, and neither are the recorded fixtures in
+The pre-push hook runs the same checks on the newest commit when a push touches a client, and CI
+runs them again. Generated code is never formatted, and neither are the recorded fixtures in
 `spec/conformance`. Rules a client doesn't follow are listed, each with its reason, in
 `python/ruff.toml`, `typescript/eslint.config.mjs` and `dotnet/Directory.Build.props`.
 
@@ -154,7 +154,7 @@ again. Generated code is never formatted, and neither are the recorded fixtures 
 `SPDX-License-Identifier: Apache-2.0`, in a comment. The pre-commit hook adds the line to what you
 stage; `scripts/license-headers.py --fix` adds it everywhere, and says which files get one. Each
 client's build fails on a file without it (`./gradlew build`, `pytest`, `npm test`, `dotnet build`),
-the pre-push hook checks every commit, and CI checks the whole repository. Generated code gets the
+the pre-push hook checks the newest commit you push, and CI checks the whole repository. Generated code gets the
 line from its generator.
 
 **Public API needs Javadoc.** In the published libraries, every public class, method, constructor
