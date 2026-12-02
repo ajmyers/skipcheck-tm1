@@ -61,6 +61,30 @@ Run the Gradle task for what you changed before you push. They're what CI runs.
 - Report what you ran and what you couldn't. "Not run: no TM1 here" is a fine thing to say; a
   check that didn't run isn't one that passed.
 
+## Review comments
+
+- Claude reviews every pull request and leaves its findings as inline comments. Dealing with them is
+  part of the work, not something that happens after it.
+- **Every comment thread has to be resolved before the pull request can merge.** The ruleset requires
+  it, and auto-merge waits for it. For each thread, either fix what it points at and push, or reply
+  with why it does not apply. Then resolve the thread. Don't resolve one you have not answered.
+- List the threads still open:
+
+  ```sh
+  gh api graphql -f query='query($n:Int!){repository(owner:"ajmyers",name:"skipcheck-tm1"){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved path line comments(first:1){nodes{body}}}}}}}' -F n=<pr> --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not)'
+  ```
+
+  and resolve one by its id:
+
+  ```sh
+  gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=<thread id>
+  ```
+
+- The `review` check is required, so a merge waits for the review to finish and its comments to be
+  posted. When the review cannot run because the Claude subscription is out of usage, the check passes
+  with a notice and nothing blocks: there are then no comments to resolve.
+- A new push starts a new review, which can add threads. Check again before you call the work done.
+
 ## Merging
 
 - `master` requires `ci-ok`, `docker-ok` and `conventions`. A branch needn't be up to date with
