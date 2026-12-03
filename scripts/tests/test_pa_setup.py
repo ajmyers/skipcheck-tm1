@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -33,6 +35,7 @@ def docker(tmp_path: Path) -> Path:
         '  if [ "${2:-}" = --format ]; then if [ -f "$here/windows" ]; then echo windows; else echo linux; fi; fi\n'
         "  exit 0\nfi\n"
         'if [ "$1" = pull ]; then echo "$*" >> "$here/pulls.log"; exit 0; fi\n'
+        'if [ "$1" = context ]; then [ ! -f "$here/context" ] || cat "$here/context"; exit 0; fi\n'
         'printf \'%s\\n\' "$@" > "$here/docker.log"\n',
         encoding="utf-8",
     )
@@ -294,3 +297,54 @@ def test_setup_sh_mounts_the_socket_docker_host_names(
         == 0
     )
     assert "/var/run/docker.sock:/var/run/docker.sock" in arguments(docker)
+
+
+def test_setup_sh_falls_back_to_the_active_context_socket_when_default_is_missing(
+    docker: Path, tmp_path: Path
+) -> None:
+    missing = str(tmp_path / "missing.sock")
+    (docker / "context").write_text(
+        "unix:///Users/me/.docker/run/docker.sock\n", encoding="utf-8"
+    )
+    assert (
+        run(
+            ["sh", str(SETUP / "setup.sh"), "up"],
+            tmp_path,
+            environment(docker, PA_DEFAULT_SOCKET=missing),
+        ).returncode
+        == 0
+    )
+    assert "/Users/me/.docker/run/docker.sock:/var/run/docker.sock" in arguments(docker)
+
+    # A remote context has no local socket: the default path stays
+    (docker / "context").write_text("tcp://remote:2376\n", encoding="utf-8")
+    assert (
+        run(
+            ["sh", str(SETUP / "setup.sh"), "up"],
+            tmp_path,
+            environment(docker, PA_DEFAULT_SOCKET=missing),
+        ).returncode
+        == 0
+    )
+    assert f"{missing}:/var/run/docker.sock" in arguments(docker)
+
+    # When the default socket is already there, it wins without taking the context's
+    (docker / "context").write_text(
+        "unix:///Users/me/.colima/default/docker.sock\n", encoding="utf-8"
+    )
+    with tempfile.TemporaryDirectory(dir="/tmp") as short_dir:
+        present = os.path.join(short_dir, "d.sock")
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.bind(present)
+            assert (
+                run(
+                    ["sh", str(SETUP / "setup.sh"), "up"],
+                    tmp_path,
+                    environment(docker, PA_DEFAULT_SOCKET=present),
+                ).returncode
+                == 0
+            )
+            assert f"{present}:/var/run/docker.sock" in arguments(docker)
+        finally:
+            sock.close()

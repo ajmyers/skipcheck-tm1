@@ -35,7 +35,7 @@ esac
 
 # The daemon's socket: DOCKER_HOST's, if it's a local one (Colima, rootless), else the active
 # Docker context's (macOS Docker Desktop user socket, Colima, OrbStack), else /var/run/docker.sock
-socket=/var/run/docker.sock
+socket=${PA_DEFAULT_SOCKET:-/var/run/docker.sock}
 case "${DOCKER_HOST:-}" in
   unix://*) socket=${DOCKER_HOST#unix://} ;;
   '')
