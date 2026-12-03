@@ -733,14 +733,41 @@ def run_paw(m, command):
         found = subprocess.run(["docker", "run", "--rm", "-v", f"{m['ibm']}:/ibm:ro", "--entrypoint", "sh", SELF_IMAGE,
                                 "-c", "ls -t /ibm/ipa_workspace_local_*.zip 2>/dev/null | head -1"],
                                capture_output=True, text=True).stdout.strip()
-        if not found:
+        if found:
+            env["PAW_ZIP"] = found
+        elif command == "up":
             raise ConfigError(f"paw: no ipa_workspace_local_*.zip in {m['ibm']}")
-        env["PAW_ZIP"] = found
+        else:
+            env.pop("PAW_ZIP", None)
     cmd = ["docker", "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock",
            "-v", f"tm1-paw-home:{home}", "-v", f"{m['ibm']}:/ibm:ro", "-e", f"PAW_HOME={home}"]
     for k, v in env.items():
         cmd += ["-e", f"{k}={v}"]
     subprocess.run(cmd + ["--entrypoint", "bash", SELF_IMAGE, "/usr/local/lib/pa-setup/paw-local.sh", command],
+                   check=True)
+
+
+def paw_on_network(m):
+    """Whether PAW's gateway is attached to this environment's network."""
+    done = subprocess.run(
+        ["docker", "inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", "pa-gateway"],
+        capture_output=True, text=True, check=False)
+    return done.returncode == 0 and f"{m['name']}_default" in done.stdout.split()
+
+
+def stop_orphan_paw(m):
+    """Stops PAW when it was started on this environment's network and later removed from the file."""
+    if not paw_on_network(m):
+        return
+    home = subprocess.run(["docker", "volume", "inspect", "-f", "{{.Mountpoint}}", "tm1-paw-home"],
+                          capture_output=True, text=True, check=False)
+    if home.returncode != 0 or not home.stdout.strip():
+        return
+    mount = home.stdout.strip()
+    log("Stopping PAW (removed from the file)...")
+    subprocess.run(["docker", "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock",
+                    "-v", f"tm1-paw-home:{mount}", "-e", f"PAW_HOME={mount}",
+                    "--entrypoint", "bash", SELF_IMAGE, "/usr/local/lib/pa-setup/paw-local.sh", "down"],
                    check=True)
 
 
@@ -1289,6 +1316,8 @@ def main():
         elif a.command == "up":
             write_compose(m)
             check_memory(m)
+            if not m["paw"]:
+                stop_orphan_paw(m)
             log(f"Starting {', '.join(generate(m)['services'])}" + (" (Cognos takes a few minutes)" if m["cognos"] else "") + "...")
             # --remove-orphans: a part taken out of the file doesn't keep running
             compose(m, "up", "-d", "--remove-orphans", "--wait", "--wait-timeout", str(timeout))
@@ -1315,6 +1344,8 @@ def main():
         elif a.command == "down":
             if m["paw"]:
                 run_paw(m, "down")
+            else:
+                stop_orphan_paw(m)
             compose(m, "down", "--remove-orphans")
         return 0
     except ConfigError as e:

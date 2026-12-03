@@ -289,8 +289,7 @@ machine or a private network.
 
 Published to GitHub Container Registry by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml),
 with the same tags as `tm1-server` (`:latest` and versions on release, `:edge` from
-`master`), once the repository variable `PUBLISH_DOCKER_COGNOS_SERVER` is `true`.
-Until then it's built and smoke-tested but not pushed.
+`master`).
 
 To build it yourself, run `docker build --platform linux/amd64 -t cognos-server .`
 from this folder. The image is `linux/amd64` only, because Cognos Analytics for

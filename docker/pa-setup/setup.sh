@@ -33,9 +33,18 @@ case "${1:-}" in
   '' | -* | init | pull) docker pull -q "$IMAGE" >/dev/null 2>&1 || true ;;
 esac
 
-# The daemon's socket: DOCKER_HOST's, if it's a local one (Colima, rootless), else the default
+# The daemon's socket: DOCKER_HOST's, if it's a local one (Colima, rootless), else the active
+# Docker context's (macOS Docker Desktop user socket, Colima, OrbStack), else /var/run/docker.sock
 socket=/var/run/docker.sock
-case "${DOCKER_HOST:-}" in unix://*) socket=${DOCKER_HOST#unix://} ;; esac
+case "${DOCKER_HOST:-}" in
+  unix://*) socket=${DOCKER_HOST#unix://} ;;
+  '')
+    if [ ! -S "$socket" ]; then
+      ctx_host=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)
+      case "$ctx_host" in unix://*) socket=${ctx_host#unix://} ;; esac
+    fi
+    ;;
+esac
 
 run() {
   # shellcheck disable=SC2086  # $tty is empty or one flag

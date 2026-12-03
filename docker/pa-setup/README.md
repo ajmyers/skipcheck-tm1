@@ -1,7 +1,7 @@
 # pa-setup
 
-One command for a whole local **IBM Planning Analytics** environment in Docker: TM1
-servers (with a shared Admin Server), TM1 Web, Planning Analytics Workspace, and Cognos
+One command for a whole local **IBM Planning Analytics** environment in Docker: TM1 11
+servers (with a shared Admin Server), a TM1 v12 engine, TM1 Web, Planning Analytics Workspace, and Cognos
 Analytics security with test users through LDAP and OpenID Connect. You describe what
 you want in **`pa-environment.yaml`**, and `pa-setup` generates a compose project, starts
 it, waits until everything is healthy, and prints every address and login.
@@ -49,7 +49,7 @@ the first release.
 | (none) | Starts what the file says, as `up`. **With no file**, starts from nothing: one TM1 server from where you say TM1 comes from (below), or from your answers at a terminal. |
 | `init` | Writes a starting `pa-environment.yaml` and starts nothing: a file with every part to uncomment, or with the options below, the file for them. It asks nothing. |
 | `pull` | Fetches the current images of everything the file runs. `up` uses whatever image of a tag is already on the machine, and the default tag, `edge`, is rebuilt on every change. |
-| `up` | Writes `compose.yaml`, starts everything, waits until it's healthy, prints the URLs. Safe to rerun after changing the file: a part you took out is stopped and removed (PAW isn't: run `down` before taking `paw` out). |
+| `up` | Writes `compose.yaml`, starts everything, waits until it's healthy, prints the URLs. Safe to rerun after changing the file: any part you took out (PAW included) is stopped and removed. |
 | `urls` | Prints every service's address and login |
 | `status` | Lists the containers and their health |
 | `logs [service...]` | Recent logs, e.g. `logs planning cognos` |
