@@ -43,8 +43,7 @@ it next to any number of TM1 servers on a shared Admin Server, and next to PAW a
 
 Published to GitHub Container Registry by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml),
 with the same tags as `tm1-server` (`:latest` and `:1.2.3` for releases, `:edge`
-for `master`). Publishing is off until the repository variable
-`PUBLISH_DOCKER_TM1_WEB` is `true`.
+for `master`).
 
 To build it yourself, run `docker build --platform linux/amd64 -t tm1-web:local .`
 from this folder. The image is `linux/amd64` only, because TM1 Web's bundled Java is.

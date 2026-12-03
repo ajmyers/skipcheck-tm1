@@ -69,9 +69,6 @@ Published to GitHub Container Registry by [`.github/workflows/docker.yml`](../..
 | `ghcr.io/ajmyers/tm1-server:latest`, `:1.2.3`, `:1.2` | a release tag `v1.2.3` is pushed (same version as the libraries) |
 | `ghcr.io/ajmyers/tm1-server:edge` | each commit to `master` |
 
-Publishing is off until the repository variable `PUBLISH_DOCKER_TM1_SERVER` is set to
-`true`. Until then, the image is built and smoke-tested but not pushed.
-
 To use your own build in place of the published image, build it (below) and use
 `tm1-server:local` wherever this README says `ghcr.io/ajmyers/tm1-server`. For
 compose, set `TM1_SERVER_IMAGE=tm1-server:local` in `.env`.

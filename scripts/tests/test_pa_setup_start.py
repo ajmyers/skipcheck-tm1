@@ -608,3 +608,81 @@ def test_help_says_everything_and_runs_nothing(
         "pa-setup session",
     ):
         assert said in out
+
+
+def test_up_and_down_stop_orphan_paw_only_on_this_environments_network(
+    pa_setup: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (Path(pa_setup.WORK) / "pa-environment.yaml").write_text(
+        "version: 1\nname: myenv\ntm1: {servers: {tm1: {}}}\n"
+    )
+    calls: list[list[str]] = []
+    gateway_networks = "myenv_default bridge "
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> Any:
+        calls.append(cmd)
+        out = ""
+        if cmd[:2] == ["docker", "inspect"]:
+            out = gateway_networks
+        elif cmd[:3] == ["docker", "volume", "inspect"]:
+            out = "/var/lib/docker/volumes/tm1-paw-home/_data\n"
+        elif cmd[:2] == ["docker", "info"]:
+            out = str(32 * 1024**3)
+        return type("Done", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+    monkeypatch.setattr(pa_setup.subprocess, "run", fake_run)
+
+    for verb in ("up", "down"):
+        calls.clear()
+        assert main(pa_setup, monkeypatch, verb) == 0
+        paw_idx = next(
+            i
+            for i, c in enumerate(calls)
+            if "/usr/local/lib/pa-setup/paw-local.sh" in c and c[-1] == "down"
+        )
+        compose_idx = next(
+            i
+            for i, c in enumerate(calls)
+            if c[:2] == ["docker", "compose"] and verb in c
+        )
+        assert paw_idx < compose_idx
+
+    # PAW attached to a different project's network is left alone
+    gateway_networks = "other_default "
+    for verb in ("up", "down"):
+        calls.clear()
+        assert main(pa_setup, monkeypatch, verb) == 0
+        assert not any("/usr/local/lib/pa-setup/paw-local.sh" in c for c in calls)
+
+
+def test_paw_down_succeeds_without_zip_in_ibm_while_up_still_requires_one(
+    pa_setup: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (Path(pa_setup.WORK) / "pa-environment.yaml").write_text(
+        "version: 1\nibm: ./ibm\ntm1: {servers: {tm1: {}}}\npaw: {acceptLicense: true}\n"
+    )
+    calls: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> Any:
+        calls.append(cmd)
+        out = ""
+        if cmd[:3] == ["docker", "volume", "inspect"]:
+            out = "/var/lib/docker/volumes/tm1-paw-home/_data\n"
+        elif cmd[:2] == ["docker", "info"]:
+            out = str(32 * 1024**3)
+        return type("Done", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+    monkeypatch.setattr(pa_setup.subprocess, "run", fake_run)
+
+    assert main(pa_setup, monkeypatch, "down") == 0
+    paw_call = next(c for c in calls if "/usr/local/lib/pa-setup/paw-local.sh" in c)
+    assert paw_call[-1] == "down" and not any(
+        a.startswith("PAW_ZIP=") for a in paw_call
+    )
+
+    calls.clear()
+    assert main(pa_setup, monkeypatch, "up") == 2
+    assert "no ipa_workspace_local_*.zip" in capsys.readouterr().err

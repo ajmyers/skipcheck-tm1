@@ -217,8 +217,7 @@ The build takes about a minute. Always include `--platform linux/amd64`; see
 > **Getting the file from IBM:** download **IBM Planning Analytics TM1 Server for
 > Linux** from IBM Passport Advantage or Fix Central (depending on your
 > entitlement). It's named `tm1server-<version>-linuxi38664h_bundle.tar.gz`, about
-> 500 MB. Get the **Linux** file even if you're on Mac or Windows: it's what runs
-> inside the container.
+> 500 MB. Get the **Linux x86-64 (`linuxi38664h`)** file even if you're on Mac or Windows (not Power `ppc64le` or IBM Z `s390x`), and keep the `.tar.gz` archive intact (on Mac, Safari's *Open "safe" files after downloading* setting unpacks `.tar.gz` files automatically unless turned off).
 
 ### A. The IBM download file (recommended)
 
@@ -502,13 +501,13 @@ Your databases in `tm1-files` are kept across version changes.
 |---|---|
 | `Cannot connect to the Docker daemon` / `docker: command not found` | Docker isn't running. Open Docker Desktop (Mac/Windows) and wait for it to start, or `sudo systemctl start docker` (Linux). |
 | `ERROR: .../tm1s.exe not found ... does not include IBM software` | TM1 couldn't be found. Check your Step 3 choice: is the bundle file in `bundles`? Is `TM1_HOME_DIR` the folder that contains `bin64`? |
-| `no bundle found` | The `bundles` folder (or `TM1_BUNDLE_DIR`) has no `tm1server-*_bundle.tar.gz` (for Planning Analytics 2.1.2 to 2.1.7, no `tm1_linuxi38664h_*_ml.tar.gz`). Check the file name; it must be the **Linux** (`linuxi38664h`) download. |
+| `no bundle found` | The `bundles` folder (or `TM1_BUNDLE_DIR`) has no `tm1server-*_bundle.tar.gz` (for Planning Analytics 2.1.2 to 2.1.7, no `tm1_linuxi38664h_*_ml.tar.gz`). Check the file name: it must be the **Linux x86-64** (`linuxi38664h`) download and still compressed (Safari on Mac unpacks `.tar.gz` into `.tar` automatically if *Open "safe" files after downloading* is on; rescue the original `.tar.gz` from Trash). |
 | `download failed` / `checksum mismatch` | The `TM1_BUNDLE_URL` link expired or is wrong, or the file changed. Create a new link, or update `TM1_BUNDLE_SHA256`. |
 | `port is already allocated` / `address already in use` | Something else is using port 8010, 8011 or 5895, perhaps another TM1. Stop it, or change the left-hand port numbers under `ports:` in `compose.yaml` (e.g. `"9010:8010"`). |
 | `denied`, `pull access denied` or `manifest unknown` for `ghcr.io/ajmyers/tm1-server` | Docker couldn't download the image. Check your internet connection, and that your network allows `ghcr.io`. Or build it yourself (Step 2, choice **S**). |
 | `pull access denied for tm1-server` | Compose is looking for your own build (`TM1_SERVER_IMAGE=tm1-server:local`) but it doesn't exist. Build it: `docker build --platform linux/amd64 -t tm1-server:local .` |
 | `does not provide the specified platform (linux/amd64)` | The image was built without `--platform linux/amd64`. Rebuild with `docker build --platform linux/amd64 -t tm1-server:local .`. |
-| Stuck at `(health: starting)` or `(unhealthy)` | Look at the log: `docker compose logs tm1`. Lines starting `[tm1-entrypoint]` explain what happened, including any `WARNING`s about your `tm1s.cfg`. |
+| Stuck at `(health: starting)` or `(unhealthy)` | Look at the log: `docker compose logs tm1`. Lines starting `[tm1-entrypoint]` explain what happened, including any `WARNING`s about your `tm1s.cfg`. When running Cognos or PAW alongside TM1, make sure Docker has enough RAM (Docker Desktop *Settings → Resources* on Mac, or `[wsl2] memory=...` in `%USERPROFILE%\.wslconfig` on Windows). |
 | Very slow, or crashes immediately, on an Apple Silicon Mac | Rosetta isn't on. Redo Step 1, Mac step 4. |
 | `bash\r: not found` on Windows | Windows line endings got into the files. Run `git config --global core.autocrlf input`, delete the folder, clone again, and rebuild. |
 | Logins fail, with a warning about `IntegratedSecurityMode` | Your `tm1s.cfg` uses Cognos (CAM) security, and this setup has no Cognos. Set `IntegratedSecurityMode=1` to use TM1's own users, or run TM1 with Cognos through [`pa-setup`](../pa-setup/README.md). |

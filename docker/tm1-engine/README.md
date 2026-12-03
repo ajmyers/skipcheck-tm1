@@ -321,8 +321,7 @@ database (403), with the LDAP namespace and the OIDC one; a passport with LDAP.
 
 Published to GitHub Container Registry by [`.github/workflows/docker.yml`](../../.github/workflows/docker.yml)
 as `ghcr.io/ajmyers/tm1-engine`: `:edge` from each commit to `master`, and `:latest`,
-`:1.2.3` with a release. Publishing is off until the repository variable
-`PUBLISH_DOCKER_TM1_ENGINE` is `true`.
+`:1.2.3` with a release.
 
 To build it yourself: `docker build --platform linux/amd64 -t tm1-engine:local .` from
 this folder, and set `TM1_ENGINE_IMAGE=tm1-engine:local` in `.env` for compose. The image
