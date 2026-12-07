@@ -11,7 +11,7 @@
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
-    "marked": "^18.3.0",
-    "wrangler": "^4.169.0"
+    "marked": "^18.4.0",
+    "wrangler": "^4.171.0"
   }
 }
