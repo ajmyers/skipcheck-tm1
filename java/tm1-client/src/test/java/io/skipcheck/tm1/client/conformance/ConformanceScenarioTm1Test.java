@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
@@ -60,17 +61,33 @@ class ConformanceScenarioTm1Test {
 		Tm1Client tm1 = server.clientBuilder().webClient(WebClient.builder().filter(traffic)).build();
 		try {
 			// What the server has and is: a scenario or a step for one it isn't is
-			// skipped
-			Tm1Capabilities capabilities = tm1.session().capabilities().block();
-			Set<String> endpoints = Endpoints.of(capabilities.metadata());
-			Tm1Version version = capabilities.productVersion().orElseThrow();
+			// skipped. For a dialect that skips $metadata checks (such as SalTyDB), run
+			// every non-v12, non-install-specific step directly against the server.
 			ServerAssumptions.Install install = server.install();
-			assumeTrue(ConformanceScenarios.applies(scenario, endpoints, version, install),
-					() -> "the scenario needs " + scenario.path("requires") + " " + scenario.path("tm1From") + " "
-							+ scenario.path("tm1Before") + " " + scenario.path("install") + "; the server is " + version
-							+ ", schema " + capabilities.schemaVersion().orElse("unknown") + ", install " + install);
-			List<String> failures = ConformanceScenarios.run(tm1, traffic, scenario, names,
-					step -> ConformanceScenarios.applies(step, endpoints, version, install));
+			Predicate<JsonNode> applies;
+			if (server.dialect().checksMetadata()) {
+				Tm1Capabilities capabilities = tm1.session().capabilities().block();
+				Set<String> endpoints = Endpoints.of(capabilities.metadata());
+				Tm1Version version = capabilities.productVersion().orElseThrow();
+				applies = node -> ConformanceScenarios.applies(node, endpoints, version, install);
+				assumeTrue(applies.test(scenario),
+						() -> "the scenario needs " + scenario.path("requires") + " " + scenario.path("tm1From") + " "
+								+ scenario.path("tm1Before") + " " + scenario.path("install") + "; the server is "
+								+ version + ", schema " + capabilities.schemaVersion().orElse("unknown") + ", install "
+								+ install);
+			}
+			else {
+				applies = node -> {
+					if (node.has("install") && !node.get("install").asString().equals(install.term())) {
+						return false;
+					}
+					return !node.has("tm1From")
+							|| Tm1Version.parse(node.get("tm1From").asString()).isBefore(ServerAssumptions.TM1_12);
+				};
+				assumeTrue(applies.test(scenario), () -> "the scenario needs " + scenario.path("tm1From") + " "
+						+ scenario.path("install") + "; skipped on " + server.dialect());
+			}
+			List<String> failures = ConformanceScenarios.run(tm1, traffic, scenario, names, applies);
 			traffic.write(scenario.get("name").asString(), names);
 			assertThat(failures).isEmpty();
 		}

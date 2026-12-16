@@ -32,15 +32,25 @@ public sealed class ConformanceScenarioLiveTests
         await using var tm1 = Live.Builder().HttpHandler(traffic).Build();
         // What the server has and is: a scenario or a step for one it isn't is passed over (xUnit 2
         // can't skip a test once it runs)
-        var capabilities = await tm1.Session.CapabilitiesAsync();
-        var version = capabilities.ProductVersion!;
-        if (!ConformanceLive.Applies(scenario, capabilities.Endpoints, version, Live.Install))
+        Func<System.Text.Json.Nodes.JsonNode, bool> applies;
+        if (Live.RunningDialect().ChecksMetadata())
+        {
+            var capabilities = await tm1.Session.CapabilitiesAsync();
+            var version = capabilities.ProductVersion!;
+            applies = node => ConformanceLive.Applies(node, capabilities.Endpoints, version, Live.Install);
+        }
+        else
+        {
+            var v12 = Version.Tm1Version.Parse("12.0");
+            applies = node =>
+                (node["install"] is null || node["install"]!.GetValue<string>() == Live.Install)
+                && (node["tm1From"] is null || Version.Tm1Version.Parse(node["tm1From"]!.GetValue<string>()).IsBefore(v12));
+        }
+        if (!applies(scenario))
         {
             return;
         }
-        var failures = await ConformanceLive.Run(tm1, traffic, scenario, names, step =>
-            ConformanceLive.Applies(step, capabilities.Endpoints, version, Live.Install)
-        );
+        var failures = await ConformanceLive.Run(tm1, traffic, scenario, names, applies);
         traffic.Write(scenario["name"]!.GetValue<string>(), names);
         Assert.Empty(failures);
     }

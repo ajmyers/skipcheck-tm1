@@ -115,9 +115,29 @@ public final class LiveServer {
 		}
 		String user = blankIsNull(lookup.apply("TM1_USER"));
 		String password = lookup.apply("TM1_PASSWORD");
+		Tm1Dialect dialect = parseDialect(blankIsNull(lookup.apply("TM1_DIALECT")));
 		return Optional.of(new LiveServer(url, user == null ? "admin" : user, password == null ? "apple" : password,
 				blankIsNull(lookup.apply("TM1_NAMESPACE")),
-				!"false".equalsIgnoreCase(blankIsNull(lookup.apply("TM1_VERIFY"))), Tm1Dialect.V11, null, null, null));
+				!"false".equalsIgnoreCase(blankIsNull(lookup.apply("TM1_VERIFY"))), dialect, null, null, null));
+	}
+
+	private static Tm1Dialect parseDialect(@Nullable String raw) {
+		if (raw == null || raw.equalsIgnoreCase("v11")) {
+			return Tm1Dialect.V11;
+		}
+		if (raw.equalsIgnoreCase("saltydb")) {
+			return Tm1Dialect.saltyDb();
+		}
+		if (raw.regionMatches(true, 0, "saltydb:", 0, "saltydb:".length())) {
+			return Tm1Dialect.saltyDb(raw.substring("saltydb:".length()));
+		}
+		if (raw.regionMatches(true, 0, "v12:", 0, "v12:".length())) {
+			String rest = raw.substring("v12:".length());
+			int slash = rest.indexOf('/');
+			return slash < 0 ? Tm1Dialect.v12(rest)
+					: Tm1Dialect.v12(rest.substring(0, slash), rest.substring(slash + 1));
+		}
+		throw new IllegalArgumentException("Unknown TM1_DIALECT: " + raw);
 	}
 
 	/** The TM1 11 container, as a live test's server. */

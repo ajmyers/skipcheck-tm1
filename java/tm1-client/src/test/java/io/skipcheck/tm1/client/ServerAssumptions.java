@@ -137,7 +137,7 @@ public final class ServerAssumptions {
 
 	/** Whether the server's product version is at least the version. */
 	public static boolean isAtLeast(Tm1Client tm1, Tm1Version version) {
-		return productVersion(tm1).isAtLeast(version);
+		return capabilities(tm1).productVersion().map(v -> v.isAtLeast(version)).orElse(false);
 	}
 
 	/** Whether the server is TM1 v12 (major version 12 or later). */

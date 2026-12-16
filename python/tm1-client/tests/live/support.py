@@ -73,7 +73,8 @@ def product_version(tm1: Tm1Client) -> Tm1Version:
 
 def is_at_least(tm1: Tm1Client, version: Tm1Version) -> bool:
     """Whether the server's product version is at least the version."""
-    return product_version(tm1) >= version
+    current = tm1.session.capabilities().product_version
+    return current is not None and current >= version
 
 
 def is_v12(tm1: Tm1Client) -> bool:

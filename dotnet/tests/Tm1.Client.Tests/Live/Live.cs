@@ -186,6 +186,7 @@ public static class Live
         var builder = Tm1Client
             .Builder()
             .BaseUrl(url)
+            .Dialect(RunningDialect())
             .Authenticator(
                 user is not null ? Tm1Authenticator.Basic(user, password)
                 : string.IsNullOrWhiteSpace(ns) ? Tm1Authenticator.Basic(liveUser, livePassword)
@@ -200,6 +201,31 @@ public static class Live
             builder.HttpHandler(new SocketsHttpHandler { UseCookies = false, SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true } });
         }
         return builder;
+    }
+
+    /// <summary>The dialect named by <c>TM1_DIALECT</c> when running against <c>TM1_URL</c>.</summary>
+    public static Tm1Dialect RunningDialect()
+    {
+        var raw = Environment.GetEnvironmentVariable("TM1_DIALECT")?.Trim();
+        if (string.IsNullOrEmpty(raw) || raw.Equals("v11", StringComparison.OrdinalIgnoreCase))
+        {
+            return Tm1Dialect.V11;
+        }
+        if (raw.Equals("saltydb", StringComparison.OrdinalIgnoreCase))
+        {
+            return Tm1Dialect.SaltyDb();
+        }
+        if (raw.StartsWith("saltydb:", StringComparison.OrdinalIgnoreCase))
+        {
+            return Tm1Dialect.SaltyDb(raw["saltydb:".Length..]);
+        }
+        if (raw.StartsWith("v12:", StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = raw["v12:".Length..];
+            var slash = rest.IndexOf('/');
+            return slash < 0 ? Tm1Dialect.V12(rest) : Tm1Dialect.V12(rest[..slash], rest[(slash + 1)..]);
+        }
+        throw new ArgumentException("Unknown TM1_DIALECT: " + raw);
     }
 
     /// <summary>An authenticator for <paramref name="user"/> against the TM1 under test:

@@ -81,7 +81,8 @@ export async function productVersion(tm1: Tm1Client): Promise<Tm1Version> {
 
 /** Whether the server's product version is at least the version. */
 export async function isAtLeast(tm1: Tm1Client, version: Tm1Version): Promise<boolean> {
-  return (await productVersion(tm1)).isAtLeast(version);
+  const current = (await tm1.session.capabilities()).productVersion;
+  return current !== undefined && current.isAtLeast(version);
 }
 
 /** The committed snapshot of the server's own schema version, or undefined: its first document,

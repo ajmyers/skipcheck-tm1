@@ -17,11 +17,19 @@ from typing import Any
 import httpx2
 import pytest
 
-from skipcheck_tm1 import Tm1Client
+from skipcheck_tm1 import Tm1Client, Tm1Version
 from skipcheck_tm1.aio import AsyncTm1Client
 
 from ..conformance import scenarios as live
-from .conftest import INSTALL, _builder, target
+from .conftest import INSTALL, _builder, running_dialect, target
+
+_V12 = Tm1Version.parse("12.0")
+
+
+def _applies_without_metadata(node: dict[str, Any]) -> bool:
+    if "install" in node and node["install"] != INSTALL:
+        return False
+    return "tm1From" not in node or Tm1Version.parse(node["tm1From"]) < _V12
 
 
 def _applies(capabilities: Any) -> Callable[[dict[str, Any]], bool]:
@@ -32,6 +40,8 @@ def _applies(capabilities: Any) -> Callable[[dict[str, Any]], bool]:
 
 def _skip_unless(scenario: dict[str, Any], applies: Callable[[dict[str, Any]], bool], capabilities: Any) -> None:
     if not applies(scenario):
+        if capabilities is None:
+            pytest.skip(f"the scenario needs {scenario.get('tm1From')} {scenario.get('install')}; skipped on {running_dialect()}")
         pytest.skip(
             f"the scenario needs {scenario.get('requires')} {scenario.get('tm1From')} {scenario.get('tm1Before')} "
             f"{scenario.get('install')}; the server is {capabilities.product_version}, schema {capabilities.schema_version}, "
@@ -42,8 +52,12 @@ def _skip_unless(scenario: dict[str, Any], applies: Callable[[dict[str, Any]], b
 def _sync(traffic: live.Traffic, scenario: dict[str, Any], names: dict[str, str], verify: bool) -> list[str]:
     http = httpx2.Client(verify=verify, event_hooks={"response": [traffic.record]})
     with _builder(Tm1Client.builder()).http_client(http).build() as tm1:
-        capabilities = tm1.session.capabilities()
-        applies = _applies(capabilities)
+        if running_dialect().checks_metadata:
+            capabilities = tm1.session.capabilities()
+            applies = _applies(capabilities)
+        else:
+            capabilities = None
+            applies = _applies_without_metadata
         _skip_unless(scenario, applies, capabilities)
         return live.run(tm1, traffic, scenario, names, applies)
 
@@ -52,8 +66,12 @@ def _async(traffic: live.Traffic, scenario: dict[str, Any], names: dict[str, str
     async def go() -> list[str]:
         http = httpx2.AsyncClient(verify=verify, event_hooks={"response": [traffic.arecord]})
         async with _builder(AsyncTm1Client.builder()).http_client(http).build() as tm1:
-            capabilities = await tm1.session.capabilities()
-            applies = _applies(capabilities)
+            if running_dialect().checks_metadata:
+                capabilities = await tm1.session.capabilities()
+                applies = _applies(capabilities)
+            else:
+                capabilities = None
+                applies = _applies_without_metadata
             _skip_unless(scenario, applies, capabilities)
             return await live.arun(tm1, traffic, scenario, names, applies)
 
