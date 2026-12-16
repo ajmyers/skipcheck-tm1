@@ -956,6 +956,66 @@ public class Tm1DialectTest
         Assert.Throws<ArgumentException>(() => sales.AuthSessionUrl("http://engine:4444//api/v1/Databases('sales')/"));
         Assert.Throws<ArgumentException>(() => sales.AuthSessionUrl("http://engine:4444/tm1/api/v1/"));
     }
+
+    [Fact]
+    public void FindsTheSaltyDbServiceRootAndProtocolSettings()
+    {
+        var defaultDb = Tm1Dialect.SaltyDb();
+        var planning = Tm1Dialect.SaltyDb("Planning");
+        Assert.Equal("SalTyDB", defaultDb.Name());
+        Assert.Equal("SalTyDB", planning.Name());
+        Assert.Equal(Tm1Dialect.SaltyDb(), defaultDb);
+        Assert.Equal(Tm1Dialect.SaltyDb().GetHashCode(), defaultDb.GetHashCode());
+        Assert.Equal(Tm1Dialect.SaltyDb("Planning"), planning);
+        Assert.Equal(Tm1Dialect.SaltyDb("Planning").GetHashCode(), planning.GetHashCode());
+        Assert.NotEqual(defaultDb, planning);
+        Assert.Equal("Tm1Dialect[SalTyDB]", defaultDb.ToString());
+        Assert.Equal("Tm1Dialect[SalTyDB, Planning]", planning.ToString());
+
+        Assert.Equal("TM1SessionId", Tm1Dialect.V11.SessionCookieName());
+        Assert.Equal("TM1SessionId", Tm1Dialect.V12("sales").SessionCookieName());
+        Assert.Equal("SalTyDBSessionToken", defaultDb.SessionCookieName());
+        Assert.Equal("SalTyDBSessionToken", planning.SessionCookieName());
+
+        Assert.True(Tm1Dialect.V11.ChecksMetadata());
+        Assert.True(Tm1Dialect.V12("sales").ChecksMetadata());
+        Assert.False(defaultDb.ChecksMetadata());
+        Assert.False(planning.ChecksMetadata());
+
+        Assert.Equal("http://saltydb:8080/api/v1/", defaultDb.ServiceRoot("http://saltydb:8080"));
+        Assert.Equal("https://saltydb.example.com:8080/api/v1/", defaultDb.ServiceRoot("https://saltydb.example.com:8080/"));
+        Assert.Equal("http://saltydb:8080/api/v1/", defaultDb.ServiceRoot("http://saltydb:8080/api/v1"));
+        Assert.Equal("http://proxy/salty/api/v1/", defaultDb.ServiceRoot("http://proxy/salty/"));
+
+        Assert.Equal("http://saltydb:8080/Planning/api/v1/", planning.ServiceRoot("http://saltydb:8080"));
+        Assert.Equal("https://saltydb.example.com:8080/Planning/api/v1/", planning.ServiceRoot("https://saltydb.example.com:8080/"));
+        Assert.Equal("http://saltydb:8080/Planning/api/v1/", planning.ServiceRoot("http://saltydb:8080/Planning/api/v1/"));
+        Assert.Equal("https://proxy/salty/Planning/api/v1/", planning.ServiceRoot("https://proxy/salty/"));
+
+        Assert.Equal("http://saltydb:8080/api/v1/ActiveSession/tm1.Close", defaultDb.CloseUrl("http://saltydb:8080/api/v1/"));
+        Assert.Equal("http://saltydb:8080/Planning/api/v1/ActiveSession/tm1.Close", planning.CloseUrl("http://saltydb:8080/Planning/api/v1/"));
+        Assert.Null(defaultDb.AuthSessionUrl("http://saltydb:8080/api/v1/"));
+        Assert.Null(planning.AuthSessionUrl("http://saltydb:8080/Planning/api/v1/"));
+
+        var session = Tm1Session.Builder().Dialect(planning).Address("http://saltydb:8080").BasicAuth("Admin", "secret").Build();
+        Assert.Equal("http://saltydb:8080/Planning/api/v1/", session.ServiceRoot());
+    }
+
+    [Fact]
+    public void RefusesInvalidSaltyDbDialectInputs()
+    {
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb("  "));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb("."));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb(".."));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb("a/b"));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb("a[b"));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb().ServiceRoot("saltydb:8080"));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb().ServiceRoot("ftp://saltydb:8080"));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb().ServiceRoot("http://saltydb:8080?"));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb().ServiceRoot("http://saltydb:8080#"));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb("Planning").ServiceRoot("http://saltydb:8080/api/v1/"));
+        Assert.Throws<ArgumentException>(() => Tm1Dialect.SaltyDb("Planning").ServiceRoot("http://saltydb:8080/Actuals/api/v1/"));
+    }
 }
 
 /// <summary>The Java client's <c>Tm1RequestTest</c>.</summary>

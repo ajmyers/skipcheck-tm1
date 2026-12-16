@@ -489,6 +489,56 @@ describe("Tm1Session", () => {
     expect(v12.requests("POST " + dbRoot + "ActiveSession/tm1.Close")).toHaveLength(0);
   });
 
+  it("talks to SalTyDB with its cookie and without metadata checks", async () => {
+    const dbRoot = "http://saltydb.test/Planning/api/v1/";
+    const login = "GET " + dbRoot + "ActiveSession?$select=ID";
+    const action = "POST " + dbRoot + "Cubes('Sales')/tm1.Lock";
+    const version = "GET " + dbRoot + "Server?$select=ProductVersion";
+    const metadata = "GET " + dbRoot + "$metadata";
+    const close = "POST " + dbRoot + "ActiveSession/tm1.Close";
+    const minimalCsdl =
+      '<?xml version="1.0" encoding="utf-8"?>' +
+      '<edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">' +
+      "<edmx:DataServices>" +
+      '<Schema Namespace="tm1" xmlns="http://docs.oasis-open.org/odata/ns/edm">' +
+      '<EntityType Name="Cube"><Key><PropertyRef Name="Name"/></Key><Property Name="Name" Type="Edm.String" Nullable="false"/></EntityType>' +
+      '<EntityContainer Name="API"><EntitySet Name="Cubes" EntityType="tm1.Cube"/></EntityContainer>' +
+      "</Schema>" +
+      "</edmx:DataServices>" +
+      "</edmx:Edmx>";
+    const salty = new ScriptedTm1()
+      .on(login, () => ScriptedTm1.json(200, '{"ID":1}', "SalTyDBSessionToken=jwt-1; Path=/; HttpOnly"))
+      .on(action, () => ScriptedTm1.status(204))
+      .on(version, () => ScriptedTm1.json(200, '{"ProductVersion":"0.9.0-beta.24"}'))
+      .on(metadata, () => ({ status: 200, headers: { "content-type": "application/xml" }, body: new TextEncoder().encode(minimalCsdl) }))
+      .on(close, () => ScriptedTm1.status(204));
+
+    const session = Tm1Session.builder()
+      .dialect(Tm1Dialect.saltyDb("Planning"))
+      .address("http://saltydb.test")
+      .basicAuth("Admin", "secret")
+      .transport(salty)
+      .build();
+
+    const lock = Tm1Request.post(ODataPath.of("Cubes").key("Sales").action("tm1.Lock"), undefined).requires(
+      Tm1Capability.boundOperation("ibm.tm1.api.v1.Cube", "ibm.tm1.api.v1.Lock"),
+    );
+    await session.execute(lock);
+    expect(salty.requests(metadata)).toHaveLength(0);
+    const actions = salty.requests(action);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]!.header("cookie")).toBe("SalTyDBSessionToken=jwt-1");
+
+    const caps = await session.capabilities();
+    expect(caps.productVersion).toBeUndefined();
+    expect(caps.facts).toHaveLength(0);
+
+    await session.close();
+    const closes = salty.requests(close);
+    expect(closes).toHaveLength(1);
+    expect(closes[0]!.header("cookie")).toBe("SalTyDBSessionToken=jwt-1");
+  });
+
   it("reads TM1 12 auth error details on login 401", async () => {
     const tm1 = scripted().on(LOGIN, () => ScriptedTm1.json(401, '{"error":"invalid_token","error_details":"Unable to validate authorization header"}'));
     const e = await failure(tm1.session().execute(SERVER));

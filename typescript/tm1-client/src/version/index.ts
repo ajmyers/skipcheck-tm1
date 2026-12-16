@@ -914,6 +914,18 @@ export abstract class Tm1Dialect {
     return new V12Dialect(instance, db);
   }
 
+  /** SalTyDB with its default database (`http(s)://host:port/api/v1/`). Uses the
+   * `SalTyDBSessionToken` session cookie and skips pre-flight `$metadata` and TM1 support-fact
+   * checks. */
+  static saltyDb(): Tm1Dialect;
+  /** SalTyDB with a named database (`http(s)://host:port/<database>/api/v1/`). Uses the
+   * `SalTyDBSessionToken` session cookie and skips pre-flight `$metadata` and TM1 support-fact
+   * checks. */
+  static saltyDb(database: string): Tm1Dialect;
+  static saltyDb(database?: string): Tm1Dialect {
+    return database === undefined ? SaltyDbDialect.DEFAULT : new SaltyDbDialect(database);
+  }
+
   abstract name(): string;
 
   abstract serviceRoot(address: string): string;
@@ -932,6 +944,18 @@ export abstract class Tm1Dialect {
   authSessionUrl(serviceRoot: string): string | undefined {
     parseAbsoluteUrl(serviceRoot, "serviceRoot", "Not a service root: " + serviceRoot);
     return undefined;
+  }
+
+  /** The HTTP cookie name that carries the session token: `TM1SessionId` for TM1 11 and TM1 12,
+   * `SalTyDBSessionToken` for SalTyDB. */
+  sessionCookieName(): string {
+    return "TM1SessionId";
+  }
+
+  /** Whether sessions check requests against the server's `$metadata` and TM1 support facts before
+   * sending. `true` for TM1 11 and TM1 12; `false` for SalTyDB. */
+  checksMetadata(): boolean {
+    return true;
   }
 
   /** Whether `other` is the same dialect. */
@@ -1024,5 +1048,58 @@ class V12Dialect extends Tm1Dialect {
 
   override toString(): string {
     return `Tm1Dialect[${this.name()}, ${this.instance}/${this.database}]`;
+  }
+}
+
+class SaltyDbDialect extends Tm1Dialect {
+  static readonly DEFAULT = new SaltyDbDialect(undefined);
+
+  private readonly databaseSuffix: string | undefined;
+
+  constructor(private readonly database: string | undefined) {
+    super();
+    if (database !== undefined) {
+      if (typeof database !== "string") throw new TypeError("database is required");
+      if (!database.trim()) throw new RangeError("database must not be blank");
+      if (database === "." || database === ".." || !INSTANCE_SEGMENT.test(database)) {
+        throw new RangeError("A SalTyDB database name must be a single URL path segment: " + database);
+      }
+      this.databaseSuffix = `/${database}/api/v1`;
+    }
+  }
+
+  name(): string {
+    return "SalTyDB";
+  }
+
+  serviceRoot(address: string): string {
+    const url = parseHttpUrl(address, "address", "A SalTyDB address is the server's scheme, host and HTTP port, such as http://saltydb:8080: " + address);
+    let path = url.pathname.replace(/\/+$/, "");
+    if (this.databaseSuffix === undefined) {
+      if (!path.endsWith("/api/v1")) path += "/api/v1";
+    } else if (path.endsWith(this.databaseSuffix)) {
+      // Already addresses this database's API root
+    } else if (path.endsWith("/api/v1")) {
+      throw new RangeError("The address already names another SalTyDB API root: " + address);
+    } else {
+      path += this.databaseSuffix;
+    }
+    return `${url.protocol}//${url.host}${path}/`;
+  }
+
+  override sessionCookieName(): string {
+    return "SalTyDBSessionToken";
+  }
+
+  override checksMetadata(): boolean {
+    return false;
+  }
+
+  override equals(other: unknown): boolean {
+    return other instanceof SaltyDbDialect && other.database === this.database;
+  }
+
+  override toString(): string {
+    return this.database === undefined ? `Tm1Dialect[${this.name()}]` : `Tm1Dialect[${this.name()}, ${this.database}]`;
   }
 }

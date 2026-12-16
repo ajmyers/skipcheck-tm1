@@ -33,6 +33,19 @@ public abstract class Tm1Dialect
     /// is blank, or <paramref name="instance"/> isn't a single URL path segment.</exception>
     public static Tm1Dialect V12(string instance, string database) => new Tm112(instance, database);
 
+    /// <summary>SalTyDB with its default database: <c>http(s)://host:port/api/v1/</c>. Uses the
+    /// <c>SalTyDBSessionToken</c> session cookie and skips pre-flight <c>$metadata</c> and TM1
+    /// support-fact checks.</summary>
+    public static Tm1Dialect SaltyDb() => SaltyDbDialect.Default;
+
+    /// <summary>SalTyDB with a named database: <c>http(s)://host:port/&lt;database&gt;/api/v1/</c>.
+    /// Uses the <c>SalTyDBSessionToken</c> session cookie and skips pre-flight <c>$metadata</c>
+    /// and TM1 support-fact checks.</summary>
+    /// <param name="database">The database name, a single URL path segment.</param>
+    /// <exception cref="ArgumentException"><paramref name="database"/> is blank or isn't a single
+    /// URL path segment.</exception>
+    public static Tm1Dialect SaltyDb(string database) => new SaltyDbDialect(database ?? throw new ArgumentNullException(nameof(database)));
+
     /// <summary>The deployment kind, for logs and messages, such as <c>TM1 11</c> or
     /// <c>TM1 12</c>.</summary>
     public abstract string Name();
@@ -69,6 +82,15 @@ public abstract class Tm1Dialect
         return null;
     }
 
+    /// <summary>The HTTP cookie name that carries the session token: <c>TM1SessionId</c> for TM1 11
+    /// and TM1 12, <c>SalTyDBSessionToken</c> for SalTyDB.</summary>
+    public virtual string SessionCookieName() => "TM1SessionId";
+
+    /// <summary>Whether sessions check requests against the server's <c>$metadata</c> and TM1
+    /// support facts before sending. <c>true</c> for TM1 11 and TM1 12; <c>false</c> for
+    /// SalTyDB.</summary>
+    public virtual bool ChecksMetadata() => true;
+
     /// <inheritdoc/>
     public override string ToString() => $"Tm1Dialect[{Name()}]";
 
@@ -83,6 +105,16 @@ public abstract class Tm1Dialect
             || !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
             || string.IsNullOrEmpty(uri.Host)
         )
+        {
+            throw new ArgumentException(message);
+        }
+        return uri;
+    }
+
+    private static Uri ParseHttpUri(string raw, string paramName, string message)
+    {
+        var uri = ParseAbsoluteUri(raw, paramName, message);
+        if (uri.Scheme is not ("http" or "https"))
         {
             throw new ArgumentException(message);
         }
@@ -224,15 +256,72 @@ public abstract class Tm1Dialect
         public override int GetHashCode() => HashCode.Combine(_instance, _database);
 
         public override string ToString() => $"Tm1Dialect[{Name()}, {_instance}/{_database}]";
+    }
 
-        private static Uri ParseHttpUri(string raw, string paramName, string message)
+    private sealed class SaltyDbDialect : Tm1Dialect
+    {
+        public static readonly SaltyDbDialect Default = new(null);
+
+        private readonly string? _database;
+        private readonly string? _databaseSuffix;
+
+        public SaltyDbDialect(string? database)
         {
-            var uri = ParseAbsoluteUri(raw, paramName, message);
-            if (uri.Scheme is not ("http" or "https"))
+            if (database is not null)
             {
-                throw new ArgumentException(message);
+                if (string.IsNullOrWhiteSpace(database))
+                {
+                    throw new ArgumentException("database must not be blank", nameof(database));
+                }
+                if (database is "." or ".." || !InstanceSegment.IsMatch(database))
+                {
+                    throw new ArgumentException("A SalTyDB database name must be a single URL path segment: " + database, nameof(database));
+                }
+                _database = database;
+                _databaseSuffix = $"/{database}/api/v1";
             }
-            return uri;
         }
+
+        public override string Name() => "SalTyDB";
+
+        public override string ServiceRoot(string address)
+        {
+            var uri = ParseHttpUri(
+                address,
+                nameof(address),
+                "A SalTyDB address is the server's scheme, host and HTTP port, such as http://saltydb:8080: " + address
+            );
+            var path = uri.AbsolutePath.TrimEnd('/');
+            if (_databaseSuffix is null)
+            {
+                if (!path.EndsWith("/api/v1", StringComparison.Ordinal))
+                {
+                    path += "/api/v1";
+                }
+            }
+            else if (path.EndsWith(_databaseSuffix, StringComparison.Ordinal))
+            {
+                // Already addresses this database's API root
+            }
+            else if (path.EndsWith("/api/v1", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("The address already names another SalTyDB API root: " + address);
+            }
+            else
+            {
+                path += _databaseSuffix;
+            }
+            return $"{uri.Scheme}://{uri.Authority}{path}/";
+        }
+
+        public override string SessionCookieName() => "SalTyDBSessionToken";
+
+        public override bool ChecksMetadata() => false;
+
+        public override bool Equals(object? obj) => obj is SaltyDbDialect other && string.Equals(_database, other._database, StringComparison.Ordinal);
+
+        public override int GetHashCode() => HashCode.Combine(typeof(SaltyDbDialect), _database);
+
+        public override string ToString() => _database is null ? $"Tm1Dialect[{Name()}]" : $"Tm1Dialect[{Name()}, {_database}]";
     }
 }

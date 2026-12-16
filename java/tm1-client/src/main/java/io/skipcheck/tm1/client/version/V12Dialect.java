@@ -22,7 +22,7 @@ final class V12Dialect implements Tm1Dialect {
 
 	static final String DEFAULT_INSTANCE = "tm1";
 
-	private static final Pattern INSTANCE_SEGMENT = Pattern.compile("[A-Za-z0-9._~-]+");
+	static final Pattern INSTANCE_SEGMENT = Pattern.compile("[A-Za-z0-9._~-]+");
 
 	private static final Pattern DATABASE_ROOT_SUFFIX = Pattern.compile("/api/v1/Databases\\([^/]+\\)$");
 
@@ -160,7 +160,7 @@ final class V12Dialect implements Tm1Dialect {
 		return uri;
 	}
 
-	private static URI parseHttpUri(String raw, String paramName, String message) {
+	static URI parseHttpUri(String raw, String paramName, String message) {
 		URI uri = parseAbsoluteUri(raw, paramName, message);
 		String scheme = uri.getScheme();
 		boolean http = scheme != null

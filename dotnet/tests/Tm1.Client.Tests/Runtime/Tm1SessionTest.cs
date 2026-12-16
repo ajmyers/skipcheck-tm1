@@ -508,6 +508,59 @@ public class Tm1SessionTest
     }
 
     [Fact]
+    public async Task TalksToSaltyDbWithItsCookieAndWithoutMetadataChecks()
+    {
+        const string dbRoot = "http://saltydb.test/Planning/api/v1/";
+        const string login = "GET " + dbRoot + "ActiveSession?$select=ID";
+        const string action = "POST " + dbRoot + "Cubes('Sales')/tm1.Lock";
+        const string version = "GET " + dbRoot + "Server?$select=ProductVersion";
+        const string metadata = "GET " + dbRoot + "$metadata";
+        const string close = "POST " + dbRoot + "ActiveSession/tm1.Close";
+        const string minimalCsdl =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            + "<edmx:Edmx Version=\"4.01\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">"
+            + "<edmx:DataServices>"
+            + "<Schema Namespace=\"tm1\" xmlns=\"http://docs.oasis-open.org/odata/ns/edm\">"
+            + "<EntityType Name=\"Cube\"><Key><PropertyRef Name=\"Name\"/></Key><Property Name=\"Name\" Type=\"Edm.String\" Nullable=\"false\"/></EntityType>"
+            + "<EntityContainer Name=\"API\"><EntitySet Name=\"Cubes\" EntityType=\"tm1.Cube\"/></EntityContainer>"
+            + "</Schema>"
+            + "</edmx:DataServices>"
+            + "</edmx:Edmx>";
+        using var salty = new ScriptedTm1()
+            .On(login, _ => ScriptedTm1.Json(200, "{\"ID\":1}", "SalTyDBSessionToken=jwt-1; Path=/; HttpOnly"))
+            .On(action, _ => ScriptedTm1.Status(204))
+            .On(version, _ => ScriptedTm1.Json(200, "{\"ProductVersion\":\"0.9.0-beta.24\"}"))
+            .On(metadata, _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(minimalCsdl, Encoding.UTF8, "application/xml") })
+            .On(close, _ => ScriptedTm1.Status(204));
+
+        var session = Tm1Session
+            .Builder()
+            .Dialect(Tm1Dialect.SaltyDb("Planning"))
+            .Address("http://saltydb.test")
+            .BasicAuth("Admin", "secret")
+            .HttpHandler(salty)
+            .Build();
+
+        var lockRequest = Tm1Request
+            .Post(ODataPath.Of("Cubes").Key("Sales").Action("tm1.Lock"), null)
+            .Requires(Tm1Capability.BoundOperation("ibm.tm1.api.v1.Cube", "ibm.tm1.api.v1.Lock"));
+        await session.ExecuteAsync(lockRequest);
+        Assert.Empty(salty.Requests(metadata));
+        var actions = salty.Requests(action);
+        Assert.Single(actions);
+        Assert.Equal("SalTyDBSessionToken=jwt-1", actions[0].Header("Cookie"));
+
+        var caps = await session.CapabilitiesAsync();
+        Assert.Null(caps.ProductVersion);
+        Assert.Empty(caps.Facts);
+
+        await session.CloseAsync();
+        var closes = salty.Requests(close);
+        Assert.Single(closes);
+        Assert.Equal("SalTyDBSessionToken=jwt-1", closes[0].Header("Cookie"));
+    }
+
+    [Fact]
     public async Task ReadsTm112AuthErrorDetailsOnLogin401()
     {
         _tm1.On(ScriptedTm1.Login, _ => ScriptedTm1.Json(401, "{\"error\":\"invalid_token\",\"error_details\":\"Unable to validate authorization header\"}"));

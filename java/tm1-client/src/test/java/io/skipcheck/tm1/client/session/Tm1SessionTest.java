@@ -48,6 +48,8 @@ import io.skipcheck.tm1.client.error.Tm1TransportException;
 import io.skipcheck.tm1.client.model.Cube;
 import io.skipcheck.tm1.client.odata.ODataPath;
 import io.skipcheck.tm1.client.odata.ODataQuery;
+import io.skipcheck.tm1.client.version.Tm1Capabilities;
+import io.skipcheck.tm1.client.version.Tm1Capability;
 import io.skipcheck.tm1.client.version.Tm1Dialect;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -400,6 +402,64 @@ class Tm1SessionTest {
 		assertThat(v12.requests(instClose)).hasSize(1);
 		assertThat(FakeTm1.cookie(v12.requests(instClose).get(0))).isEqualTo("s9");
 		assertThat(v12.requests("POST " + dbRoot + "ActiveSession/tm1.Close")).isEmpty();
+	}
+
+	@Test
+	void talksToSaltyDbWithItsCookieAndWithoutMetadataChecks() {
+		String dbRoot = "http://saltydb.test/Planning/api/v1/";
+		String login = "GET " + dbRoot + "ActiveSession?$select=ID";
+		String action = "POST " + dbRoot + "Cubes('Sales')/tm1.Lock";
+		String version = "GET " + dbRoot + "Server?$select=ProductVersion";
+		String metadata = "GET " + dbRoot + "$metadata";
+		String close = "POST " + dbRoot + "ActiveSession/tm1.Close";
+		String minimalCsdl = """
+				<?xml version="1.0" encoding="utf-8"?>
+				<edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+				  <edmx:DataServices>
+				    <Schema Namespace="tm1" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+				      <EntityType Name="Cube"><Key><PropertyRef Name="Name"/></Key><Property Name="Name" Type="Edm.String" Nullable="false"/></EntityType>
+				      <EntityContainer Name="API"><EntitySet Name="Cubes" EntityType="tm1.Cube"/></EntityContainer>
+				    </Schema>
+				  </edmx:DataServices>
+				</edmx:Edmx>
+				""";
+		FakeTm1 salty = new FakeTm1()
+			.on(login, r -> Mono.just(FakeTm1.json(200, "{\"ID\":1}", "SalTyDBSessionToken=jwt-1; Path=/; HttpOnly")))
+			.on(action, r -> Mono.just(FakeTm1.status(204)))
+			.on(version, r -> Mono.just(FakeTm1.json(200, "{\"ProductVersion\":\"0.9.0-beta.24\"}")))
+			.on(metadata,
+					r -> Mono.just(ClientResponse.create(HttpStatus.OK)
+						.header(HttpHeaders.CONTENT_TYPE, "application/xml")
+						.body(minimalCsdl)
+						.build()))
+			.on(close, r -> Mono.just(FakeTm1.status(204)));
+
+		Tm1Session session = Tm1Session.builder()
+			.dialect(Tm1Dialect.saltyDb("Planning"))
+			.address("http://saltydb.test")
+			.basicAuth("Admin", "secret")
+			.webClient(WebClient.builder().exchangeFunction(salty))
+			.build();
+
+		// A request requiring an action absent from SalTyDB's $metadata goes through
+		// without fetching $metadata
+		Tm1Request<Void> lock = Tm1Request.post(ODataPath.of("Cubes").key("Sales").action("tm1.Lock"), null, Void.class)
+			.requires(Tm1Capability.boundOperation("ibm.tm1.api.v1.Cube", "ibm.tm1.api.v1.Lock"));
+		StepVerifier.create(session.execute(lock)).verifyComplete();
+		assertThat(salty.requests(metadata)).isEmpty();
+		assertThat(salty.requests(action)).hasSize(1);
+		assertThat(salty.requests(action).get(0).cookies().getFirst("SalTyDBSessionToken")).isEqualTo("jwt-1");
+
+		// Explicit capabilities() succeeds with non-TM1 ProductVersion and empty TM1
+		// facts
+		Tm1Capabilities caps = session.capabilities().block();
+		assertThat(caps).isNotNull();
+		assertThat(caps.productVersion()).isEmpty();
+		assertThat(caps.facts()).isEmpty();
+
+		StepVerifier.create(session.close()).verifyComplete();
+		assertThat(salty.requests(close)).hasSize(1);
+		assertThat(salty.requests(close).get(0).cookies().getFirst("SalTyDBSessionToken")).isEqualTo("jwt-1");
 	}
 
 	@Test

@@ -177,6 +177,8 @@ class _AsyncConnection:
         self.base_url = base_url if base_url.endswith("/") else base_url + "/"
         self.close_url = dialect.close_url(self.base_url)
         self.auth_session_url = dialect.auth_session_url(self.base_url)
+        self.cookie_name = dialect.session_cookie_name
+        self.checks_metadata = dialect.checks_metadata
         self.authenticator = authenticator
         self.application_user: str | None = _resolve_application_user(authenticator)
         self.session_context = session_context
@@ -193,7 +195,7 @@ class _AsyncConnection:
         self.classifier = classifier
         self.http = http
         self.owns_http = owns_http
-        self.check_capabilities = check_capabilities
+        self.check_capabilities = check_capabilities and dialect.checks_metadata
         self.clock = clock
         self.cookie: str | None = None
         self.session_id: int | None = None
@@ -311,7 +313,7 @@ class _AsyncConnection:
             extra[p.IMPERSONATE] = self.impersonate
         if seed is not None:
             # Log in the session TM1 opened for a 401, rather than opening another
-            extra["Cookie"] = f"{p.COOKIE}={seed}"
+            extra["Cookie"] = f"{self.cookie_name}={seed}"
         try:
             # As UTF-8, which is how TM1 reads the user to impersonate and the session's label
             headers = httpx2.Headers(p.headers(self.session_context, p.JSON, extra), encoding=p.HEADER_ENCODING)
@@ -332,9 +334,9 @@ class _AsyncConnection:
             raise self._impersonation_error(api_error("GET", url, status, response.content, self.classifier), url)
         if status >= 300:
             raise p.unexpected_status(status, response.headers.get("location"), "GET", url)
-        cookie = p.session_cookie(response.headers.get_list("set-cookie")) or seed
+        cookie = p.session_cookie(response.headers.get_list("set-cookie"), self.cookie_name) or seed
         if cookie is None:
-            raise Tm1ProtocolError(f"TM1 accepted the login but set no {p.COOKIE} cookie", None, "GET", url)
+            raise Tm1ProtocolError(f"TM1 accepted the login but set no {self.cookie_name} cookie", None, "GET", url)
         return cookie, self._parse_session_id(response, url)
 
     async def _login_application(self) -> tuple[str, int]:
@@ -354,13 +356,13 @@ class _AsyncConnection:
             raise api_error("POST", auth_url, response.status_code, response.content, self.classifier)
         if response.status_code >= 300:
             raise p.unexpected_status(response.status_code, response.headers.get("location"), "POST", auth_url)
-        cookie = p.session_cookie(response.headers.get_list("set-cookie"))
+        cookie = p.session_cookie(response.headers.get_list("set-cookie"), self.cookie_name)
         if cookie is None:
-            raise Tm1ProtocolError(f"TM1 accepted the application login but set no {p.COOKIE} cookie", None, "POST", auth_url)
+            raise Tm1ProtocolError(f"TM1 accepted the application login but set no {self.cookie_name} cookie", None, "POST", auth_url)
 
         active_url = self.base_url + p.LOGIN
         try:
-            active_headers = httpx2.Headers(p.headers(self.session_context, p.JSON, {"Cookie": f"{p.COOKIE}={cookie}"}), encoding=p.HEADER_ENCODING)
+            active_headers = httpx2.Headers(p.headers(self.session_context, p.JSON, {"Cookie": f"{self.cookie_name}={cookie}"}), encoding=p.HEADER_ENCODING)
             active = await self.http.get(active_url, headers=active_headers, timeout=self._timeout(self.timeouts.login))
         except httpx2.HTTPError as e:
             raise _transport(e, "GET", active_url) from e
@@ -371,7 +373,7 @@ class _AsyncConnection:
             raise api_error("GET", active_url, active.status_code, active.content, self.classifier)
         if active.status_code >= 300:
             raise p.unexpected_status(active.status_code, active.headers.get("location"), "GET", active_url)
-        effective = p.session_cookie(active.headers.get_list("set-cookie")) or cookie
+        effective = p.session_cookie(active.headers.get_list("set-cookie"), self.cookie_name) or cookie
         return effective, self._parse_session_id(active, active_url)
 
     async def _credentials(self, method: str, url: str) -> str:
@@ -427,7 +429,7 @@ class _AsyncConnection:
                 method,
                 url,
                 content=content,
-                headers=p.headers(None, accept, {**headers, "Cookie": f"{p.COOKIE}={cookie}"}),
+                headers=p.headers(None, accept, {**headers, "Cookie": f"{self.cookie_name}={cookie}"}),
                 timeout=self._timeout(timeout),
             )
         except httpx2.HTTPError as e:
@@ -451,7 +453,7 @@ class _AsyncConnection:
             cookie = await self.logged_in()
             response = await self._send_once(method, url, content, headers, accept, timeout, cookie)
             if response.status_code == 401:
-                seed = p.session_cookie(response.headers.get_list("set-cookie"))
+                seed = p.session_cookie(response.headers.get_list("set-cookie"), self.cookie_name)
                 log.info("TM1 session at %s expired or was closed on the server; logging in again", self.base_url)
                 cookie = await self.logged_in(expired=cookie, seed=seed)
                 response = await self._send_once(method, url, content, headers, accept, timeout, cookie)
@@ -459,18 +461,21 @@ class _AsyncConnection:
                     raise Tm1ApiError.of_kind(401, Tm1ErrorKind.UNAUTHENTICATED, None, method, url)
             return p.Reply(response.status_code, {k.lower(): v for k, v in response.headers.items()}, response.content)
 
+    async def _raw_product_version(self) -> str:
+        url = self.base_url + "Server?$select=ProductVersion"
+        doc = self.check("GET", url, await self.send("GET", url, None, {}, p.JSON)).json()
+        text = doc.get("ProductVersion") if isinstance(doc, dict) else None
+        if not isinstance(text, str):
+            raise Tm1ProtocolError("TM1 didn't report its ProductVersion", None, "GET", url)
+        return text
+
     async def product_version(self) -> Tm1Version:
         """The server's version, read from ``Server`` inside the session (an anonymous read
         would open a session of its own), once per login: a server that restarted, perhaps
         upgraded, makes the session log in again."""
         if self.version is not None and self.version_for == self.generation:
             return self.version
-        url = self.base_url + "Server?$select=ProductVersion"
-        doc = self.check("GET", url, await self.send("GET", url, None, {}, p.JSON)).json()
-        text = doc.get("ProductVersion") if isinstance(doc, dict) else None
-        if not isinstance(text, str):
-            raise Tm1ProtocolError("TM1 didn't report its ProductVersion", None, "GET", url)
-        self.version = Tm1Version.parse(text)
+        self.version = Tm1Version.parse(await self._raw_product_version())
         self.version_for = self.generation
         return self.version
 
@@ -478,13 +483,23 @@ class _AsyncConnection:
         """What the server's ``$metadata`` defines: read once per server and version, for
         every session in the process (a server that's upgraded reports a new version). A
         failed read isn't kept."""
-        version = await self.product_version()
-        key = (self.base_url, str(version))
+        if self.checks_metadata:
+            version: Tm1Version | None = await self.product_version()
+            version_key = str(version)
+            facts = Tm1SupportFacts.ALL
+        else:
+            version_key = await self._raw_product_version()
+            try:
+                version = Tm1Version.parse(version_key)
+            except ValueError:
+                version = None
+            facts = ()
+        key = (self.base_url, version_key)
         cached = CAPABILITIES.get(key)
         if cached is None:
             url = self.base_url + p.METADATA
             reply = self.check("GET", url, await self.send("GET", url, None, {}, "application/xml"))
-            cached = Tm1Capabilities.parse(reply.content, version, Tm1SupportFacts.ALL)
+            cached = Tm1Capabilities.parse(reply.content, version, facts)
             CAPABILITIES[key] = cached
         return cached
 
@@ -497,7 +512,7 @@ class _AsyncConnection:
         time it's needed. A session that doesn't check capabilities doesn't read ``$metadata`` for
         this either: the facts alone answer. A request's own features are checked by
         :meth:`check_request`, against the facts alone."""
-        if not features:
+        if not features or not self.checks_metadata:
             return []
         # A session that doesn't check $metadata doesn't read it for this either: the facts alone answer
         capabilities = await self.capabilities() if self.check_capabilities else None
@@ -521,7 +536,7 @@ class _AsyncConnection:
         could be a fact's; then the version, and ``$metadata`` for a write's type (unless the
         session doesn't check capabilities: then a write isn't checked). ``OFF`` checks nothing, and
         neither is a link TM1 sent, such as a collection's next page."""
-        if mode is Tm1SupportMode.OFF or not call.contextual:
+        if mode is Tm1SupportMode.OFF or not call.contextual or not self.checks_metadata:
             return
         # From the operation itself when the call has one, as the other clients derive it: a
         # collection-bound one as Action Collection(T)/Op
@@ -637,7 +652,7 @@ class _AsyncConnection:
                 None,
                 p.JSON,
                 {
-                    "Cookie": f"{p.COOKIE}={cookie}",
+                    "Cookie": f"{self.cookie_name}={cookie}",
                     "Content-Type": "application/json",
                     # TM1 sometimes drops the connection that carried a close: don't reuse it
                     "Connection": "close",

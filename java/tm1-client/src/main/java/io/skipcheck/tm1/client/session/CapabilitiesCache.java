@@ -21,7 +21,11 @@ final class CapabilitiesCache {
 	private final ConcurrentHashMap<String, Mono<Tm1Capabilities>> byServer = new ConcurrentHashMap<>();
 
 	Mono<Tm1Capabilities> get(String serviceRoot, Tm1Version version, Supplier<Mono<Tm1Capabilities>> fetch) {
-		String key = serviceRoot + " " + version;
+		return get(serviceRoot, version.toString(), fetch);
+	}
+
+	Mono<Tm1Capabilities> get(String serviceRoot, String versionKey, Supplier<Mono<Tm1Capabilities>> fetch) {
+		String key = serviceRoot + " " + versionKey;
 		return byServer.computeIfAbsent(key, k -> {
 			AtomicReference<Mono<Tm1Capabilities>> self = new AtomicReference<>();
 			Mono<Tm1Capabilities> cached = Mono.defer(fetch).doOnError(e -> byServer.remove(k, self.get())).cache();
