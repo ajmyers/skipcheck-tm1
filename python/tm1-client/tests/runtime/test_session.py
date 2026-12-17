@@ -2410,6 +2410,61 @@ def test_closes_tm112_sessions_at_the_instance_level(rt: Runtime) -> None:
     assert not any(str(r.url) == db_root + "ActiveSession/tm1.Close" for r in seen)
 
 
+def test_talks_to_salty_db_with_its_cookie_and_without_metadata_checks(rt: Runtime) -> None:
+    seen: list[httpx2.Request] = []
+    db_root = "http://saltydb.test/Planning/api/v1/"
+    minimal_csdl = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<edmx:Edmx Version="4.01" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">'
+        "<edmx:DataServices>"
+        '<Schema Namespace="tm1" xmlns="http://docs.oasis-open.org/odata/ns/edm">'
+        '<EntityType Name="Cube"><Key><PropertyRef Name="Name"/></Key><Property Name="Name" Type="Edm.String" Nullable="false"/></EntityType>'
+        '<EntityContainer Name="API"><EntitySet Name="Cubes" EntityType="tm1.Cube"/></EntityContainer>'
+        "</Schema>"
+        "</edmx:DataServices>"
+        "</edmx:Edmx>"
+    )
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        url = str(request.url)
+        if request.method == "GET" and url == db_root + "ActiveSession?$select=ID":
+            return json_response(200, {"ID": 1}, "SalTyDBSessionToken=jwt-1; Path=/; HttpOnly")
+        if request.method == "POST" and url == db_root + "Cubes('Sales')/tm1.Lock":
+            return httpx2.Response(204)
+        if request.method == "GET" and url == db_root + "Server?$select=ProductVersion":
+            return json_response(200, {"ProductVersion": "0.9.0-beta.24"})
+        if request.method == "GET" and url == db_root + "$metadata":
+            return httpx2.Response(200, content=minimal_csdl.encode("utf-8"), headers={"Content-Type": "application/xml"})
+        if request.method == "POST" and url == db_root + "ActiveSession/tm1.Close":
+            return httpx2.Response(204)
+        return httpx2.Response(404)
+
+    http = _v12_http(rt, handle)
+    session = (
+        rt.Session.builder().dialect(Tm1Dialect.salty_db("Planning")).address("http://saltydb.test").basic_auth("Admin", "secret").http_client(http).build()
+    )
+    assert session.service_root == db_root
+
+    lock = Tm1Request.post(ODataPath.of("Cubes").key("Sales").action("tm1.Lock"), None).requires(
+        Tm1Capability.bound_operation("ibm.tm1.api.v1.Cube", "ibm.tm1.api.v1.Lock")
+    )
+    rt.run(session.execute(lock))
+    assert not any(str(r.url) == db_root + "$metadata" for r in seen)
+    actions = [r for r in seen if r.method == "POST" and str(r.url) == db_root + "Cubes('Sales')/tm1.Lock"]
+    assert len(actions) == 1
+    assert actions[0].headers["cookie"] == "SalTyDBSessionToken=jwt-1"
+
+    caps = rt.run(session.capabilities())
+    assert caps.product_version is None
+    assert caps.facts == ()
+
+    rt.run(session.close())
+    closes = [r for r in seen if r.method == "POST" and str(r.url) == db_root + "ActiveSession/tm1.Close"]
+    assert len(closes) == 1
+    assert closes[0].headers["cookie"] == "SalTyDBSessionToken=jwt-1"
+
+
 def test_reads_tm112_auth_error_details_on_login401(rt: Runtime) -> None:
     rt.fake.on_login = lambda r: json_response(401, {"error": "invalid_token", "error_details": "Unable to validate authorization header"})
     error = rt.raises(Tm1AuthenticationError, lambda: rt.session().execute(SERVER))

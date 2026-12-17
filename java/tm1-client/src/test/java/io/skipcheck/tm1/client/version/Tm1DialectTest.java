@@ -126,4 +126,72 @@ class Tm1DialectTest {
 		assertThatIllegalArgumentException().isThrownBy(() -> sales.authSessionUrl("http://engine:4444/tm1/api/v1/"));
 	}
 
+	@Test
+	void findsTheSaltyDbServiceRootAndProtocolSettings() {
+		Tm1Dialect defaultDb = Tm1Dialect.saltyDb();
+		Tm1Dialect planning = Tm1Dialect.saltyDb("Planning");
+		assertThat(defaultDb.name()).isEqualTo("SalTyDB");
+		assertThat(defaultDb).isEqualTo(Tm1Dialect.saltyDb())
+			.hasSameHashCodeAs(Tm1Dialect.saltyDb())
+			.hasToString("Tm1Dialect[SalTyDB]");
+		assertThat(planning).isEqualTo(Tm1Dialect.saltyDb("Planning"))
+			.hasSameHashCodeAs(Tm1Dialect.saltyDb("Planning"))
+			.isNotEqualTo(defaultDb)
+			.hasToString("Tm1Dialect[SalTyDB, Planning]");
+
+		assertThat(Tm1Dialect.V11.sessionCookieName()).isEqualTo("TM1SessionId");
+		assertThat(Tm1Dialect.v12("sales").sessionCookieName()).isEqualTo("TM1SessionId");
+		assertThat(defaultDb.sessionCookieName()).isEqualTo("SalTyDBSessionToken");
+		assertThat(planning.sessionCookieName()).isEqualTo("SalTyDBSessionToken");
+
+		assertThat(Tm1Dialect.V11.checksMetadata()).isTrue();
+		assertThat(Tm1Dialect.v12("sales").checksMetadata()).isTrue();
+		assertThat(defaultDb.checksMetadata()).isFalse();
+		assertThat(planning.checksMetadata()).isFalse();
+
+		assertThat(defaultDb.serviceRoot("http://saltydb:8080")).isEqualTo("http://saltydb:8080/api/v1/");
+		assertThat(defaultDb.serviceRoot("https://saltydb.example.com:8080/"))
+			.isEqualTo("https://saltydb.example.com:8080/api/v1/");
+		assertThat(defaultDb.serviceRoot("http://saltydb:8080/api/v1")).isEqualTo("http://saltydb:8080/api/v1/");
+		assertThat(defaultDb.serviceRoot("http://proxy/salty/")).isEqualTo("http://proxy/salty/api/v1/");
+
+		assertThat(planning.serviceRoot("http://saltydb:8080")).isEqualTo("http://saltydb:8080/Planning/api/v1/");
+		assertThat(planning.serviceRoot("https://saltydb.example.com:8080/"))
+			.isEqualTo("https://saltydb.example.com:8080/Planning/api/v1/");
+		assertThat(planning.serviceRoot("http://saltydb:8080/Planning/api/v1/"))
+			.isEqualTo("http://saltydb:8080/Planning/api/v1/");
+		assertThat(planning.serviceRoot("https://proxy/salty/")).isEqualTo("https://proxy/salty/Planning/api/v1/");
+
+		assertThat(defaultDb.closeUrl("http://saltydb:8080/api/v1/"))
+			.isEqualTo("http://saltydb:8080/api/v1/ActiveSession/tm1.Close");
+		assertThat(planning.closeUrl("http://saltydb:8080/Planning/api/v1/"))
+			.isEqualTo("http://saltydb:8080/Planning/api/v1/ActiveSession/tm1.Close");
+		assertThat(defaultDb.authSessionUrl("http://saltydb:8080/api/v1/")).isEmpty();
+		assertThat(planning.authSessionUrl("http://saltydb:8080/Planning/api/v1/")).isEmpty();
+
+		Tm1Session session = Tm1Session.builder()
+			.dialect(planning)
+			.address("http://saltydb:8080")
+			.basicAuth("Admin", "secret")
+			.build();
+		assertThat(session.serviceRoot()).isEqualTo("http://saltydb:8080/Planning/api/v1/");
+	}
+
+	@Test
+	void refusesInvalidSaltyDbDialectInputs() {
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb("  "));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb("."));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb(".."));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb("a/b"));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb("a[b"));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb().serviceRoot("saltydb:8080"));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb().serviceRoot("ftp://saltydb:8080"));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb().serviceRoot("http://saltydb:8080?"));
+		assertThatIllegalArgumentException().isThrownBy(() -> Tm1Dialect.saltyDb().serviceRoot("http://saltydb:8080#"));
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> Tm1Dialect.saltyDb("Planning").serviceRoot("http://saltydb:8080/api/v1/"));
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> Tm1Dialect.saltyDb("Planning").serviceRoot("http://saltydb:8080/Actuals/api/v1/"));
+	}
+
 }

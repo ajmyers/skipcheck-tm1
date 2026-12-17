@@ -44,6 +44,8 @@ final class RawTm1 {
 
 	private static final String COOKIE = "TM1SessionId";
 
+	private static final String SALTYDB_COOKIE = "SalTyDBSessionToken";
+
 	private final LiveServer server;
 
 	private final HttpClient http;
@@ -271,8 +273,14 @@ final class RawTm1 {
 
 		/** The session cookie TM1 set, if it opened a session. */
 		Optional<String> cookie() {
-			int at = text.indexOf(COOKIE + "=");
-			return at < 0 ? Optional.empty() : Optional.of(text.substring(at, text.indexOf(';', at)));
+			for (String name : new String[] { COOKIE, SALTYDB_COOKIE }) {
+				int at = text.indexOf(name + "=");
+				if (at >= 0) {
+					int end = text.indexOf(';', at);
+					return Optional.of(end < 0 ? text.substring(at).strip() : text.substring(at, end));
+				}
+			}
+			return Optional.empty();
 		}
 
 	}
@@ -352,12 +360,12 @@ final class RawTm1 {
 		return http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString());
 	}
 
-	/** The {@code TM1SessionId} cookie a response sets, as {@code name=value}. */
+	/** The session cookie a response sets, as {@code name=value}. */
 	static Optional<String> cookie(HttpResponse<?> response) {
 		return response.headers()
 			.allValues("set-cookie")
 			.stream()
-			.filter(c -> c.startsWith(COOKIE + "="))
+			.filter(c -> c.startsWith(COOKIE + "=") || c.startsWith(SALTYDB_COOKIE + "="))
 			.map(c -> c.split(";", 2)[0])
 			.findFirst();
 	}

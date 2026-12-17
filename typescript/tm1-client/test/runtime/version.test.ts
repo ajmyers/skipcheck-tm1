@@ -216,6 +216,60 @@ describe("Tm1Dialect", () => {
     expect(() => sales.authSessionUrl("http://engine:4444//api/v1/Databases('sales')/")).toThrow(RangeError);
     expect(() => sales.authSessionUrl("http://engine:4444/tm1/api/v1/")).toThrow(RangeError);
   });
+
+  it("finds the SalTyDB service root and protocol settings", () => {
+    const defaultDb = Tm1Dialect.saltyDb();
+    const planning = Tm1Dialect.saltyDb("Planning");
+    expect(defaultDb.name()).toBe("SalTyDB");
+    expect(planning.name()).toBe("SalTyDB");
+    expect(defaultDb.equals(Tm1Dialect.saltyDb())).toBe(true);
+    expect(planning.equals(Tm1Dialect.saltyDb("Planning"))).toBe(true);
+    expect(defaultDb.equals(planning)).toBe(false);
+    expect(defaultDb.toString()).toBe("Tm1Dialect[SalTyDB]");
+    expect(planning.toString()).toBe("Tm1Dialect[SalTyDB, Planning]");
+
+    expect(Tm1Dialect.V11.sessionCookieName()).toBe("TM1SessionId");
+    expect(Tm1Dialect.v12("sales").sessionCookieName()).toBe("TM1SessionId");
+    expect(defaultDb.sessionCookieName()).toBe("SalTyDBSessionToken");
+    expect(planning.sessionCookieName()).toBe("SalTyDBSessionToken");
+
+    expect(Tm1Dialect.V11.checksMetadata()).toBe(true);
+    expect(Tm1Dialect.v12("sales").checksMetadata()).toBe(true);
+    expect(defaultDb.checksMetadata()).toBe(false);
+    expect(planning.checksMetadata()).toBe(false);
+
+    expect(defaultDb.serviceRoot("http://saltydb:8080")).toBe("http://saltydb:8080/api/v1/");
+    expect(defaultDb.serviceRoot("https://saltydb.example.com:8080/")).toBe("https://saltydb.example.com:8080/api/v1/");
+    expect(defaultDb.serviceRoot("http://saltydb:8080/api/v1")).toBe("http://saltydb:8080/api/v1/");
+    expect(defaultDb.serviceRoot("http://proxy/salty/")).toBe("http://proxy/salty/api/v1/");
+
+    expect(planning.serviceRoot("http://saltydb:8080")).toBe("http://saltydb:8080/Planning/api/v1/");
+    expect(planning.serviceRoot("https://saltydb.example.com:8080/")).toBe("https://saltydb.example.com:8080/Planning/api/v1/");
+    expect(planning.serviceRoot("http://saltydb:8080/Planning/api/v1/")).toBe("http://saltydb:8080/Planning/api/v1/");
+    expect(planning.serviceRoot("https://proxy/salty/")).toBe("https://proxy/salty/Planning/api/v1/");
+
+    expect(defaultDb.closeUrl("http://saltydb:8080/api/v1/")).toBe("http://saltydb:8080/api/v1/ActiveSession/tm1.Close");
+    expect(planning.closeUrl("http://saltydb:8080/Planning/api/v1/")).toBe("http://saltydb:8080/Planning/api/v1/ActiveSession/tm1.Close");
+    expect(defaultDb.authSessionUrl("http://saltydb:8080/api/v1/")).toBeUndefined();
+    expect(planning.authSessionUrl("http://saltydb:8080/Planning/api/v1/")).toBeUndefined();
+
+    const session = Tm1Session.builder().dialect(planning).address("http://saltydb:8080").basicAuth("Admin", "secret").build();
+    expect(session.serviceRoot()).toBe("http://saltydb:8080/Planning/api/v1/");
+  });
+
+  it("refuses invalid SalTyDB dialect inputs", () => {
+    expect(() => Tm1Dialect.saltyDb("  ")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb(".")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb("..")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb("a/b")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb("a[b")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb().serviceRoot("saltydb:8080")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb().serviceRoot("ftp://saltydb:8080")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb().serviceRoot("http://saltydb:8080?")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb().serviceRoot("http://saltydb:8080#")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb("Planning").serviceRoot("http://saltydb:8080/api/v1/")).toThrow(RangeError);
+    expect(() => Tm1Dialect.saltyDb("Planning").serviceRoot("http://saltydb:8080/Actuals/api/v1/")).toThrow(RangeError);
+  });
 });
 
 /** The Java client's `Tm1CapabilitiesTest` (in its `metadata` package): capability checks against

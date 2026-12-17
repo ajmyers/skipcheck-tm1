@@ -44,6 +44,8 @@ internal sealed class Connection
 
     private readonly string _closeUrl;
     private readonly string? _authSessionUrl;
+    private readonly string _cookieName;
+    private readonly bool _checksMetadata;
     private readonly string? _applicationUser;
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
@@ -80,6 +82,8 @@ internal sealed class Connection
         Root = root.EndsWith('/') ? root : root + "/";
         _closeUrl = dialect.CloseUrl(Root);
         _authSessionUrl = dialect.AuthSessionUrl(Root);
+        _cookieName = dialect.SessionCookieName();
+        _checksMetadata = dialect.ChecksMetadata();
         Authenticator = authenticator;
         _applicationUser = authenticator.ApplicationUser();
         if (_applicationUser is not null)
@@ -100,7 +104,7 @@ internal sealed class Connection
         SessionContext = sessionContext;
         Timeouts = timeouts;
         Classifier = classifier;
-        CheckCapabilities = checkCapabilities;
+        CheckCapabilities = checkCapabilities && dialect.ChecksMetadata();
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _ownsHttp = handler is null;
         _http = new HttpClient(
@@ -328,7 +332,7 @@ internal sealed class Connection
         if (seedCookie is not null)
         {
             // Log in the session TM1 opened for a 401, rather than opening another
-            request.Headers.TryAddWithoutValidation("Cookie", $"{Cookie}={seedCookie}");
+            request.Headers.TryAddWithoutValidation("Cookie", $"{_cookieName}={seedCookie}");
         }
         var reply = await SendRawAsync(request, Timeouts.Login, url, true, CancellationToken.None).ConfigureAwait(false);
         if (reply.Status == 401)
@@ -357,9 +361,9 @@ internal sealed class Connection
         {
             throw UnexpectedStatus(reply.Status, reply.Headers.GetValueOrDefault("location"), "GET", url);
         }
-        var cookie = SessionCookie(reply)
+        var cookie = SessionCookie(reply, _cookieName)
             ?? seedCookie
-            ?? throw new Tm1ProtocolException($"TM1 accepted the login but set no {Cookie} cookie", null, "GET", url, null);
+            ?? throw new Tm1ProtocolException($"TM1 accepted the login but set no {_cookieName} cookie", null, "GET", url, null);
         return (cookie, ParseSessionId(reply.Body, url));
     }
 
@@ -385,13 +389,13 @@ internal sealed class Connection
         {
             throw UnexpectedStatus(authReply.Status, authReply.Headers.GetValueOrDefault("location"), "POST", authUrl);
         }
-        var cookie = SessionCookie(authReply)
-            ?? throw new Tm1ProtocolException($"TM1 accepted the application login but set no {Cookie} cookie", null, "POST", authUrl, null);
+        var cookie = SessionCookie(authReply, _cookieName)
+            ?? throw new Tm1ProtocolException($"TM1 accepted the application login but set no {_cookieName} cookie", null, "POST", authUrl, null);
 
         var activeUrl = Root + LoginPath;
         using var activeRequest = new HttpRequestMessage(HttpMethod.Get, activeUrl);
         Headers(activeRequest, Json);
-        activeRequest.Headers.TryAddWithoutValidation("Cookie", $"{Cookie}={cookie}");
+        activeRequest.Headers.TryAddWithoutValidation("Cookie", $"{_cookieName}={cookie}");
         if (SessionContext is not null)
         {
             activeRequest.Headers.TryAddWithoutValidation(SessionContextHeader, SessionContext);
@@ -409,7 +413,7 @@ internal sealed class Connection
         {
             throw UnexpectedStatus(activeReply.Status, activeReply.Headers.GetValueOrDefault("location"), "GET", activeUrl);
         }
-        var effective = SessionCookie(activeReply) ?? cookie;
+        var effective = SessionCookie(activeReply, _cookieName) ?? cookie;
         return (effective, ParseSessionId(activeReply.Body, activeUrl));
     }
 
@@ -490,7 +494,7 @@ internal sealed class Connection
                     request.Headers.TryAddWithoutValidation(name, value);
                 }
             }
-            request.Headers.TryAddWithoutValidation("Cookie", $"{Cookie}={session.Cookie}");
+            request.Headers.TryAddWithoutValidation("Cookie", $"{_cookieName}={session.Cookie}");
             if (content is not null)
             {
                 request.Content = new ByteArrayContent(content);
@@ -503,7 +507,7 @@ internal sealed class Connection
                 {
                     throw Tm1ApiException.Of(401, Tm1ErrorKind.Unauthenticated, null, method, url);
                 }
-                used = Relogin(used, SessionCookie(reply));
+                used = Relogin(used, SessionCookie(reply, _cookieName));
                 session = await used.Login.WaitAsync(ct).ConfigureAwait(false);
                 continue;
             }
@@ -619,8 +623,8 @@ internal sealed class Connection
         request.Headers.TryAddWithoutValidation("Accept", accept);
     }
 
-    /// <summary>The <c>TM1SessionId</c> a response sets, unless it expires it (<c>Max-Age=0</c>).</summary>
-    internal static string? SessionCookie(Reply reply)
+    /// <summary>The session cookie (<c>TM1SessionId</c> by default) a response sets, unless it expires it (<c>Max-Age=0</c>).</summary>
+    internal static string? SessionCookie(Reply reply, string cookieName = Cookie)
     {
         if (!reply.Headers.TryGetValue("set-cookie", out var all))
         {
@@ -630,7 +634,7 @@ internal sealed class Connection
         {
             var parts = header.Split(';').Select(p => p.Trim()).ToArray();
             var eq = parts[0].IndexOf('=');
-            if (eq < 0 || parts[0][..eq].Trim() != Cookie)
+            if (eq < 0 || parts[0][..eq].Trim() != cookieName)
             {
                 continue;
             }
@@ -659,7 +663,7 @@ internal sealed class Connection
         return read.WaitAsync(ct);
     }
 
-    private async Task<Tm1Version> ReadVersionAsync()
+    private async Task<string> ReadRawVersionAsync()
     {
         await Task.Yield();
         var url = Root + "Server?$select=ProductVersion";
@@ -677,7 +681,7 @@ internal sealed class Connection
                 && v.ValueKind == JsonValueKind.String
                     ? v.GetString()
                     : null;
-            return Tm1Version.Parse(text ?? throw new Tm1ProtocolException("TM1 didn't report its ProductVersion", null, "GET", url, null));
+            return text ?? throw new Tm1ProtocolException("TM1 didn't report its ProductVersion", null, "GET", url, null);
         }
         catch (JsonException e)
         {
@@ -685,13 +689,36 @@ internal sealed class Connection
         }
     }
 
+    private async Task<Tm1Version> ReadVersionAsync() => Tm1Version.Parse(await ReadRawVersionAsync().ConfigureAwait(false));
+
     /// <summary>What the server's <c>$metadata</c> defines, read once per server and version for
     /// every session built from the same settings.</summary>
     public async Task<Tm1Capabilities> CapabilitiesAsync(CancellationToken ct)
     {
-        var version = await VersionAsync(ct).ConfigureAwait(false);
+        Tm1Version? version;
+        string versionKey;
+        IReadOnlyList<Tm1SupportFact> facts;
+        if (_checksMetadata)
+        {
+            version = await VersionAsync(ct).ConfigureAwait(false);
+            versionKey = version.ToString();
+            facts = Model.Tm1SupportFacts.All;
+        }
+        else
+        {
+            versionKey = await ReadRawVersionAsync().WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                version = Tm1Version.Parse(versionKey);
+            }
+            catch (ArgumentException)
+            {
+                version = null;
+            }
+            facts = [];
+        }
         return await _capabilitiesCache
-            .Get(Root, version, async () =>
+            .Get(Root, versionKey, async () =>
             {
                 var url = Root + "$metadata";
                 var reply = Check(
@@ -702,7 +729,7 @@ internal sealed class Connection
                 );
                 try
                 {
-                    return Tm1Capabilities.Parse(Encoding.UTF8.GetString(reply.Body), version, Model.Tm1SupportFacts.All);
+                    return Tm1Capabilities.Parse(Encoding.UTF8.GetString(reply.Body), version, facts);
                 }
                 catch (Tm1ProtocolException e)
                 {
@@ -723,7 +750,7 @@ internal sealed class Connection
     /// features are checked by <see cref="CheckRequestAsync"/>, against the facts alone.</summary>
     internal async Task<IReadOnlyList<Tm1SupportWarning>> CheckSupportAsync(IReadOnlyList<string> features, SupportPolicy policy, CancellationToken ct)
     {
-        if (features.Count == 0)
+        if (features.Count == 0 || !_checksMetadata)
         {
             return [];
         }
@@ -753,7 +780,7 @@ internal sealed class Connection
     /// checks nothing.</summary>
     internal async Task CheckRequestAsync(string method, string path, Tm1Operation? operation, Func<byte[]?> body, SupportPolicy policy, CancellationToken ct)
     {
-        if (policy.Mode == Tm1SupportMode.Off)
+        if (policy.Mode == Tm1SupportMode.Off || !_checksMetadata)
         {
             return;
         }
@@ -959,7 +986,7 @@ internal sealed class Connection
             var url = _closeUrl;
             using var request = new HttpRequestMessage(HttpMethod.Post, url);
             Headers(request, Json);
-            request.Headers.TryAddWithoutValidation("Cookie", $"{Cookie}={session.Cookie}");
+            request.Headers.TryAddWithoutValidation("Cookie", $"{_cookieName}={session.Cookie}");
             // TM1 sometimes drops the connection that carried a close: don't reuse it
             request.Headers.ConnectionClose = true;
             request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
@@ -1132,9 +1159,11 @@ internal sealed class CapabilitiesCache
 {
     private readonly ConcurrentDictionary<string, Lazy<Task<Tm1Capabilities>>> _byServer = new();
 
-    public Task<Tm1Capabilities> Get(string serviceRoot, Tm1Version version, Func<Task<Tm1Capabilities>> fetch)
+    public Task<Tm1Capabilities> Get(string serviceRoot, Tm1Version version, Func<Task<Tm1Capabilities>> fetch) => Get(serviceRoot, version.ToString(), fetch);
+
+    public Task<Tm1Capabilities> Get(string serviceRoot, string versionKey, Func<Task<Tm1Capabilities>> fetch)
     {
-        var key = serviceRoot + " " + version;
+        var key = serviceRoot + " " + versionKey;
         var entry = _byServer.GetOrAdd(key, _ => new Lazy<Task<Tm1Capabilities>>(() => Task.Run(fetch)));
         var task = entry.Value;
         task.ContinueWith(

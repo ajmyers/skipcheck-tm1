@@ -19,6 +19,7 @@ import {
   Tm1Capabilities,
   type Tm1Dialect,
   Tm1Support,
+  type Tm1SupportFact,
   type Tm1SupportMode,
   Tm1SupportModes,
   type Tm1SupportOutcome,
@@ -133,8 +134,8 @@ export class CapabilitiesCache {
 
   /** The capabilities of the server at `serviceRoot` on `version`: read with `fetch` the first
    * time, then kept. */
-  get(serviceRoot: string, version: Tm1Version, fetch: () => Promise<Tm1Capabilities>): Promise<Tm1Capabilities> {
-    const key = serviceRoot + " " + version.toString();
+  get(serviceRoot: string, version: Tm1Version | string, fetch: () => Promise<Tm1Capabilities>): Promise<Tm1Capabilities> {
+    const key = serviceRoot + " " + (typeof version === "string" ? version : version.toString());
     let entry = this.byServer.get(key);
     if (!entry) {
       entry = fetch();
@@ -161,8 +162,12 @@ function abortError(signal: AbortSignal): unknown {
 export class Connection {
   /** The service root, ending in `/`. */
   readonly root: string;
+  /** Whether requests are checked against the server's `$metadata` before sending. */
+  readonly checkCapabilities: boolean;
   private readonly closeUrl: string;
   private readonly authSessionUrl: string | undefined;
+  private readonly cookieName: string;
+  private readonly checksMetadata: boolean;
   private readonly applicationUser: string | undefined;
   private attempt: Attempt | undefined;
   private version: { read: Promise<Tm1Version>; for: Attempt } | undefined;
@@ -181,13 +186,16 @@ export class Connection {
     readonly timeouts: Tm1Timeouts,
     readonly classifier: Tm1ErrorClassifier,
     readonly transport: Tm1Transport,
-    readonly checkCapabilities: boolean,
+    checkCapabilities: boolean,
     private readonly clock: () => number,
     private readonly capabilitiesCache: CapabilitiesCache,
   ) {
     this.root = root.endsWith("/") ? root : root + "/";
     this.closeUrl = dialect.closeUrl(this.root);
     this.authSessionUrl = dialect.authSessionUrl(this.root);
+    this.cookieName = dialect.sessionCookieName();
+    this.checksMetadata = dialect.checksMetadata();
+    this.checkCapabilities = checkCapabilities && this.checksMetadata;
     this.applicationUser = authenticator.applicationUser();
     if (this.applicationUser !== undefined) {
       if (!this.applicationUser.trim()) throw new RangeError("application user must not be blank");
@@ -297,7 +305,7 @@ export class Connection {
     if (this.impersonateUser !== undefined) headers[IMPERSONATE] = headerText(this.impersonateUser);
     if (this.sessionContext !== undefined) headers[SESSION_CONTEXT] = headerText(this.sessionContext);
     // Log in the session TM1 opened for a 401, rather than opening another
-    if (seedCookie !== undefined && !this.transport.keepsCookies) headers["Cookie"] = `${COOKIE}=${seedCookie}`;
+    if (seedCookie !== undefined && !this.transport.keepsCookies) headers["Cookie"] = `${this.cookieName}=${seedCookie}`;
     const reply = await this.sendRaw("GET", url, headers, undefined, this.timeouts.login, true, undefined);
     if (reply.status === 401) {
       // TM1 answers a disabled impersonated user exactly like wrong credentials
@@ -317,9 +325,9 @@ export class Connection {
       throw error;
     }
     if (reply.status >= 300) throw unexpectedStatus(reply.status, reply.headers["location"], "GET", url);
-    const cookie = sessionCookie(reply) ?? seedCookie;
+    const cookie = sessionCookie(reply, this.cookieName) ?? seedCookie;
     if (cookie === undefined && !this.transport.keepsCookies)
-      throw new Tm1ProtocolException(`TM1 accepted the login but set no ${COOKIE} cookie`, undefined, "GET", url);
+      throw new Tm1ProtocolException(`TM1 accepted the login but set no ${this.cookieName} cookie`, undefined, "GET", url);
     return { cookie, id: this.parseSessionId(reply.body, url) };
   }
 
@@ -343,14 +351,14 @@ export class Connection {
     if (authReply.status >= 300) {
       throw unexpectedStatus(authReply.status, authReply.headers["location"], "POST", authUrl);
     }
-    const cookie = sessionCookie(authReply);
+    const cookie = sessionCookie(authReply, this.cookieName);
     if (cookie === undefined && !this.transport.keepsCookies) {
-      throw new Tm1ProtocolException(`TM1 accepted the application login but set no ${COOKIE} cookie`, undefined, "POST", authUrl);
+      throw new Tm1ProtocolException(`TM1 accepted the application login but set no ${this.cookieName} cookie`, undefined, "POST", authUrl);
     }
 
     const activeUrl = this.root + LOGIN_PATH;
     const activeHeaders: Record<string, string> = { ...this.baseHeaders(JSON_ACCEPT) };
-    if (cookie !== undefined && !this.transport.keepsCookies) activeHeaders["Cookie"] = `${COOKIE}=${cookie}`;
+    if (cookie !== undefined && !this.transport.keepsCookies) activeHeaders["Cookie"] = `${this.cookieName}=${cookie}`;
     if (this.sessionContext !== undefined) activeHeaders[SESSION_CONTEXT] = headerText(this.sessionContext);
     const activeReply = await this.sendRaw("GET", activeUrl, activeHeaders, undefined, this.timeouts.login, true, undefined);
     if (activeReply.status === 401) {
@@ -362,7 +370,7 @@ export class Connection {
     if (activeReply.status >= 300) {
       throw unexpectedStatus(activeReply.status, activeReply.headers["location"], "GET", activeUrl);
     }
-    const effective = sessionCookie(activeReply) ?? cookie;
+    const effective = sessionCookie(activeReply, this.cookieName) ?? cookie;
     return { cookie: effective, id: this.parseSessionId(activeReply.body, activeUrl) };
   }
 
@@ -437,12 +445,12 @@ export class Connection {
     for (let attempt = 1; ; attempt++) {
       const all: Record<string, string> = this.baseHeaders(accept);
       for (const [name, value] of Object.entries(headers)) if (name.toLowerCase() !== "content-type") all[name] = value;
-      if (session.cookie !== undefined && !this.transport.keepsCookies) all["Cookie"] = `${COOKIE}=${session.cookie}`;
+      if (session.cookie !== undefined && !this.transport.keepsCookies) all["Cookie"] = `${this.cookieName}=${session.cookie}`;
       if (body !== undefined) all["Content-Type"] = contentType ?? "application/json";
       const reply = await this.sendRaw(method, url, all, body, timeout ?? this.timeouts.request, Tm1Request.isIdempotentMethod(method), signal);
       if (reply.status === 401) {
         if (attempt > 1) throw Tm1ApiException.of(401, "Unauthenticated", undefined, method, url);
-        used = this.relogin(used, sessionCookie(reply));
+        used = this.relogin(used, sessionCookie(reply, this.cookieName));
         session = await this.wait(used.login, signal);
         continue;
       }
@@ -529,7 +537,7 @@ export class Connection {
     return this.wait(this.version.read, signal);
   }
 
-  private async readVersion(): Promise<Tm1Version> {
+  private async readRawVersion(): Promise<string> {
     await Promise.resolve();
     const url = this.root + "Server?$select=ProductVersion";
     const reply = this.check("GET", url, await this.send("GET", url, undefined, undefined, {}, JSON_ACCEPT, undefined, undefined));
@@ -540,19 +548,42 @@ export class Connection {
       throw new Tm1ProtocolException("TM1 didn't report its ProductVersion", undefined, "GET", url, e);
     }
     if (typeof text !== "string") throw new Tm1ProtocolException("TM1 didn't report its ProductVersion", undefined, "GET", url);
-    return Tm1Version.parse(text);
+    return text;
+  }
+
+  private async readVersion(): Promise<Tm1Version> {
+    return Tm1Version.parse(await this.readRawVersion());
   }
 
   /** What the server's `$metadata` defines, read once per server and version for every session
    * built from the same settings. */
   async capabilities(signal?: AbortSignal): Promise<Tm1Capabilities> {
-    const version = await this.versionOf(signal);
+    let version: Tm1Version | undefined;
+    let versionKey: string;
+    let facts: readonly Tm1SupportFact[];
+    if (this.checksMetadata) {
+      version = await this.versionOf(signal);
+      versionKey = version.toString();
+      facts = Tm1SupportFacts.ALL;
+    } else {
+      versionKey = await this.wait(this.readRawVersion(), signal);
+      try {
+        version = Tm1Version.parse(versionKey);
+      } catch (e) {
+        if (e instanceof RangeError) {
+          version = undefined;
+        } else {
+          throw e;
+        }
+      }
+      facts = [];
+    }
     return this.wait(
-      this.capabilitiesCache.get(this.root, version, async () => {
+      this.capabilitiesCache.get(this.root, versionKey, async () => {
         const url = this.root + "$metadata";
         const reply = this.check("GET", url, await this.send("GET", url, undefined, undefined, {}, "application/xml", undefined, undefined));
         try {
-          return Tm1Capabilities.parse(textOf(reply.body), version, Tm1SupportFacts.ALL);
+          return Tm1Capabilities.parse(textOf(reply.body), version, facts);
         } catch (e) {
           if (e instanceof Tm1ProtocolException) throw new Tm1ProtocolException("TM1 sent $metadata that isn't valid CSDL", undefined, "GET", url, e);
           throw e;
@@ -575,7 +606,7 @@ export class Connection {
    * check capabilities doesn't read `$metadata` for this either: the facts alone answer. A request's
    * own features are checked by {@link checkRequest}, against the facts alone. */
   async checkSupport(features: readonly string[], policy: SupportPolicy, signal?: AbortSignal): Promise<Tm1SupportWarning[]> {
-    if (features.length === 0) return [];
+    if (features.length === 0 || !this.checksMetadata) return [];
     // A session that doesn't check $metadata doesn't read it for this either: the facts alone answer
     const capabilities = this.checkCapabilities ? await this.capabilities(signal) : undefined;
     const version = capabilities !== undefined ? (capabilities.productVersion ?? null) : await this.versionOf(signal);
@@ -606,7 +637,7 @@ export class Connection {
     policy: SupportPolicy,
     signal?: AbortSignal,
   ): Promise<void> {
-    if (policy.mode === "OFF") return;
+    if (policy.mode === "OFF" || !this.checksMetadata) return;
     // The body is written only for a write whose properties could matter: most requests skip it
     const derived = RequestFeatures.of(method, path, operation, body);
     if (!derived.couldMatch(Tm1SupportFacts.ALL)) return;
@@ -697,7 +728,7 @@ export class Connection {
     }
     const url = this.closeUrl;
     const headers: Record<string, string> = { ...this.baseHeaders(JSON_ACCEPT), "Content-Type": "application/json" };
-    if (session.cookie !== undefined && !this.transport.keepsCookies) headers["Cookie"] = `${COOKIE}=${session.cookie}`;
+    if (session.cookie !== undefined && !this.transport.keepsCookies) headers["Cookie"] = `${this.cookieName}=${session.cookie}`;
     // TM1 sometimes drops the connection that carried a close: don't reuse it
     const reply = await this.sendRaw("POST", url, headers, utf8.encode("{}"), this.timeouts.close, true, undefined, true);
     // 401: the session was already gone (killed, or timed out), which is what close wants
@@ -766,15 +797,15 @@ export function transport(failure: unknown, method: string, url: string, idempot
   return new Tm1TransportException(connect ? "Connect" : "Response", idempotent, method, url, failure);
 }
 
-/** The `TM1SessionId` a response sets, unless it expires it (`Max-Age=0`). */
-export function sessionCookie(reply: Tm1HttpResponse): string | undefined {
+/** The session cookie (`TM1SessionId` by default) a response sets, unless it expires it (`Max-Age=0`). */
+export function sessionCookie(reply: Tm1HttpResponse, cookieName: string = COOKIE): string | undefined {
   const all = reply.headers["set-cookie"];
   if (!all) return undefined;
   for (const header of all.split("\n")) {
     const parts = header.split(";").map((p) => p.trim());
     const first = parts[0] ?? "";
     const eq = first.indexOf("=");
-    if (eq < 0 || first.slice(0, eq).trim() !== COOKIE) continue;
+    if (eq < 0 || first.slice(0, eq).trim() !== cookieName) continue;
     if (parts.slice(1).some((p) => p.replace(/ /g, "").toLowerCase() === "max-age=0")) continue;
     const value = first
       .slice(eq + 1)

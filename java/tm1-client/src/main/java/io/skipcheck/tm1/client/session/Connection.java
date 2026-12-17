@@ -111,6 +111,10 @@ final class Connection {
 
 	private final @Nullable URI authSessionUri;
 
+	private final String cookieName;
+
+	private final boolean checksMetadata;
+
 	private final Tm1Authenticator authenticator;
 
 	private final @Nullable String applicationUser;
@@ -176,6 +180,8 @@ final class Connection {
 		this.root = Objects.requireNonNull(root, "root");
 		this.closeUri = URI.create(Objects.requireNonNull(dialect, "dialect").closeUrl(root));
 		this.authSessionUri = dialect.authSessionUrl(root).map(URI::create).orElse(null);
+		this.cookieName = Objects.requireNonNull(dialect.sessionCookieName(), "sessionCookieName");
+		this.checksMetadata = dialect.checksMetadata();
 		this.authenticator = Objects.requireNonNull(authenticator, "authenticator");
 		this.applicationUser = authenticator.applicationUser().orElse(null);
 		if (this.applicationUser != null) {
@@ -268,8 +274,29 @@ final class Connection {
 	 * version and shared with every session built from the same settings.
 	 */
 	Mono<Tm1Capabilities> capabilities() {
+		if (!checksMetadata) {
+			return execute(VERSION).flatMap(server -> {
+				JsonNode text = server.get("ProductVersion");
+				String raw = text != null && text.isString() ? text.asString() : "";
+				@Nullable Tm1Version parsed = tryParseVersion(raw);
+				return capabilitiesCache.get(root, raw,
+						() -> metadata().map(doc -> Tm1Capabilities.of(doc, parsed, List.of())));
+			});
+		}
 		return version().flatMap(v -> capabilitiesCache.get(root, v,
 				() -> metadata().map(doc -> Tm1Capabilities.of(doc, v, Tm1SupportFacts.ALL))));
+	}
+
+	private static @Nullable Tm1Version tryParseVersion(String text) {
+		if (text.isBlank()) {
+			return null;
+		}
+		try {
+			return Tm1Version.parse(text);
+		}
+		catch (IllegalArgumentException e) {
+			return null;
+		}
 	}
 
 	/**
@@ -284,7 +311,7 @@ final class Connection {
 	 */
 	<T> Mono<Tm1Request<T>> prepare(Tm1Request<T> request) {
 		Optional<Tm1Capability> needed = request.requirement();
-		if (needed.isEmpty()) {
+		if (!checksMetadata || needed.isEmpty()) {
 			return Mono.just(request);
 		}
 		return capabilities().flatMap(c -> {
@@ -358,7 +385,7 @@ final class Connection {
 	 * @return the warnings, or the refusal
 	 */
 	Mono<List<Tm1SupportWarning>> checkSupport(List<String> features, SupportPolicy policy) {
-		if (features.isEmpty()) {
+		if (!checksMetadata || features.isEmpty()) {
 			return Mono.just(List.of());
 		}
 		return capabilities().flatMap(c -> {
@@ -386,7 +413,7 @@ final class Connection {
 	 * @return the request, or the refusal
 	 */
 	<T> Mono<Tm1Request<T>> checkRequest(Tm1Request<T> request, SupportPolicy policy) {
-		if (policy.mode() == Tm1SupportMode.OFF) {
+		if (!checksMetadata || policy.mode() == Tm1SupportMode.OFF) {
 			return Mono.just(request);
 		}
 		// The body is read only for a write whose properties could matter: most requests
@@ -795,7 +822,7 @@ final class Connection {
 				odataHeaders(h, request.response());
 				request.headers().forEach(h::set);
 			})
-				.cookie(COOKIE, session.cookie())
+				.cookie(cookieName, session.cookie())
 				.httpRequest(r -> responseTimeout(r.getNativeRequest(), request.timeout().orElse(timeouts.request())));
 			Object body = request.body();
 			WebClient.RequestHeadersSpec<?> ready;
@@ -826,7 +853,7 @@ final class Connection {
 				log.debug("Received {} for {} {} after {} ms", status, method, uri,
 						Duration.ofNanos(System.nanoTime() - start).toMillis());
 				if (status == 401) {
-					return response.releaseBody().thenMany(Flux.<R>error(new Expired(cookie(response))));
+					return response.releaseBody().thenMany(Flux.<R>error(new Expired(sessionCookie(response))));
 				}
 				if (status >= 400) {
 					return this.<R>error(response, method, uri).flux();
@@ -1172,11 +1199,11 @@ final class Connection {
 						.then(Mono.error(unexpectedStatus(status,
 								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), "POST", authUri)));
 				}
-				String cookie = cookie(response);
+				String cookie = sessionCookie(response);
 				return response.releaseBody().then(Mono.defer(() -> {
 					if (cookie == null) {
 						return Mono.error(new Tm1ProtocolException(
-								"TM1 accepted the application login but set no " + COOKIE + " cookie", null, "POST",
+								"TM1 accepted the application login but set no " + cookieName + " cookie", null, "POST",
 								authUri.toString(), null));
 					}
 					return Mono.just(cookie);
@@ -1194,7 +1221,7 @@ final class Connection {
 				h.set(SESSION_CONTEXT, HeaderText.utf8(sessionContext));
 			}
 		})
-			.cookie(COOKIE, cookie)
+			.cookie(cookieName, cookie)
 			.httpRequest(r -> responseTimeout(r.getNativeRequest(), timeouts.login()))
 			.exchangeToMono(response -> {
 				int status = response.statusCode().value();
@@ -1210,7 +1237,7 @@ final class Connection {
 						.then(Mono.error(unexpectedStatus(status,
 								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), "GET", activeUri)));
 				}
-				String refreshed = cookie(response);
+				String refreshed = sessionCookie(response);
 				String effective = refreshed != null ? refreshed : cookie;
 				return bytes(response).map(body -> loggedIn(effective, body, activeUri));
 			})).onErrorMap(e -> Transport.map(e, "GET", activeUri.toString(), true));
@@ -1233,7 +1260,7 @@ final class Connection {
 			}).httpRequest(r -> responseTimeout(r.getNativeRequest(), timeouts.login()));
 			if (seedCookie != null) {
 				// Log in the session TM1 opened for a 401, rather than opening another
-				spec = spec.cookie(COOKIE, seedCookie);
+				spec = spec.cookie(cookieName, seedCookie);
 			}
 			return spec.exchangeToMono(response -> {
 				int status = response.statusCode().value();
@@ -1260,7 +1287,7 @@ final class Connection {
 						.then(Mono.error(unexpectedStatus(status,
 								response.headers().asHttpHeaders().getFirst(HttpHeaders.LOCATION), "GET", uri)));
 				}
-				String cookie = cookie(response);
+				String cookie = sessionCookie(response);
 				String value = cookie != null ? cookie : seedCookie;
 				return bytes(response).map(body -> loggedIn(value, body, uri));
 			});
@@ -1288,7 +1315,7 @@ final class Connection {
 
 	private LoggedIn loggedIn(@Nullable String cookie, byte[] body, URI uri) {
 		if (cookie == null) {
-			throw new Tm1ProtocolException("TM1 accepted the login but set no " + COOKIE + " cookie", null, "GET",
+			throw new Tm1ProtocolException("TM1 accepted the login but set no " + cookieName + " cookie", null, "GET",
 					uri.toString(), null);
 		}
 		try {
@@ -1314,7 +1341,7 @@ final class Connection {
 			// reuse it gets no response at all. Don't put it back in the pool.
 			h.set(HttpHeaders.CONNECTION, "close");
 		})
-			.cookie(COOKIE, session.cookie())
+			.cookie(cookieName, session.cookie())
 			.httpRequest(r -> responseTimeout(r.getNativeRequest(), timeouts.close()))
 			.contentType(MediaType.APPLICATION_JSON)
 			.bodyValue(EMPTY_OBJECT)
@@ -1396,6 +1423,10 @@ final class Connection {
 		}
 	}
 
+	private @Nullable String sessionCookie(ClientResponse response) {
+		return cookie(response, cookieName);
+	}
+
 	/**
 	 * The {@code TM1SessionId} a response sets, found by name among all its
 	 * {@code Set-Cookie} headers, or null. A cookie being expired ({@code Max-Age=0}, as
@@ -1403,10 +1434,14 @@ final class Connection {
 	 * the connector's cookie support, so it works the same with any connector.
 	 */
 	static @Nullable String cookie(ClientResponse response) {
+		return cookie(response, COOKIE);
+	}
+
+	static @Nullable String cookie(ClientResponse response, String name) {
 		for (String header : response.headers().header(HttpHeaders.SET_COOKIE)) {
 			String[] parts = header.split(";", -1);
 			int eq = parts[0].indexOf('=');
-			if (eq < 0 || !parts[0].substring(0, eq).trim().equals(COOKIE)) {
+			if (eq < 0 || !parts[0].substring(0, eq).trim().equals(name)) {
 				continue;
 			}
 			String value = parts[0].substring(eq + 1).trim();

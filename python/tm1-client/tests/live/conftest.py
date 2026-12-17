@@ -87,6 +87,23 @@ def target() -> tuple[str, str, str]:
     return container.rest_url, container.username, container.password
 
 
+def running_dialect() -> Tm1Dialect:
+    raw = os.environ.get("TM1_DIALECT", "").strip()
+    if not raw or raw.lower() == "v11":
+        return Tm1Dialect.V11
+    if raw.lower() == "saltydb":
+        return Tm1Dialect.salty_db()
+    if raw.lower().startswith("saltydb:"):
+        return Tm1Dialect.salty_db(raw[len("saltydb:") :])
+    if raw.lower().startswith("v12:"):
+        rest = raw[len("v12:") :]
+        if "/" in rest:
+            instance, database = rest.split("/", 1)
+            return Tm1Dialect.v12(instance, database)
+        return Tm1Dialect.v12(rest)
+    raise ValueError(f"Unknown TM1_DIALECT: {raw}")
+
+
 def _builder(builder: Any) -> Any:
     from skipcheck_tm1 import auth
 
@@ -101,6 +118,8 @@ def _builder(builder: Any) -> Any:
     url, user, password = target()
     namespace = os.environ.get("TM1_NAMESPACE") if _RUNNING else None
     builder = builder.base_url(url).verify(os.environ.get("TM1_VERIFY", "true").lower() != "false")
+    if _RUNNING:
+        builder = builder.dialect(running_dialect())
     return builder.authenticator(auth.cam_namespace(user, password, namespace) if namespace else auth.basic(user, password))
 
 

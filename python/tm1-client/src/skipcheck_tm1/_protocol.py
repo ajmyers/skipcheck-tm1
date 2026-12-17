@@ -198,12 +198,13 @@ def headers(session_context: str | None, accept: str = JSON, extra: Mapping[str,
     return out
 
 
-def session_cookie(set_cookies: Iterable[str]) -> str | None:
-    """The ``TM1SessionId`` a response sets, unless it expires it (``Max-Age=0``)."""
+def session_cookie(set_cookies: Iterable[str], cookie_name: str = COOKIE) -> str | None:
+    """The session cookie (``TM1SessionId`` by default) a response sets, unless it expires it
+    (``Max-Age=0``)."""
     for header in set_cookies:
         parts = [p.strip() for p in header.split(";")]
         name, _, value = parts[0].partition("=")
-        if name.strip() != COOKIE:
+        if name.strip() != cookie_name:
             continue
         if any(p.lower().replace(" ", "") == "max-age=0" for p in parts[1:]):
             continue

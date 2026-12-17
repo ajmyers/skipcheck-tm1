@@ -846,6 +846,8 @@ class Tm1Dialect:
         close_url: Any = None,
         auth_session_url: Any = None,
         *,
+        session_cookie_name: str = "TM1SessionId",
+        checks_metadata: bool = True,
         _key: tuple[str, ...] | None = None,
         _detail: str | None = None,
     ):
@@ -853,6 +855,8 @@ class Tm1Dialect:
         self._service_root = service_root
         self._close_url = close_url or _default_close_url
         self._auth_session_url = auth_session_url or _default_auth_session_url
+        self._session_cookie_name = session_cookie_name
+        self._checks_metadata = checks_metadata
         self._key = _key
         self._detail = _detail
 
@@ -893,6 +897,47 @@ class Tm1Dialect:
 
         return cls("TM1 12", resolve_root, _v12_close_url, _v12_auth_session_url, _key=("v12", instance, db), _detail=f"{instance}/{db}")
 
+    @classmethod
+    def salty_db(cls, database: str | None = None) -> Tm1Dialect:
+        """SalTyDB (default database at ``http(s)://host:port/api/v1/`` or a named database at
+        ``http(s)://host:port/<database>/api/v1/``). Uses the ``SalTyDBSessionToken`` session
+        cookie and skips pre-flight ``$metadata`` and TM1 support-fact checks."""
+        if database is not None:
+            if not isinstance(database, str) or not database.strip():
+                raise ValueError("database must not be blank")
+            if database in (".", "..") or not _INSTANCE_SEGMENT.match(database):
+                raise ValueError(f"A SalTyDB database name must be a single URL path segment: {database}")
+            database_suffix: str | None = f"/{database}/api/v1"
+        else:
+            database_suffix = None
+
+        def resolve_root(address: str) -> str:
+            parts = _parse_http_url(
+                address,
+                f"A SalTyDB address is the server's scheme, host and HTTP port, such as http://saltydb:8080: {address}",
+            )
+            path = parts.path.rstrip("/")
+            if database_suffix is None:
+                if not path.endswith("/api/v1"):
+                    path += "/api/v1"
+            elif path.endswith(database_suffix):
+                pass
+            elif path.endswith("/api/v1"):
+                raise ValueError(f"The address already names another SalTyDB API root: {address}")
+            else:
+                path += database_suffix
+            return f"{parts.scheme}://{parts.netloc}{path}/"
+
+        key = ("saltydb",) if database is None else ("saltydb", database)
+        return cls(
+            "SalTyDB",
+            resolve_root,
+            session_cookie_name="SalTyDBSessionToken",
+            checks_metadata=False,
+            _key=key,
+            _detail=database,
+        )
+
     @property
     def name(self) -> str:
         """The deployment kind, for logs and messages, such as ``TM1 11`` or ``TM1 12``."""
@@ -915,6 +960,18 @@ class Tm1Dialect:
         credentials, or None if this deployment doesn't have one. TM1 12 uses
         ``/<instance>/auth/v1/session``."""
         return self._auth_session_url(service_root)
+
+    @property
+    def session_cookie_name(self) -> str:
+        """The HTTP cookie name that carries the session token: ``TM1SessionId`` for TM1 11 and
+        TM1 12, ``SalTyDBSessionToken`` for SalTyDB."""
+        return self._session_cookie_name
+
+    @property
+    def checks_metadata(self) -> bool:
+        """Whether sessions check requests against the server's ``$metadata`` and TM1 support
+        facts before sending. True for TM1 11 and TM1 12; False for SalTyDB."""
+        return self._checks_metadata
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Tm1Dialect):

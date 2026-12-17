@@ -600,6 +600,63 @@ def test_finds_the_tm112_auth_session_url() -> None:
         sales.auth_session_url("http://engine:4444/tm1/api/v1/")
 
 
+def test_finds_the_salty_db_service_root_and_protocol_settings() -> None:
+    default_db = Tm1Dialect.salty_db()
+    planning = Tm1Dialect.salty_db("Planning")
+    assert default_db.name == "SalTyDB"
+    assert planning.name == "SalTyDB"
+    assert default_db == Tm1Dialect.salty_db()
+    assert hash(default_db) == hash(Tm1Dialect.salty_db())
+    assert planning == Tm1Dialect.salty_db("Planning")
+    assert hash(planning) == hash(Tm1Dialect.salty_db("Planning"))
+    assert default_db != planning
+    assert repr(default_db) == "Tm1Dialect[SalTyDB]"
+    assert repr(planning) == "Tm1Dialect[SalTyDB, Planning]"
+
+    assert Tm1Dialect.V11.session_cookie_name == "TM1SessionId"
+    assert Tm1Dialect.v12("sales").session_cookie_name == "TM1SessionId"
+    assert default_db.session_cookie_name == "SalTyDBSessionToken"
+    assert planning.session_cookie_name == "SalTyDBSessionToken"
+
+    assert Tm1Dialect.V11.checks_metadata is True
+    assert Tm1Dialect.v12("sales").checks_metadata is True
+    assert default_db.checks_metadata is False
+    assert planning.checks_metadata is False
+
+    assert default_db.service_root("http://saltydb:8080") == "http://saltydb:8080/api/v1/"
+    assert default_db.service_root("https://saltydb.example.com:8080/") == "https://saltydb.example.com:8080/api/v1/"
+    assert default_db.service_root("http://saltydb:8080/api/v1") == "http://saltydb:8080/api/v1/"
+    assert default_db.service_root("http://proxy/salty/") == "http://proxy/salty/api/v1/"
+
+    assert planning.service_root("http://saltydb:8080") == "http://saltydb:8080/Planning/api/v1/"
+    assert planning.service_root("https://saltydb.example.com:8080/") == "https://saltydb.example.com:8080/Planning/api/v1/"
+    assert planning.service_root("http://saltydb:8080/Planning/api/v1/") == "http://saltydb:8080/Planning/api/v1/"
+    assert planning.service_root("https://proxy/salty/") == "https://proxy/salty/Planning/api/v1/"
+
+    assert default_db.close_url("http://saltydb:8080/api/v1/") == "http://saltydb:8080/api/v1/ActiveSession/tm1.Close"
+    assert planning.close_url("http://saltydb:8080/Planning/api/v1/") == "http://saltydb:8080/Planning/api/v1/ActiveSession/tm1.Close"
+    assert default_db.auth_session_url("http://saltydb:8080/api/v1/") is None
+    assert planning.auth_session_url("http://saltydb:8080/Planning/api/v1/") is None
+
+
+def test_refuses_invalid_salty_db_dialect_inputs() -> None:
+    for bad in (
+        lambda: Tm1Dialect.salty_db("  "),
+        lambda: Tm1Dialect.salty_db("."),
+        lambda: Tm1Dialect.salty_db(".."),
+        lambda: Tm1Dialect.salty_db("a/b"),
+        lambda: Tm1Dialect.salty_db("a[b"),
+        lambda: Tm1Dialect.salty_db().service_root("saltydb:8080"),
+        lambda: Tm1Dialect.salty_db().service_root("ftp://saltydb:8080"),
+        lambda: Tm1Dialect.salty_db().service_root("http://saltydb:8080?"),
+        lambda: Tm1Dialect.salty_db().service_root("http://saltydb:8080#"),
+        lambda: Tm1Dialect.salty_db("Planning").service_root("http://saltydb:8080/api/v1/"),
+        lambda: Tm1Dialect.salty_db("Planning").service_root("http://saltydb:8080/Actuals/api/v1/"),
+    ):
+        with pytest.raises(ValueError):
+            bad()
+
+
 # Tm1TimeoutsTest
 
 

@@ -10,6 +10,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import io.skipcheck.tm1.client.version.Tm1Dialect;
+
 /**
  * How {@link LiveServer} reads a running TM1's settings, as the Python, .NET and
  * TypeScript live harnesses do.
@@ -58,6 +60,16 @@ class LiveServerTest {
 		assertThat(running(Map.of(LiveServer.URL, "https://tm1/api/v1/", "TM1_VERIFY", "false")).verifies()).isFalse();
 		assertThat(running(Map.of(LiveServer.URL, "https://tm1/api/v1/", "TM1_VERIFY", "FALSE")).verifies()).isFalse();
 		assertThat(running(Map.of(LiveServer.URL, "https://tm1/api/v1/", "TM1_VERIFY", "true")).verifies()).isTrue();
+	}
+
+	@Test
+	void selectsTheDialectFromTm1Dialect() {
+		assertThat(running(Map.of(LiveServer.URL, "http://saltydb:8080/api/v1")).dialect()).isEqualTo(Tm1Dialect.V11);
+		assertThat(running(Map.of(LiveServer.URL, "http://saltydb:8080/api/v1", "TM1_DIALECT", "saltydb")).dialect())
+			.isEqualTo(Tm1Dialect.saltyDb());
+		assertThat(running(
+				Map.of(LiveServer.URL, "http://saltydb:8080/Planning/api/v1", "TM1_DIALECT", "saltydb:Planning"))
+			.dialect()).isEqualTo(Tm1Dialect.saltyDb("Planning"));
 	}
 
 	private static String base64(String text) {

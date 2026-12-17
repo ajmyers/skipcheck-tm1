@@ -71,6 +71,30 @@ public interface Tm1Dialect {
 	}
 
 	/**
+	 * SalTyDB targeting the server's default database:
+	 * {@code http(s)://host:port/api/v1/}, using the {@code SalTyDBSessionToken} session
+	 * cookie and skipping TM1 {@code $metadata} / version-fact gating.
+	 * @return the dialect
+	 */
+	static Tm1Dialect saltyDb() {
+		return SaltyDbDialect.DEFAULT;
+	}
+
+	/**
+	 * SalTyDB targeting a named database: {@code http(s)://host:port/<database>/api/v1/},
+	 * using the {@code SalTyDBSessionToken} session cookie and skipping TM1
+	 * {@code $metadata} / version-fact gating.
+	 * @param database the database name, a single URL path segment such as
+	 * {@code Planning}
+	 * @return the dialect
+	 * @throws IllegalArgumentException if {@code database} is blank or isn't a single URL
+	 * path segment
+	 */
+	static Tm1Dialect saltyDb(String database) {
+		return new SaltyDbDialect(Objects.requireNonNull(database, "database"));
+	}
+
+	/**
 	 * The deployment kind, for logs and messages.
 	 * @return the name, such as {@code TM1 11} or {@code TM1 12}
 	 */
@@ -119,6 +143,26 @@ public interface Tm1Dialect {
 	default Optional<String> authSessionUrl(String serviceRoot) {
 		V12Dialect.parseAbsoluteUri(serviceRoot, "serviceRoot", "Not a service root: " + serviceRoot);
 		return Optional.empty();
+	}
+
+	/**
+	 * The HTTP cookie carrying the server's session token: {@code TM1SessionId} on TM1,
+	 * {@code SalTyDBSessionToken} on SalTyDB.
+	 * @return the session cookie name
+	 */
+	default String sessionCookieName() {
+		return "TM1SessionId";
+	}
+
+	/**
+	 * Whether the client gates requests against the server's {@code $metadata} and TM1
+	 * version support facts before sending them. {@code true} on TM1; {@code false} on
+	 * SalTyDB, whose {@code $metadata} declares only a small subset of the operations it
+	 * serves and whose version numbering isn't TM1's.
+	 * @return {@code true} to check capabilities and TM1 support facts before sending
+	 */
+	default boolean checksMetadata() {
+		return true;
 	}
 
 }

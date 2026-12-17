@@ -40,7 +40,8 @@ internal static class ServerAssumptions
     public static async Task<Tm1Version> ProductVersionAsync(Tm1Client tm1) => (await tm1.Session.CapabilitiesAsync()).ProductVersion!;
 
     /// <summary>Whether the server's product version is at least the version.</summary>
-    public static async Task<bool> IsAtLeastAsync(Tm1Client tm1, Tm1Version version) => (await ProductVersionAsync(tm1)).IsAtLeast(version);
+    public static async Task<bool> IsAtLeastAsync(Tm1Client tm1, Tm1Version version) =>
+        (await tm1.Session.CapabilitiesAsync()).ProductVersion is { } current && current.IsAtLeast(version);
 
     /// <summary>The committed snapshot of the server's own schema version, or null: its first
     /// document, whose elements a later document of the schema has too (Java's

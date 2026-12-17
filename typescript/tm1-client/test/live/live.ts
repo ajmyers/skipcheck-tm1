@@ -66,7 +66,21 @@ export const Live = {
     if (process.env["TM1_VERIFY"]?.trim() === "false") process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0";
     const [u, p] = user !== undefined ? [user, password ?? ""] : [t.user, t.password];
     const authenticator = t.namespace ? Tm1Authenticator.camNamespace(u, p, t.namespace) : Tm1Authenticator.basic(u, p);
-    return Tm1Client.builder().baseUrl(t.url).authenticator(authenticator);
+    return Tm1Client.builder().baseUrl(t.url).dialect(Live.runningDialect()).authenticator(authenticator);
+  },
+
+  /** The dialect named by `TM1_DIALECT` when running against `TM1_URL`. */
+  runningDialect(): Tm1Dialect {
+    const raw = process.env["TM1_DIALECT"]?.trim();
+    if (!raw || raw.toLowerCase() === "v11") return Tm1Dialect.V11;
+    if (raw.toLowerCase() === "saltydb") return Tm1Dialect.saltyDb();
+    if (raw.toLowerCase().startsWith("saltydb:")) return Tm1Dialect.saltyDb(raw.slice("saltydb:".length));
+    if (raw.toLowerCase().startsWith("v12:")) {
+      const rest = raw.slice("v12:".length);
+      const slash = rest.indexOf("/");
+      return slash < 0 ? Tm1Dialect.v12(rest) : Tm1Dialect.v12(rest.slice(0, slash), rest.slice(slash + 1));
+    }
+    throw new RangeError("Unknown TM1_DIALECT: " + raw);
   },
 
   /** A new client of the TM1 under test. */
