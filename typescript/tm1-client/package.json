@@ -55,6 +55,6 @@
   },
   "devDependencies": {
     "@skipcheck/tm1-testcontainers": "*",
-    "testcontainers": "12.2.2"
+    "testcontainers": "12.2.3"
   }
 }
