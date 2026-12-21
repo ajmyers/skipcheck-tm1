@@ -1,8 +1,8 @@
 [versions]
 # Keep spring-framework and jackson in step with what spring-boot manages
-spring-boot = "4.2.0"
-spring-framework = "7.1.0"
-jackson = "3.1.9"
+spring-boot = "4.2.1"
+spring-framework = "7.1.1"
+jackson = "3.1.10"
 junit = "6.1.3"
 assertj = "3.27.7"
 hamcrest = "3.0"
@@ -12,8 +12,8 @@ lombok = "1.18.48"
 freefair-lombok = "9.8.3"
 spring-javaformat = "0.0.48"
 archunit = "1.5.1"
-javapoet = "0.23.0"
-errorprone = "2.53.0"
+javapoet = "0.24.0"
+errorprone = "2.54.0"
 errorprone-plugin = "5.2.0"
 nullaway = "0.14.4"
 jspecify = "1.0.1"
@@ -21,11 +21,11 @@ testcontainers = "2.0.5"
 # YAML 1.1, as PyYAML: tm1-testcontainers reads pa-setup's pa-environment.yaml as pa_setup.py does
 snakeyaml = "2.7"
 # Keep reactor in step with what spring-webflux brings in
-reactor = "3.9.0"
-reactor-netty = "1.4.0"
+reactor = "3.9.1"
+reactor-netty = "1.4.1"
 # Keep slf4j and micrometer in step with what spring-boot manages
 slf4j = "2.0.20"
-micrometer = "1.18.0"
+micrometer = "1.18.1"
 
 [libraries]
 spring-web = { module = "org.springframework:spring-web", version.ref = "spring-framework" }
